@@ -65,12 +65,16 @@ class SQLiteConversationRepository:
                     rec = ConversationRecord(
                         id=conv.id,
                         title=conv.title,
+                        summary=conv.summary or None,
+                        summary_upto=conv.summary_upto,
                         created_at=_ensure_utc(conv.created_at),
                         updated_at=_ensure_utc(conv.updated_at),
                     )
                     session.add(rec)
                 else:
                     rec.title = conv.title
+                    rec.summary = conv.summary or None
+                    rec.summary_upto = conv.summary_upto
                     rec.created_at = _ensure_utc(conv.created_at)
                     rec.updated_at = _ensure_utc(conv.updated_at)
 
@@ -163,6 +167,8 @@ class SQLiteConversationRepository:
         return Conversation(
             id=rec.id,
             title=rec.title,
+            summary=rec.summary or "",
+            summary_upto=rec.summary_upto or 0,
             created_at=_ensure_utc(rec.created_at),
             updated_at=_ensure_utc(rec.updated_at),
             messages=messages,

@@ -40,6 +40,20 @@ class HealthCheckWorker(QThread):
         self.completed.emit(status)
 
 
+class SummaryWorker(QThread):
+    """Refreshes the conversation summary in the background after a reply."""
+
+    def __init__(self, summarize, parent=None) -> None:
+        super().__init__(parent)
+        self._summarize = summarize
+
+    def run(self) -> None:
+        try:
+            self._summarize()
+        except Exception as exc:  # noqa: BLE001 - a missing summary must never break the chat
+            logger.warning("Conversation summary failed: %s", exc)
+
+
 class ModelResidencyWorker(QThread):
     """Reads /api/ps off the UI thread to learn how much of the model is on the GPU."""
 

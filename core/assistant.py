@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -14,6 +15,7 @@ from ai.ollama_client import GenerationCancelledError, OllamaClient, OllamaRespo
 from ai.prompts import PromptBuilder
 from ai.schemas import ChatMessage, ChatOptions, GenerationStats, StreamChunk, ToolCall
 from core.context import ContextManager
+from core.token_budget import TokenEstimator
 from core.permissions import ConfirmationCallback
 from memory.long_term import LongTermMemory, MemoryItem
 from tools.registry import ToolRegistry, ToolResult
@@ -63,6 +65,7 @@ class BardoAssistant:
         self._cancel_event = threading.Event()
         self._is_generating = False
         self._lock = threading.Lock()
+        self._estimator = TokenEstimator()
 
     @property
     def is_generating(self) -> bool:
@@ -72,6 +75,67 @@ class BardoAssistant:
     def configure_memory(self, enabled: bool, max_recalled: int) -> None:
         self._enable_long_term_memory = enabled
         self._max_recalled_memories = max(0, max_recalled)
+
+    # Tokens kept free for the model's reply inside the context window.
+    MIN_REPLY_RESERVE = 512
+    MAX_REPLY_RESERVE = 2048
+
+    def _prompt_budget(self, options: ChatOptions | None, tools: list[dict[str, Any]] | None) -> int:
+        window = (options.num_ctx if options and options.num_ctx else None) or 4096
+        reserve = max(self.MIN_REPLY_RESERVE, min(self.MAX_REPLY_RESERVE, window // 4))
+        return window - reserve - self._estimator.estimate_json(tools)
+
+    def summarize_if_needed(self, options: ChatOptions | None = None) -> bool:
+        """Fold messages that no longer fit the context into the conversation summary.
+
+        Runs after a reply (off the UI thread). Returns True when the summary changed.
+        """
+        context = self._context
+        if not context.needs_summary():
+            return False
+        conv = context.active_conversation
+        window = (options.num_ctx if options and options.num_ctx else None) or 4096
+        max_chars = int(window * self._estimator.chars_per_token * 0.6)
+        # Oldest first, as many as fit; anything left over is folded in on the next run,
+        # so no message is ever skipped.
+        lines: list[str] = []
+        used = 0
+        upto = conv.summary_upto
+        for index in range(conv.summary_upto, context.last_dropped):
+            message = conv.messages[index]
+            if message.role in ("user", "assistant") and message.content.strip():
+                line = f"{message.role}: {message.content.strip()[: max_chars // 2]}"
+                if lines and used + len(line) > max_chars:
+                    break
+                lines.append(line)
+                used += len(line) + 1
+            upto = index + 1
+        if not lines:
+            context.set_summary(conv.id, conv.summary, upto)
+            return False
+        transcript = "\n".join(lines)
+        request = [
+            ChatMessage(
+                role="system",
+                content=(
+                    "You maintain a running summary of a conversation between a user and the "
+                    "assistant Bardo. Merge the new messages into the current summary. Use at most "
+                    "10 short bullet points, keep facts, names, decisions, preferences and code "
+                    "identifiers, add nothing that was not said, and write in the same language "
+                    "as the conversation. Reply with the updated summary only."
+                ),
+            ),
+            ChatMessage(
+                role="user",
+                content=f"CURRENT SUMMARY:\n{conv.summary or '(none)'}\n\nNEW MESSAGES:\n{transcript}",
+            ),
+        ]
+        summary = self._client.chat_once(request, self._model_manager.active_model, options)
+        if not summary:
+            return False
+        context.set_summary(conv.id, summary, upto)
+        logger.info("Conversation %s summary updated (covers %d messages)", conv.id, upto)
+        return True
 
     def stop_generation(self) -> None:
         """Signal cooperative cancellation and abort the underlying HTTP stream."""
@@ -174,12 +238,17 @@ class BardoAssistant:
 
         try:
             for round_idx in range(MAX_TOOL_ROUNDS):
-                payload_messages = self._context.build_model_messages(system_prompt)
                 request_tools = (
                     effective_tools
                     if (allow_tools_in_request and round_idx < MAX_TOOL_ROUNDS - 1)
                     else None
                 )
+                payload_messages = self._context.build_model_messages(
+                    system_prompt,
+                    token_budget=self._prompt_budget(options, request_tools),
+                    estimator=self._estimator,
+                )
+                round_prompt_eval: int | None = None
 
                 round_content_parts: list[str] = []
                 round_tool_calls: list[ToolCall] = []
@@ -208,6 +277,7 @@ class BardoAssistant:
                                 eval_duration_ns_total += chunk.eval_duration
                             if chunk.prompt_eval_count is not None:
                                 prompt_eval_count_last = chunk.prompt_eval_count
+                                round_prompt_eval = chunk.prompt_eval_count
                         if on_chunk is not None:
                             on_chunk(chunk)
                 except OllamaResponseError as exc:
@@ -219,6 +289,12 @@ class BardoAssistant:
                         allow_tools_in_request = False
                         continue
                     raise
+
+                # Learn the real chars-per-token ratio from what Ollama counted.
+                sent_chars = sum(len(m.content) for m in payload_messages) + (
+                    len(json.dumps(request_tools, ensure_ascii=False)) if request_tools else 0
+                )
+                self._estimator.calibrate(sent_chars, round_prompt_eval)
 
                 round_content = "".join(round_content_parts)
                 if round_content:

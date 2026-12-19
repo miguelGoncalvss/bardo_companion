@@ -12,6 +12,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field
 
 from ai.schemas import ChatMessage
+from core.token_budget import TokenEstimator, select_window
 from config.settings import get_default_data_dir
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,10 @@ class Conversation(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     messages: list[ChatMessage] = Field(default_factory=list)
+    # Rolling summary of the oldest messages once they no longer fit the context
+    # window; ``summary_upto`` = how many leading messages the summary covers.
+    summary: str = ""
+    summary_upto: int = 0
 
     def add_message(self, message: ChatMessage) -> None:
         self.messages.append(message)
@@ -36,6 +41,8 @@ class Conversation(BaseModel):
     def clear(self) -> None:
         self.messages.clear()
         self.title = ""
+        self.summary = ""
+        self.summary_upto = 0
         self.updated_at = datetime.now(timezone.utc)
 
 
@@ -87,6 +94,7 @@ class ContextManager:
         self._max_context_messages = max(2, max_context_messages)
         self._conversations: list[Conversation] = []
         self._active_id: str | None = None
+        self.last_dropped = 0
 
         if self._repository is not None:
             self._conversations = self._repository.load_all()
@@ -149,10 +157,49 @@ class ContextManager:
         self.active_conversation.add_message(message)
         self.save()
 
-    def build_model_messages(self, system_prompt: str) -> list[ChatMessage]:
-        """Return system prompt plus the most recent conversation messages within window."""
-        history = self.active_conversation.messages[-self._max_context_messages :]
-        return [ChatMessage(role="system", content=system_prompt), *history]
+    def build_model_messages(
+        self,
+        system_prompt: str,
+        token_budget: int | None = None,
+        estimator: TokenEstimator | None = None,
+    ) -> list[ChatMessage]:
+        """System prompt plus the newest messages that fit ``token_budget`` tokens.
+
+        Without a budget only the message-count cap applies (legacy behaviour). Older
+        messages left out are represented by the conversation's rolling summary, if any.
+        ``last_dropped`` records how many leading messages were left out.
+        """
+        conv = self.active_conversation
+        estimator = estimator or TokenEstimator()
+        if token_budget is None:
+            history = conv.messages[-self._max_context_messages :]
+            self.last_dropped = len(conv.messages) - len(history)
+        else:
+            summary_cost = estimator.estimate(conv.summary) if conv.summary else 0
+            available = token_budget - estimator.estimate(system_prompt) - summary_cost
+            history, self.last_dropped = select_window(
+                conv.messages, max(256, available), estimator, self._max_context_messages
+            )
+        prompt = system_prompt
+        if conv.summary and self.last_dropped > 0:
+            prompt += (
+                "\n\nCONVERSATION SUMMARY (earlier messages that no longer fit in context):\n"
+                + conv.summary
+            )
+        return [ChatMessage(role="system", content=prompt), *history]
+
+    def needs_summary(self, min_new_messages: int = 4) -> bool:
+        """True when enough dropped messages are not yet covered by the summary."""
+        conv = self.active_conversation
+        return self.last_dropped - conv.summary_upto >= min_new_messages
+
+    def set_summary(self, conversation_id: str, summary: str, upto: int) -> None:
+        for conv in self._conversations:
+            if conv.id == conversation_id:
+                conv.summary = summary.strip()
+                conv.summary_upto = upto
+                self.save()
+                return
 
     def save(self) -> None:
         if self._repository is None:

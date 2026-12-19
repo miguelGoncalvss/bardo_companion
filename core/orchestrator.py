@@ -204,6 +204,14 @@ class BardoOrchestrator:
             keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
         )
 
+    def summarize_if_needed(self) -> bool:
+        """Update the active conversation's rolling summary when old messages fall out
+        of the context window (quick, deterministic, no reasoning)."""
+        options = self.current_chat_options().model_copy(
+            update={"temperature": 0.2, "think": self.model_manager.resolve_think(False)}
+        )
+        return self.assistant.summarize_if_needed(options)
+
     def set_think_enabled(self, enabled: bool) -> None:
         """Persist the chat's "Pensar" toggle without re-applying every other setting."""
         if self.settings.think_enabled == enabled:

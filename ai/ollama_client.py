@@ -119,6 +119,36 @@ class OllamaClient:
             except Exception as exc:
                 logger.debug("Error closing active Ollama stream during cancellation: %s", exc)
 
+    def chat_once(
+        self,
+        messages: list[ChatMessage],
+        model: str,
+        options: ChatOptions | None = None,
+    ) -> str:
+        """Non-streaming /api/chat call returning the reply text (used for summaries)."""
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [msg.to_ollama_payload() for msg in messages],
+            "stream": False,
+        }
+        if options is not None:
+            payload["options"] = options.to_ollama_payload()
+            if options.think is not None:
+                payload["think"] = options.think
+            if options.keep_alive is not None:
+                payload["keep_alive"] = options.keep_alive
+        try:
+            response = self._client.post("/api/chat", json=payload)
+        except httpx.TimeoutException as exc:
+            raise OllamaTimeoutError(f"Ollama timed out: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise OllamaConnectionError(f"Could not reach Ollama: {exc}") from exc
+        if response.status_code >= 400:
+            raise OllamaResponseError(
+                f"Ollama /api/chat failed ({response.status_code}): {self._extract_error_message(response)}"
+            )
+        return str((response.json().get("message") or {}).get("content") or "").strip()
+
     def list_running(self) -> dict[str, tuple[int, int]]:
         """Loaded models from /api/ps as {name: (total_bytes, bytes_in_vram)}."""
         response = self._client.get("/api/ps", timeout=httpx.Timeout(self._connect_timeout + 2.0))

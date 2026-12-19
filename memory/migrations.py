@@ -48,9 +48,15 @@ def _v2_message_images(conn: Connection) -> None:
     add_column_if_missing(conn, "messages", "images_json", "TEXT")
 
 
+def _v3_conversation_summary(conn: Connection) -> None:
+    add_column_if_missing(conn, "conversations", "summary", "TEXT")
+    add_column_if_missing(conn, "conversations", "summary_upto", "INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "messages: per-reply stats and visible reasoning", _v1_message_stats_and_thinking),
     Migration(2, "messages: attached images", _v2_message_images),
+    Migration(3, "conversations: rolling summary of messages beyond the context window", _v3_conversation_summary),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

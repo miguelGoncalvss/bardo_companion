@@ -35,7 +35,7 @@ from interface.components.layout import divider
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import MascotWidget
 from interface.styles.theme import PALETTE, repolish, set_tone
-from interface.workers import ChatStreamWorker
+from interface.workers import ChatStreamWorker, SummaryWorker
 from monitoring.gpu_monitor import GpuUsageSampler
 from monitoring.system_monitor import CpuUsageSampler
 from tools.registry import ToolResult
@@ -85,6 +85,7 @@ class ChatPage(QWidget):
         self._i18n = orchestrator.i18n
         self._renderer = MarkdownRenderer()
         self._worker: ChatStreamWorker | None = None
+        self._summary_worker: SummaryWorker | None = None
         self._active_assistant_bubble: ChatMessageWidget | None = None
         self._message_widgets: list[ChatMessageWidget] = []
         self._updating_history_list = False
@@ -419,6 +420,8 @@ class ChatPage(QWidget):
         if self._worker is not None and self._worker.isRunning():
             self._worker.request_stop()
             self._worker.wait(timeout_ms)
+        if self._summary_worker is not None and self._summary_worker.isRunning():
+            self._summary_worker.wait(timeout_ms)
 
     def sync_settings(self) -> None:
         self.sync_thinking_support()
@@ -629,6 +632,7 @@ class ChatPage(QWidget):
                 text=preview,
             )
         self.memory_updated.emit()
+        self._start_summary_if_needed()
 
         if result.cancelled:
             self._orchestrator.set_state(BardoState.IDLE)
@@ -643,6 +647,22 @@ class ChatPage(QWidget):
                 BardoState.SUCCESS,
             )
             self._idle_reset_timer.start()
+
+    def _start_summary_if_needed(self) -> None:
+        """Old messages fell out of the context window → refresh the summary off-thread."""
+        if not self._orchestrator.context.needs_summary():
+            return
+        if self._summary_worker is not None:
+            return  # one at a time; the next reply will catch up
+        worker = SummaryWorker(self._orchestrator.summarize_if_needed, parent=self)
+        worker.finished.connect(self._on_summary_done)
+        self._summary_worker = worker
+        worker.start()
+
+    def _on_summary_done(self) -> None:
+        if self._summary_worker is not None:
+            self._summary_worker.deleteLater()
+            self._summary_worker = None
 
     def _on_generation_failed(self, error_message: str) -> None:
         self._set_mood(None)
