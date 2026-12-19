@@ -14,7 +14,7 @@ from interface.styles.theme import set_tone
 
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download"
 # Approximate download sizes shown before pulling.
-MODEL_SIZES = {"qwen3.5:4b": "3,3 GB", "qwen3:4b": "2,5 GB", "nomic-embed-text": "274 MB"}
+MODEL_SIZES = {"qwen3.5:4b": "3,3 GB", "qwen3:4b": "2,5 GB", "nomic-embed-text": "274 MB", "bge-m3": "1,2 GB"}
 
 
 class PullWorker(QThread):

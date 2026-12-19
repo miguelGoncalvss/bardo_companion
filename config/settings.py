@@ -125,7 +125,7 @@ class AppSettings(BaseModel):
     # Keep the model loaded in memory between messages (0 = Ollama default of 5 min).
     keep_alive_minutes: int = Field(default=30, ge=0, le=1440)
     # Local embedding model (runs on the CPU) for meaning-based memory and document search.
-    embedding_model: str = Field(default="nomic-embed-text")
+    embedding_model: str = Field(default="bge-m3")
     semantic_search: bool = Field(default=True)
     # Folders indexed into the local knowledge base (their files are read and embedded).
     knowledge_directories: list[str] = Field(default_factory=list)

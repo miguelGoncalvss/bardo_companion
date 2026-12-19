@@ -84,6 +84,9 @@ class KnowledgeBase:
         self._lock = threading.Lock()
         self._cache: tuple[list[int], list[list[float]]] | None = None
 
+    def _min_similarity(self) -> float:
+        return getattr(self._embedder, "floor", self.MIN_SIMILARITY)
+
     def set_embedder(self, embedder: Embedder | None) -> None:
         self._embedder = embedder
         self._cache = None
@@ -237,7 +240,7 @@ class KnowledgeBase:
             for chunk in chunks:
                 overlap = len(query_tokens & _tokenize(chunk.text)) if query_tokens else 0
                 similarity = similarities.get(chunk.id, 0.0)
-                if similarity < self.MIN_SIMILARITY and overlap == 0:
+                if similarity < self._min_similarity() and overlap == 0:
                     continue
                 if not similarities and overlap == 0:
                     continue
@@ -289,7 +292,7 @@ class KnowledgeBase:
             for message in messages:
                 overlap = len(query_tokens & _tokenize(message.content)) if query_tokens else 0
                 similarity = similarities.get(message.id, 0.0)
-                if (similarity < self.MIN_SIMILARITY or not similarities) and overlap == 0:
+                if (similarity < self._min_similarity() or not similarities) and overlap == 0:
                     continue
                 scored.append((similarity + min(0.15, 0.04 * overlap), message))
             scored.sort(key=lambda pair: pair[0], reverse=True)

@@ -54,9 +54,9 @@ def test_missing_requirements(tmp_path: Path) -> None:
     models = [ModelInfo(name="qwen3.5:4b")]
     orch.model_manager._installed_models = models  # what a health check would have cached
     orch.update_health(HealthStatus(available=True, base_url="http://x", models=models))
-    assert missing_requirements(orch) == ["nomic-embed-text"]
+    assert missing_requirements(orch) == ["bge-m3"]
 
-    models.append(ModelInfo(name="nomic-embed-text:latest"))
+    models.append(ModelInfo(name="bge-m3:latest"))
     assert missing_requirements(orch) == []
     orch.update_settings(first_run_done=True)
     assert SettingsStore(path=tmp_path / "s.json").load().first_run_done is True

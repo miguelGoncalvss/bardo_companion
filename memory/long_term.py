@@ -245,8 +245,9 @@ class LongTermMemory:
             return count
 
     # Cosine above which a memory counts as "about" the query, and the weight that turns
-    # similarity into score points (calibrated for nomic-embed-text, whose scores bunch up
+    # similarity into score points (defaults; calibrated per model in knowledge/embedder.py — scores bunch up
     # between ~0.45 and ~0.75).
+    # Defaults; the embedder's own calibrated cut-offs are used when it provides them.
     SEMANTIC_FLOOR = 0.5
     SEMANTIC_MATCH = 0.58
     SEMANTIC_WEIGHT = 20.0
@@ -275,6 +276,8 @@ class LongTermMemory:
                 return []
 
             similarities = self._semantic_similarities(query, records, embedder) if embedder else {}
+            floor = getattr(embedder, "floor", self.SEMANTIC_FLOOR)
+            match = getattr(embedder, "match", self.SEMANTIC_MATCH)
 
             scored: list[tuple[float, LongTermMemoryRecord]] = []
             for rec in records:
@@ -282,12 +285,12 @@ class LongTermMemory:
                 overlap = len(query_tokens & mem_tokens) if query_tokens else 0
                 category_boost = 1.25 if rec.category in ("explicit", "preference") else 0.7
                 similarity = similarities.get(rec.id, 0.0)
-                semantic_bonus = max(0.0, similarity - self.SEMANTIC_FLOOR) * self.SEMANTIC_WEIGHT
+                semantic_bonus = max(0.0, similarity - floor) * self.SEMANTIC_WEIGHT
                 score = (overlap * 3.0) + (rec.importance * 0.65) + category_boost + semantic_bonus
                 # Include memories that match the query (words or meaning) or are high-priority profile facts
                 if (
                     overlap > 0
-                    or similarity >= self.SEMANTIC_MATCH
+                    or similarity >= match
                     or rec.importance >= 4
                     or rec.category in ("explicit", "preference")
                 ):

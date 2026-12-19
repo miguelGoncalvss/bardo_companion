@@ -18,7 +18,17 @@ try:  # numpy makes large similarity scans fast; everything still works without 
 except Exception:  # pragma: no cover - numpy is a declared dependency
     _np = None
 
-DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
+DEFAULT_EMBEDDING_MODEL = "bge-m3"
+
+# Per-model similarity cut-offs: (floor, match). Below ``floor`` a passage is noise; at or
+# above ``match`` it counts as "about" the query on its own. Measured on Portuguese
+# paraphrase queries (no shared words): bge-m3 right answers >= 0.51, 90% of wrong ones
+# <= 0.46, unrelated questions <= 0.44. nomic-embed-text's ranges overlap heavily.
+_THRESHOLDS: dict[str, tuple[float, float]] = {
+    "bge-m3": (0.45, 0.52),
+    "nomic-embed-text": (0.50, 0.58),
+}
+_DEFAULT_THRESHOLDS = (0.50, 0.58)
 
 # Some embedding models are trained with task prefixes and work noticeably better with them.
 _TASK_PREFIXES: dict[str, tuple[str, str]] = {
@@ -66,6 +76,14 @@ class Embedder:
         self._client = client
         self.model = model
         self._keep_alive = keep_alive
+
+    @property
+    def floor(self) -> float:
+        return _THRESHOLDS.get(self.model.split(":", 1)[0].lower(), _DEFAULT_THRESHOLDS)[0]
+
+    @property
+    def match(self) -> float:
+        return _THRESHOLDS.get(self.model.split(":", 1)[0].lower(), _DEFAULT_THRESHOLDS)[1]
 
     def embed_query(self, text: str) -> list[float]:
         query_prefix, _ = _prefixes(self.model)
