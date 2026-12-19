@@ -21,9 +21,17 @@ logger = logging.getLogger(__name__)
 
 _P = PALETTE
 _MONO = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace"
-_CODE_BG = "#0B0D12"
+_FORMATTERS: dict[str, HtmlFormatter] = {}
 
-_PYGMENTS_FORMATTER = HtmlFormatter(noclasses=True, nowrap=True, style="one-dark")
+
+def _formatter() -> HtmlFormatter:
+    """Pygments formatter matching the active theme (dark: one-dark, light: friendly)."""
+    from interface.styles import theme
+
+    style = "friendly" if theme.CURRENT_THEME == "light" else "one-dark"
+    if style not in _FORMATTERS:
+        _FORMATTERS[style] = HtmlFormatter(noclasses=True, nowrap=True, style=style)
+    return _FORMATTERS[style]
 
 
 def _highlight_code(code: str, lang: str, index: int | None = None, copy_label: str = "") -> str:
@@ -39,7 +47,7 @@ def _highlight_code(code: str, lang: str, index: int | None = None, copy_label: 
         lexer = TextLexer()
 
     try:
-        highlighted = highlight(code.rstrip("\n"), lexer, _PYGMENTS_FORMATTER)
+        highlighted = highlight(code.rstrip("\n"), lexer, _formatter())
     except Exception as exc:
         logger.debug("Falling back to plain code rendering: %s", exc)
         highlighted = html.escape(code.rstrip("\n"))
@@ -65,11 +73,11 @@ def _highlight_code(code: str, lang: str, index: int | None = None, copy_label: 
     return (
         f'<table width="100%" cellspacing="0" cellpadding="0" '
         f'style="margin-top:6px; margin-bottom:10px; border-collapse:collapse; '
-        f'border:1px solid {_P["border"]}; background-color:{_CODE_BG};">'
+        f'border:1px solid {_P["border"]}; background-color:{_P["code_bg"]};">'
         f'<tr><td style="{header_style}">{header}</td></tr>'
         f'<tr><td style="padding:10px 12px;">'
         f'<pre style="margin:0px; white-space:pre-wrap; font-family:{_MONO}; '
-        f'font-size:12.5px; color:#D4D8E0;">{highlighted}</pre>'
+        f'font-size:12.5px; color:{_P["code_text"]};">{highlighted}</pre>'
         "</td></tr></table>"
     )
 
@@ -110,7 +118,7 @@ class MarkdownRenderer:
             "p { margin-top: 0px; margin-bottom: 10px; line-height: 125%; }"
             f"h1, h2, h3, h4 {{ color: {_P['text_primary']}; font-weight: 600; margin-top: 14px; margin-bottom: 6px; }}"
             "h1 { font-size: 18px; } h2 { font-size: 16px; } h3, h4 { font-size: 14px; }"
-            f"code {{ background-color: {_P['surface_raised']}; color: #D4D8E0; font-family: {_MONO}; "
+            f"code {{ background-color: {_P['surface_raised']}; color: {_P['code_text']}; font-family: {_MONO}; "
             "font-size: 12.5px; }"
             f"a {{ color: {_P['accent_text']}; text-decoration: none; }}"
             f"blockquote {{ margin: 6px 0px 10px 0px; padding-left: 12px; color: {_P['text_secondary']}; "

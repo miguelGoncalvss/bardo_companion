@@ -43,6 +43,49 @@ DARK_PALETTE = {
     "danger": "#E5566B",
     "danger_text": "#F2899A",
     "violet": "#A78BFA",
+    "violet_text": "#C9B8FC",
+    # Overlays and extras
+    "overlay": "rgba(255, 255, 255, 0.05)",
+    "overlay_strong": "rgba(255, 255, 255, 0.07)",
+    "border_hover": "#3D4354",
+    "code_bg": "#0B0D12",
+    "code_text": "#D4D8E0",
+    "scrollbar": "rgba(255, 255, 255, 0.10)",
+    "scrollbar_hover": "rgba(255, 255, 255, 0.18)",
+}
+
+LIGHT_PALETTE = {
+    "bg_app": "#F5F6F9",
+    "bg_sidebar": "#ECEEF3",
+    "surface": "#FFFFFF",
+    "surface_raised": "#F1F3F7",
+    "surface_hover": "#E8EBF1",
+    "input": "#FFFFFF",
+    "border": "#E1E4EA",
+    "border_strong": "#CBD0DA",
+    "text_primary": "#1B1E26",
+    "text_secondary": "#4A5162",
+    "text_muted": "#778092",
+    "accent": "#4A68E8",
+    "accent_hover": "#3D5BDB",
+    "accent_pressed": "#3450C7",
+    "accent_soft": "rgba(74, 104, 232, 0.12)",
+    "accent_text": "#3451C7",
+    "success": "#1F9D63",
+    "success_text": "#16784A",
+    "warning": "#C98410",
+    "warning_text": "#8F5C05",
+    "danger": "#D9344D",
+    "danger_text": "#B32238",
+    "violet": "#7C5CE0",
+    "violet_text": "#5F40C8",
+    "overlay": "rgba(0, 0, 0, 0.04)",
+    "overlay_strong": "rgba(0, 0, 0, 0.07)",
+    "border_hover": "#B5BCC9",
+    "code_bg": "#F6F7FA",
+    "code_text": "#1F2330",
+    "scrollbar": "rgba(0, 0, 0, 0.16)",
+    "scrollbar_hover": "rgba(0, 0, 0, 0.28)",
 }
 
 # The active palette. Modules import this dict object; apply_appearance() swaps its
@@ -70,7 +113,7 @@ UI_SCALES = (0.9, 1.0, 1.1, 1.25)
 
 
 def _palettes() -> dict[str, dict[str, str]]:
-    return {"dark": DARK_PALETTE, "light": globals().get("LIGHT_PALETTE", DARK_PALETTE)}
+    return {"dark": DARK_PALETTE, "light": LIGHT_PALETTE}
 
 
 def apply_appearance(theme: str = "dark", scale: float = 1.0) -> None:
@@ -185,11 +228,11 @@ def build_stylesheet() -> str:
         font-weight: 500;
     }}
     QPushButton#NavButton:hover {{
-        background-color: rgba(255, 255, 255, 0.04);
+        background-color: {p['overlay']};
         color: {p['text_primary']};
     }}
     QPushButton#NavButton[active="true"] {{
-        background-color: rgba(255, 255, 255, 0.07);
+        background-color: {p['overlay_strong']};
         color: {p['text_primary']};
         font-weight: 600;
     }}
@@ -321,7 +364,7 @@ def build_stylesheet() -> str:
         font-size: 11.5px;
         font-weight: 500;
         padding: 3px 8px;
-        background-color: rgba(255, 255, 255, 0.05);
+        background-color: {p['overlay']};
         border: 1px solid {p['border']};
         color: {p['text_secondary']};
     }}
@@ -350,11 +393,11 @@ def build_stylesheet() -> str:
         font-size: 11px;
         font-weight: 600;
         padding: 2px 7px;
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: {p['overlay']};
         color: {p['text_secondary']};
     }}
     QLabel#Pill[category="explicit"] {{ background-color: {p['accent_soft']}; color: {p['accent_text']}; }}
-    QLabel#Pill[category="preference"] {{ background-color: rgba(167, 139, 250, 0.14); color: #C9B8FC; }}
+    QLabel#Pill[category="preference"] {{ background-color: rgba(167, 139, 250, 0.14); color: {p['violet_text']}; }}
     QLabel#Pill[category="fact"] {{ background-color: rgba(63, 178, 127, 0.14); color: {p['success_text']}; }}
     QLabel#Tag {{
         font-size: 11.5px;
@@ -394,7 +437,7 @@ def build_stylesheet() -> str:
     }}
     QPushButton#SecondaryButton:hover {{
         background-color: {p['surface_hover']};
-        border-color: #3D4354;
+        border-color: {p['border_hover']};
     }}
     QPushButton#SecondaryButton:disabled {{ color: {p['text_muted']}; }}
     QPushButton#GhostButton {{
@@ -405,7 +448,7 @@ def build_stylesheet() -> str:
         padding: 7px 10px;
     }}
     QPushButton#GhostButton:hover {{
-        background-color: rgba(255, 255, 255, 0.05);
+        background-color: {p['overlay']};
         color: {p['text_primary']};
     }}
     QPushButton#GhostButton:disabled {{ color: {p['text_muted']}; }}
@@ -426,7 +469,7 @@ def build_stylesheet() -> str:
         border-radius: 7px;
         padding: 6px;
     }}
-    QPushButton#IconButton:hover {{ background-color: rgba(255, 255, 255, 0.06); }}
+    QPushButton#IconButton:hover {{ background-color: {p['overlay']}; }}
     QPushButton#IconButton[danger="true"]:hover {{ background-color: rgba(229, 86, 107, 0.16); }}
     QPushButton#SendButton {{
         background-color: {p['accent']};
@@ -444,7 +487,7 @@ def build_stylesheet() -> str:
         font-size: 12.5px;
     }}
     QPushButton#ToggleChip:hover {{
-        background-color: rgba(255, 255, 255, 0.04);
+        background-color: {p['overlay']};
         color: {p['text_primary']};
     }}
     QPushButton#ToggleChip:checked {{
@@ -465,7 +508,7 @@ def build_stylesheet() -> str:
         border: 1px solid {p['border_strong']};
         border-radius: 8px;
     }}
-    QPushButton#StopButton:hover {{ background-color: #2A2F3B; }}
+    QPushButton#StopButton:hover {{ background-color: {p['surface_hover']}; }}
 
     /* ---------- Inputs ---------- */
     QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
@@ -479,7 +522,7 @@ def build_stylesheet() -> str:
         selection-color: #FFFFFF;
     }}
     QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
-        border-color: #3D4354;
+        border-color: {p['border_hover']};
     }}
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
         border: 1px solid {p['accent']};
@@ -529,7 +572,7 @@ def build_stylesheet() -> str:
     }}
     QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
     QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: {p['overlay']};
         border-radius: 4px;
     }}
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
@@ -702,17 +745,17 @@ def build_stylesheet() -> str:
         border: none;
     }}
     QListWidget#ConversationList::item:hover {{
-        background-color: rgba(255, 255, 255, 0.04);
+        background-color: {p['overlay']};
         color: {p['text_primary']};
     }}
     QListWidget#ConversationList::item:selected {{
-        background-color: rgba(255, 255, 255, 0.07);
+        background-color: {p['overlay_strong']};
         color: {p['text_primary']};
     }}
 
     /* ---------- Progress ---------- */
     QProgressBar {{
-        background-color: rgba(255, 255, 255, 0.06);
+        background-color: {p['overlay']};
         border: none;
         border-radius: 2px;
         max-height: 4px;
@@ -746,18 +789,18 @@ def build_stylesheet() -> str:
         margin: 2px;
     }}
     QScrollBar::handle:vertical {{
-        background: rgba(255, 255, 255, 0.10);
+        background: {p['scrollbar']};
         border-radius: 3px;
         min-height: 32px;
     }}
-    QScrollBar::handle:vertical:hover {{ background: rgba(255, 255, 255, 0.18); }}
+    QScrollBar::handle:vertical:hover {{ background: {p['scrollbar_hover']}; }}
     QScrollBar:horizontal {{
         background: transparent;
         height: 10px;
         margin: 2px;
     }}
     QScrollBar::handle:horizontal {{
-        background: rgba(255, 255, 255, 0.10);
+        background: {p['scrollbar']};
         border-radius: 3px;
         min-width: 32px;
     }}
