@@ -50,6 +50,10 @@ class ChatPage(QWidget):
     tools_updated = Signal()
     # What Bardo is doing in the chat (listening/thinking/writing/coding/tool, or None).
     mood_changed = Signal(object, str)
+    # Reply lifecycle for the quick-ask window and notifications.
+    reply_progress = Signal(str)  # answer text so far
+    reply_completed = Signal(str)  # final answer text
+    reply_failed = Signal(str)  # error message
 
     # Below this page width the conversation list hides unless the user opens it.
     HISTORY_AUTO_HIDE_BELOW = 760
@@ -278,13 +282,17 @@ class ChatPage(QWidget):
 
     # ----- public API --------------------------------------------------------------
 
-    def send_prompt(self, text: str) -> None:
-        """Programmatically submit a user prompt (e.g. from Home quick command)."""
+    def send_prompt(self, text: str) -> bool:
+        """Programmatically submit a prompt (Home quick command, quick-ask window).
+
+        Returns False when it could not be sent (empty, or a reply is still running).
+        """
         cleaned = text.strip()
         if not cleaned or self._is_generating():
-            return
+            return False
         self._input_edit.setPlainText(cleaned)
         self._on_send_clicked()
+        return True
 
     def stop_generation(self) -> None:
         """Abort the active streaming request."""
@@ -390,6 +398,7 @@ class ChatPage(QWidget):
         in_code = bubble.content.count("```") % 2 == 1
         self._set_mood("coding" if in_code else "writing")
         self._scroll_to_bottom()
+        self.reply_progress.emit(bubble.content)
 
     def _update_live_stats(self, sample: bool = True) -> None:
         bubble = self._active_assistant_bubble
@@ -441,6 +450,7 @@ class ChatPage(QWidget):
             self._orchestrator.activity_log.record("home.activity.memory_saved", BardoState.SUCCESS, text=preview)
         self.memory_updated.emit()
         self._start_summary_if_needed()
+        self.reply_completed.emit(result.content or "")
 
         if result.cancelled:
             self._orchestrator.set_state(BardoState.IDLE)
@@ -467,6 +477,7 @@ class ChatPage(QWidget):
         self._refresh_history_list()
 
         self._error_label.setText(f"{self._i18n.t('chat.error_prefix')} {error_message}")
+        self.reply_failed.emit(error_message)
         self._error_banner.setVisible(True)
         self._orchestrator.set_state(BardoState.ERROR)
         self._orchestrator.activity_log.record("home.activity.chat_error", BardoState.ERROR, error=error_message[:90])

@@ -67,6 +67,10 @@ class SettingsPage(QWidget):
 
         self._auto_scroll_check = QCheckBox(general_card)
         general_form.addRow("", self._auto_scroll_check)
+        self._hotkey_check = QCheckBox(general_card)
+        general_form.addRow("", self._hotkey_check)
+        self._notify_check = QCheckBox(general_card)
+        general_form.addRow("", self._notify_check)
         layout.addWidget(general_card)
 
         # Personality section
@@ -264,6 +268,8 @@ class SettingsPage(QWidget):
             self._lang_combo.setCurrentIndex(lang_idx)
 
         self._auto_scroll_check.setChecked(settings.auto_scroll)
+        self._hotkey_check.setChecked(settings.global_hotkey_enabled)
+        self._notify_check.setChecked(settings.notify_on_reply)
         preset_index = self._preset_combo.findData(settings.personality_preset)
         self._preset_combo.setCurrentIndex(max(0, preset_index))
         self._instructions_edit.setPlainText(settings.personality_instructions)
@@ -351,6 +357,8 @@ class SettingsPage(QWidget):
                 context_window=int(self._window_combo.currentData()),
                 keep_alive_minutes=int(self._keep_spin.value()),
                 auto_scroll=self._auto_scroll_check.isChecked(),
+                global_hotkey_enabled=self._hotkey_check.isChecked(),
+                notify_on_reply=self._notify_check.isChecked(),
                 personality_preset=self._preset_combo.currentData() or "balanced",
                 personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                 ),
@@ -391,6 +399,8 @@ class SettingsPage(QWidget):
         self._lang_label.setText(self._i18n.t("settings.language"))
         self._lang_hint.setText(self._i18n.t("settings.language_hint"))
         self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
+        self._hotkey_check.setText(self._i18n.t("settings.global_hotkey"))
+        self._notify_check.setText(self._i18n.t("settings.notify_on_reply"))
 
         self._url_label.setText(self._i18n.t("settings.ollama_url"))
         self._model_label.setText(self._i18n.t("settings.model"))

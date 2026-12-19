@@ -123,3 +123,46 @@ def test_chat_reports_mascot_moods_in_order(tmp_path: Path) -> None:
     assert moods == ["listening", "thinking", "writing", "coding", "writing", None]
     window.close()
     app.processEvents()
+
+
+def test_quick_window_streams_the_answer_and_skips_notification(tmp_path: Path) -> None:
+    import json
+    import time
+
+    app = _get_qapp()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/chat":
+            lines = [json.dumps({"message": {"role": "assistant", "content": t}, "done": False}) for t in ["8 + 8 ", "= 16"]]
+            lines.append(json.dumps({"message": {"role": "assistant", "content": ""}, "done": True}))
+            return httpx.Response(200, content=("\n".join(lines) + "\n").encode())
+        raise httpx.ConnectError("offline", request=request)
+
+    client = OllamaClient(
+        base_url="http://localhost:11434",
+        http_client=httpx.Client(base_url="http://localhost:11434", transport=httpx.MockTransport(handler)),
+    )
+    orchestrator = BardoOrchestrator(
+        settings_store=SettingsStore(path=tmp_path / "settings.json"), client=client, db_path=tmp_path / "q.db"
+    )
+    window = MainWindow(orchestrator)
+    notifications: list[tuple[str, str]] = []
+    window.notify = lambda title, body: notifications.append((title, body))  # type: ignore[method-assign]
+
+    window._quick.summon()
+    window._quick.input.setText("quanto é 8 + 8?")
+    window._quick._submit()
+    # A second question while the first is running is refused politely.
+    window._on_quick_ask("outra pergunta")
+    assert "ainda está respondendo" in window._quick.answer.toPlainText()
+
+    deadline = time.time() + 10
+    while window._chat_page._worker is not None and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+    assert "= 16" in window._quick.answer.toPlainText()
+    assert notifications == []  # asked from the quick box: no desktop notification
+    window.close()
+    app.processEvents()

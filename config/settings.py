@@ -115,6 +115,10 @@ class AppSettings(BaseModel):
     # Tone preset (see ai/prompts.PERSONALITY_PRESETS) and the user's own instructions.
     personality_preset: str = Field(default="balanced")
     personality_instructions: str = Field(default="", max_length=1500)
+    # Ctrl+Alt+B opens the quick-ask box from any app (Windows).
+    global_hotkey_enabled: bool = Field(default=True)
+    # Desktop notification when a reply finishes while Bardo is not in focus.
+    notify_on_reply: bool = Field(default=True)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

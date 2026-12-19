@@ -547,6 +547,17 @@ def build_stylesheet() -> str:
         font-size: 11px;
         color: {p['text_muted']};
     }}
+    QFrame#QuickPanel {{
+        background-color: {p['surface']};
+        border: 1px solid {p['border_strong']};
+        border-radius: 14px;
+    }}
+    QLineEdit#QuickInput {{
+        background-color: transparent;
+        border: none;
+        font-size: 16px;
+        padding: 6px 2px;
+    }}
     QPushButton#ThinkingToggle {{
         background-color: transparent;
         border: none;

@@ -14,13 +14,16 @@ from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
+from interface.global_hotkey import GlobalHotkey
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
 from interface.pages.memory_page import MemoryPage
 from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
+from interface.quick_window import QuickAskWindow
 from interface.styles.theme import build_stylesheet
+from interface.tray import TrayController
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
 from monitoring.alerts import SystemAlerts
 from monitoring.gpu_monitor import GpuUsageSampler
@@ -102,6 +105,23 @@ class MainWindow(QMainWindow):
         self._orchestrator.i18n.subscribe(self._on_language_changed)
         self._orchestrator.activity_log.subscribe(self._on_activity_recorded)
 
+        # Tray icon, notifications and the Ctrl+Alt+B quick-ask box.
+        self._tray = TrayController(self)
+        self._tray.open_requested.connect(self.bring_to_front)
+        self._tray.quick_requested.connect(self.toggle_quick_window)
+        self._tray.quit_requested.connect(self.close)
+        self._quick = QuickAskWindow()
+        self._quick.setStyleSheet(build_stylesheet())  # top-level: does not inherit ours
+        self._quick.ask.connect(self._on_quick_ask)
+        self._quick.open_chat_requested.connect(self._open_chat_from_quick)
+        self._quick_waiting = False
+        self._chat_page.reply_progress.connect(self._on_reply_progress)
+        self._chat_page.reply_completed.connect(self._on_reply_completed)
+        self._chat_page.reply_failed.connect(self._on_reply_failed)
+        self._chat_page.mood_changed.connect(self._on_mood_for_quick)
+        self._hotkey: GlobalHotkey | None = None
+        self._apply_hotkey_setting()
+
         # Real-time local hardware telemetry timer (independent of AI engine)
         self._monitor_timer = QTimer(self)
         self._monitor_timer.setInterval(2000)
@@ -114,6 +134,65 @@ class MainWindow(QMainWindow):
 
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
+
+    # ----- tray, notifications, quick-ask -------------------------------------
+
+    def notify(self, title: str, body: str) -> None:
+        self._tray.notify(title, body)
+
+    def bring_to_front(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def toggle_quick_window(self) -> None:
+        if self._quick.isVisible():
+            self._quick.hide()
+        else:
+            self._quick.summon()
+
+    def _apply_hotkey_setting(self) -> None:
+        enabled = self._orchestrator.settings.global_hotkey_enabled
+        if enabled and self._hotkey is None:
+            self._hotkey = GlobalHotkey(self.toggle_quick_window)
+        elif not enabled and self._hotkey is not None:
+            self._hotkey.unregister()
+            self._hotkey = None
+
+    def _on_quick_ask(self, text: str) -> None:
+        if self._chat_page.send_prompt(text):
+            self._quick_waiting = True
+        else:
+            self._quick.show_answer(self._orchestrator.i18n.t("quick.busy"))
+
+    def _open_chat_from_quick(self) -> None:
+        self._quick.hide()
+        self._switch_page(self.PAGE_CHAT)
+        self.bring_to_front()
+
+    def _on_reply_progress(self, text: str) -> None:
+        if self._quick_waiting and self._quick.isVisible():
+            self._quick.show_answer(text)
+
+    def _on_reply_completed(self, text: str) -> None:
+        from_quick = self._quick_waiting
+        self._quick_waiting = False
+        if from_quick and self._quick.isVisible():
+            self._quick.show_answer(text)
+            return
+        if self._orchestrator.settings.notify_on_reply and not self.isActiveWindow() and text.strip():
+            preview = " ".join(text.split())
+            body = preview[:140] + ("…" if len(preview) > 140 else "")
+            self.notify(self._orchestrator.i18n.t("notify.reply_title"), body)
+
+    def _on_mood_for_quick(self, mood: str | None, _detail: str) -> None:
+        name = mood or "idle"
+        self._quick.mascot.set_state({"tool": "executing"}.get(name, name))
+
+    def _on_reply_failed(self, message: str) -> None:
+        if self._quick_waiting and self._quick.isVisible():
+            self._quick.show_answer(f"⚠ {message}")
+        self._quick_waiting = False
 
     def _switch_page(self, index: int) -> None:
         self._stack.setCurrentIndex(index)
@@ -144,6 +223,7 @@ class MainWindow(QMainWindow):
         self._memory_page.refresh_memories()
         self._tools_page.refresh_view()
         self._home_page.update_health(self._orchestrator.last_health)
+        self._apply_hotkey_setting()
         self.trigger_health_check()
 
     def _retranslate_window(self) -> None:
@@ -156,6 +236,14 @@ class MainWindow(QMainWindow):
         self._knowledge_page.retranslate()
         self._tools_page.retranslate()
         self._settings_page.retranslate()
+        hotkey_note = "Ctrl+Alt+B" if self._hotkey is not None and self._hotkey.registered else ""
+        self._tray.retranslate(
+            i18n.t("tray.open"),
+            f"{i18n.t('tray.quick')}\t{hotkey_note}".rstrip(),
+            i18n.t("tray.quit"),
+            i18n.t("app.name").title(),
+        )
+        self._quick.retranslate(i18n.t("quick.placeholder"), i18n.t("quick.hint"), i18n.t("quick.open_chat"))
 
     # Below this window width the sidebar collapses to an icon rail.
     COMPACT_SIDEBAR_BELOW = 1100
@@ -180,10 +268,8 @@ class MainWindow(QMainWindow):
         self._orchestrator.activity_log.record(
             f"home.alert.{alert.key}", BardoState.ERROR, value=f"{alert.value:.0f}"
         )
-        notify = getattr(self, "notify", None)
-        if callable(notify):
-            i18n = self._orchestrator.i18n
-            notify(i18n.t("notify.resource_title"), i18n.t(f"home.alert.{alert.key}", value=f"{alert.value:.0f}"))
+        i18n = self._orchestrator.i18n
+        self.notify(i18n.t("notify.resource_title"), i18n.t(f"home.alert.{alert.key}", value=f"{alert.value:.0f}"))
 
     def trigger_health_check(self) -> None:
         """Probe Ollama connectivity in a background worker thread."""
@@ -219,6 +305,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._monitor_timer.stop()
+        if self._hotkey is not None:
+            self._hotkey.unregister()
+        self._quick.close()
+        self._tray.hide()
         # Indexing writes to the database: stop it before the database is closed.
         self._knowledge_page.shutdown_worker(5000)
         # Close client and cancel active streams first so blocked sockets unblock promptly.
