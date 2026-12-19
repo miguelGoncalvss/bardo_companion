@@ -40,6 +40,63 @@ class HealthCheckWorker(QThread):
         self.completed.emit(status)
 
 
+class TranscribeWorker(QThread):
+    """Turns a recorded clip into text with Whisper (loads the model on first use)."""
+
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, stt, audio, language: str | None, parent=None) -> None:
+        super().__init__(parent)
+        self._stt, self._audio, self._language = stt, audio, language
+
+    def run(self) -> None:
+        try:
+            self.done.emit(self._stt.transcribe(self._audio, self._language))
+        except Exception as exc:
+            logger.exception("Transcription failed: %s", exc)
+            self.failed.emit(str(exc))
+
+
+class SpeakWorker(QThread):
+    """Plays a reply aloud; ``stop()`` interrupts within ~50 ms."""
+
+    failed = Signal(str)
+
+    def __init__(self, tts, text: str, parent=None) -> None:
+        super().__init__(parent)
+        self._tts, self._text = tts, text
+
+    def run(self) -> None:
+        try:
+            if not self._tts.is_installed():
+                self._tts.download()
+            self._tts.speak(self._text)
+        except Exception as exc:
+            logger.exception("Speech playback failed: %s", exc)
+            self.failed.emit(str(exc))
+
+    def stop(self) -> None:
+        self._tts.stop()
+
+
+class VoiceDownloadWorker(QThread):
+    done = Signal()
+    failed = Signal(str)
+
+    def __init__(self, tts, parent=None) -> None:
+        super().__init__(parent)
+        self._tts = tts
+
+    def run(self) -> None:
+        try:
+            self._tts.download()
+            self.done.emit()
+        except Exception as exc:
+            logger.exception("Voice download failed: %s", exc)
+            self.failed.emit(str(exc))
+
+
 class KnowledgeIndexWorker(QThread):
     """Indexes the knowledge folders off the UI thread, with progress and cancellation."""
 

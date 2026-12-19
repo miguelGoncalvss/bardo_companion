@@ -49,6 +49,8 @@ _ICONS: dict[str, str] = {
         '<path d="m4 18 5-5 4 4 3-3 4 4"/>'
     ),
     "close": '<path d="M6 6l12 12M18 6 6 18"/>',
+    "mic": '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
+    "volume": '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
     "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',

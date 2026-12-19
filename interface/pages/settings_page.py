@@ -22,11 +22,14 @@ from PySide6.QtWidgets import (
 from ai.model_manager import ModelManager
 from ai.prompts import PERSONALITY_PRESETS
 from ai.schemas import HealthStatus
-from config.settings import AppSettings
+from config.settings import AppSettings, get_user_data_dir
 from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import PageHeader, scroll_page, section_title
 from interface.styles.theme import PALETTE, set_tone
+from interface.workers import VoiceDownloadWorker
+from voice.stt import MODEL_SIZES, stt_available
+from voice.tts import TextToSpeech, tts_available
 
 
 class SettingsPage(QWidget):
@@ -93,6 +96,39 @@ class SettingsPage(QWidget):
         self._instructions_edit.setFixedHeight(84)
         personality_form.addRow(self._instructions_label, self._instructions_edit)
         layout.addWidget(personality_card)
+
+        # Voice section
+        self._sec_voice = section_title(self, layout)
+        voice_card = QFrame(self)
+        voice_card.setObjectName("Card")
+        voice_form = self._make_form(voice_card)
+        self._stt_label = QLabel(voice_card)
+        self._stt_combo = QComboBox(voice_card)
+        for size in MODEL_SIZES:
+            self._stt_combo.addItem(size, userData=size)
+        voice_form.addRow(self._stt_label, self._stt_combo)
+        self._voice_label = QLabel(voice_card)
+        voice_row = QHBoxLayout()
+        self._voice_status = QLabel(voice_card)
+        self._voice_status.setObjectName("Feedback")
+        voice_row.addWidget(self._voice_status, stretch=1)
+        self._voice_download_btn = QPushButton(voice_card)
+        self._voice_download_btn.setObjectName("SecondaryButton")
+        self._voice_download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._voice_download_btn.clicked.connect(self._on_download_voice)
+        voice_row.addWidget(self._voice_download_btn)
+        voice_form.addRow(self._voice_label, voice_row)
+        self._auto_speak_check = QCheckBox(voice_card)
+        voice_form.addRow("", self._auto_speak_check)
+        self._auto_send_check = QCheckBox(voice_card)
+        voice_form.addRow("", self._auto_send_check)
+        self._voice_hint = QLabel(voice_card)
+        self._voice_hint.setObjectName("SectionHint")
+        self._voice_hint.setWordWrap(True)
+        voice_form.addRow("", self._voice_hint)
+        voice_card.setVisible(stt_available() or tts_available())
+        self._voice_worker: VoiceDownloadWorker | None = None
+        layout.addWidget(voice_card)
 
         # AI Engine section
         self._sec_ai = section_title(self, layout)
@@ -213,22 +249,72 @@ class SettingsPage(QWidget):
 
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
-        self._forms = [general_form, personality_form, ai_form, inf_form]
+        self._forms = [general_form, personality_form, voice_form, ai_form, inf_form]
         self._field_labels = [
-            self._lang_label, self._url_label, self._model_label, self._temp_label,
-            self._ctx_label, self._recalled_label, self._db_path_label, self._timeout_label,
-            self._window_label, self._keep_label, self._preset_label, self._instructions_label,
+            self._lang_label,
+            self._url_label,
+            self._model_label,
+            self._temp_label,
+            self._ctx_label,
+            self._recalled_label,
+            self._db_path_label,
+            self._timeout_label,
+            self._window_label,
+            self._keep_label,
+            self._preset_label,
+            self._instructions_label,
+            self._stt_label,
+            self._voice_label,
         ]
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
             label.setObjectName("FieldLabel")
             label.setMinimumWidth(240)
-        for hint in (self._lang_hint, self._conn_feedback):
+        for hint in (self._lang_hint, self._conn_feedback, self._preset_hint, self._voice_hint, self._voice_status):
             hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._lang_combo.setMinimumWidth(260)
 
         self.load_from_orchestrator()
         self.retranslate()
+
+    def _tts(self) -> TextToSpeech:
+        return TextToSpeech(get_user_data_dir() / "voices", self._orchestrator.settings.language)
+
+    def _refresh_voice_status(self) -> None:
+        if not tts_available():
+            self._voice_status.setText(self._i18n.t("voice.tts_missing"))
+            set_tone(self._voice_status, "warning")
+            self._voice_download_btn.setVisible(False)
+            return
+        tts = self._tts()
+        installed = tts.is_installed()
+        self._voice_status.setText(
+            self._i18n.t("voice.installed" if installed else "voice.not_installed", voice=tts.voice_name)
+        )
+        set_tone(self._voice_status, "success" if installed else "muted")
+        self._voice_download_btn.setVisible(not installed and self._voice_worker is None)
+
+    def _on_download_voice(self) -> None:
+        if self._voice_worker is not None:
+            return
+        self._voice_worker = VoiceDownloadWorker(self._tts(), parent=self)
+        self._voice_worker.done.connect(self._refresh_voice_status)
+        self._voice_worker.failed.connect(self._on_voice_download_failed)
+        self._voice_worker.finished.connect(self._on_voice_worker_finished)
+        self._voice_status.setText(self._i18n.t("voice.downloading_voice"))
+        set_tone(self._voice_status, "info")
+        self._voice_download_btn.setVisible(False)
+        self._voice_worker.start()
+
+    def _on_voice_download_failed(self, error: str) -> None:
+        self._voice_status.setText(self._i18n.t("voice.tts_error", error=error))
+        set_tone(self._voice_status, "danger")
+
+    def _on_voice_worker_finished(self) -> None:
+        if self._voice_worker is not None:
+            self._voice_worker.deleteLater()
+            self._voice_worker = None
+        self._refresh_voice_status()
 
     def _update_preset_hint(self) -> None:
         preset = self._preset_combo.currentData() or "balanced"
@@ -268,6 +354,9 @@ class SettingsPage(QWidget):
             self._lang_combo.setCurrentIndex(lang_idx)
 
         self._auto_scroll_check.setChecked(settings.auto_scroll)
+        self._stt_combo.setCurrentIndex(max(0, self._stt_combo.findData(settings.stt_model)))
+        self._auto_speak_check.setChecked(settings.auto_speak_replies)
+        self._auto_send_check.setChecked(settings.auto_send_dictation)
         self._hotkey_check.setChecked(settings.global_hotkey_enabled)
         self._notify_check.setChecked(settings.notify_on_reply)
         preset_index = self._preset_combo.findData(settings.personality_preset)
@@ -309,15 +398,11 @@ class SettingsPage(QWidget):
             self._populate_models(names, selected=self._model_combo.currentText())
             version = status.version or self._i18n.t("common.unknown")
             set_tone(self._conn_feedback, "success")
-            self._conn_feedback.setText(
-                self._i18n.t("settings.connection_ok", version=version, count=len(names))
-            )
+            self._conn_feedback.setText(self._i18n.t("settings.connection_ok", version=version, count=len(names)))
             self._conn_feedback.setVisible(True)
         else:
             set_tone(self._conn_feedback, "danger")
-            self._conn_feedback.setText(
-                self._i18n.t("settings.connection_fail", error=status.error or status.base_url)
-            )
+            self._conn_feedback.setText(self._i18n.t("settings.connection_fail", error=status.error or status.base_url))
             self._conn_feedback.setVisible(True)
 
     def _on_test_or_refresh_clicked(self) -> None:
@@ -342,27 +427,32 @@ class SettingsPage(QWidget):
         try:
             # Start from the current settings so fields this page does not edit
             # (tool permissions, the chat's "Pensar" toggle, ...) are preserved.
-            new_settings = AppSettings.model_validate({
-                **self._orchestrator.settings.model_dump(),
-                **dict(
-                language=lang_code,
-                ollama_base_url=url,
-                default_model=model,
-                temperature=float(self._temp_spin.value()),
-                max_context_messages=int(self._ctx_spin.value()),
-                enable_long_term_memory=self._enable_memory_check.isChecked(),
-                max_recalled_memories=int(self._recalled_spin.value()),
-                database_path=self._db_path_input.text().strip(),
-                request_timeout_seconds=float(self._timeout_spin.value()),
-                context_window=int(self._window_combo.currentData()),
-                keep_alive_minutes=int(self._keep_spin.value()),
-                auto_scroll=self._auto_scroll_check.isChecked(),
-                global_hotkey_enabled=self._hotkey_check.isChecked(),
-                notify_on_reply=self._notify_check.isChecked(),
-                personality_preset=self._preset_combo.currentData() or "balanced",
-                personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
-                ),
-            })
+            new_settings = AppSettings.model_validate(
+                {
+                    **self._orchestrator.settings.model_dump(),
+                    **dict(
+                        language=lang_code,
+                        ollama_base_url=url,
+                        default_model=model,
+                        temperature=float(self._temp_spin.value()),
+                        max_context_messages=int(self._ctx_spin.value()),
+                        enable_long_term_memory=self._enable_memory_check.isChecked(),
+                        max_recalled_memories=int(self._recalled_spin.value()),
+                        database_path=self._db_path_input.text().strip(),
+                        request_timeout_seconds=float(self._timeout_spin.value()),
+                        context_window=int(self._window_combo.currentData()),
+                        keep_alive_minutes=int(self._keep_spin.value()),
+                        auto_scroll=self._auto_scroll_check.isChecked(),
+                        stt_model=self._stt_combo.currentData() or "base",
+                        auto_speak_replies=self._auto_speak_check.isChecked(),
+                        auto_send_dictation=self._auto_send_check.isChecked(),
+                        global_hotkey_enabled=self._hotkey_check.isChecked(),
+                        notify_on_reply=self._notify_check.isChecked(),
+                        personality_preset=self._preset_combo.currentData() or "balanced",
+                        personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
+                    ),
+                }
+            )
         except Exception as exc:
             set_tone(self._save_feedback, "danger")
             self._save_feedback.setText(str(exc))
@@ -386,6 +476,16 @@ class SettingsPage(QWidget):
         self._subtitle.setText(self._i18n.t("settings.subtitle"))
         self._sec_general.setText(self._i18n.t("settings.section.general"))
         self._sec_personality.setText(self._i18n.t("settings.section.personality"))
+        self._sec_voice.setText(self._i18n.t("settings.section.voice"))
+        self._stt_label.setText(self._i18n.t("voice.stt_model"))
+        self._voice_label.setText(self._i18n.t("voice.voice"))
+        self._voice_download_btn.setText(self._i18n.t("voice.download"))
+        self._auto_speak_check.setText(self._i18n.t("voice.auto_speak"))
+        self._auto_send_check.setText(self._i18n.t("voice.auto_send"))
+        self._voice_hint.setText(self._i18n.t("voice.hint"))
+        for index, size in enumerate(MODEL_SIZES):
+            self._stt_combo.setItemText(index, self._i18n.t(f"voice.stt.{size}"))
+        self._refresh_voice_status()
         self._preset_label.setText(self._i18n.t("settings.personality.preset"))
         self._instructions_label.setText(self._i18n.t("settings.personality.instructions"))
         self._instructions_edit.setPlaceholderText(self._i18n.t("settings.personality.instructions_placeholder"))

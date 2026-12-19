@@ -119,6 +119,10 @@ class AppSettings(BaseModel):
     global_hotkey_enabled: bool = Field(default=True)
     # Desktop notification when a reply finishes while Bardo is not in focus.
     notify_on_reply: bool = Field(default=True)
+    # Voice (optional extras): Whisper size for dictation, and speaking replies aloud.
+    stt_model: str = Field(default="base")
+    auto_send_dictation: bool = Field(default=False)
+    auto_speak_replies: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

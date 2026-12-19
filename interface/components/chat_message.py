@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QTextBrowser,
     QVBoxLayout,
@@ -17,10 +18,12 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats
+from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
+from interface.styles.theme import PALETTE
 
 
 class _AutoHeightTextBrowser(QTextBrowser):
@@ -92,6 +95,7 @@ class ChatMessageWidget(QWidget):
         self._bubble: QFrame | None = None
         self._stats_label: QLabel | None = None
         self.thinking: ThinkingBlock | None = None
+        self.speak_button: QPushButton | None = None
         self.stats: GenerationStats | None = None  # shown under assistant replies, if any
         ts = (timestamp or datetime.now()).astimezone()
 
@@ -149,6 +153,14 @@ class ChatMessageWidget(QWidget):
             header.addWidget(self._role_label)
             header.addWidget(time_label)
             header.addStretch(1)
+            self.speak_button = QPushButton(self)
+            self.speak_button.setObjectName("IconButton")
+            self.speak_button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.speak_button.setIcon(make_icon("volume", PALETTE["text_muted"], 15))
+            self.speak_button.setIconSize(icon_size(15))
+            self.speak_button.setFixedSize(26, 26)
+            self.speak_button.setVisible(False)
+            header.addWidget(self.speak_button)
             column.addLayout(header)
 
             # Reasoning (only shown when the model actually thinks).

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats
+from config.settings import get_user_data_dir
 from core.assistant import GenerationResult
 from core.orchestrator import BardoOrchestrator
 from core.permissions import ToolConfirmationRequest
@@ -39,9 +40,13 @@ from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
-from interface.styles.theme import PALETTE, set_tone
-from interface.workers import ChatStreamWorker, SummaryWorker
+from interface.styles.theme import PALETTE, repolish, set_tone
+from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from tools.registry import ToolResult
+from voice.recorder import MicRecorder
+from voice.stt import SpeechToText, stt_available
+from voice.text_cleanup import speakable_text
+from voice.tts import TextToSpeech, tts_available
 
 
 class ChatPage(QWidget):
@@ -131,6 +136,7 @@ class ChatPage(QWidget):
         self._composer.think_button.toggled.connect(self._on_think_toggled)
         self._composer.attach_requested.connect(self._on_attach_clicked)
         self._composer.input.image_pasted.connect(self._attach_image)
+        self._setup_voice()
         self.setAcceptDrops(True)
         chat_col.addWidget(self._composer)
         # Short aliases used across the page (and by tests).
@@ -270,6 +276,127 @@ class ChatPage(QWidget):
         btn.setText(self._i18n.t("chat.think.label"))
         btn.setToolTip(tooltip)
 
+    # ----- voice -------------------------------------------------------------------------
+
+    def _setup_voice(self) -> None:
+        settings = self._orchestrator.settings
+        self._stt = SpeechToText(settings.stt_model) if stt_available() else None
+        self._tts = TextToSpeech(get_user_data_dir() / "voices", settings.language) if tts_available() else None
+        self._recorder = MicRecorder() if self._stt is not None else None
+        self._transcriber: TranscribeWorker | None = None
+        self._speaker: SpeakWorker | None = None
+        self._speaking_bubble: ChatMessageWidget | None = None
+        self._mic_btn = QPushButton(self._composer)
+        self._mic_btn.setObjectName("IconButton")
+        self._mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mic_btn.setIcon(make_icon("mic", PALETTE["text_secondary"], 17))
+        self._mic_btn.setIconSize(icon_size(17))
+        self._mic_btn.setFixedSize(30, 30)
+        self._mic_btn.pressed.connect(self._on_mic_pressed)
+        self._mic_btn.released.connect(self._on_mic_released)
+        self._mic_btn.setVisible(self._recorder is not None)
+        self._composer.extra_left.addWidget(self._mic_btn)
+
+    def sync_voice_settings(self) -> None:
+        settings = self._orchestrator.settings
+        if self._stt is not None and self._stt.model_size != settings.stt_model:
+            self._stt = SpeechToText(settings.stt_model)
+        if self._tts is not None:
+            self._tts.language = settings.language
+
+    def _on_mic_pressed(self) -> None:
+        if self._recorder is None or self._transcriber is not None:
+            return
+        try:
+            self._recorder.start()
+        except Exception as exc:
+            self._show_notice(self._i18n.t("voice.mic_error", error=str(exc)), "warning")
+            return
+        self._mic_btn.setProperty("recording", True)
+        repolish(self._mic_btn)
+        self._set_mood("listening")
+
+    def _on_mic_released(self) -> None:
+        if self._recorder is None or not self._recorder.recording:
+            return
+        audio = self._recorder.stop()
+        self._mic_btn.setProperty("recording", False)
+        repolish(self._mic_btn)
+        self._show_notice(self._i18n.t("voice.transcribing"), "info")
+        language = "pt" if self._i18n.language.startswith("pt") else "en"
+        self._transcriber = TranscribeWorker(self._stt, audio, language, parent=self)
+        self._transcriber.done.connect(self._on_transcribed)
+        self._transcriber.failed.connect(self._on_stt_failed)
+        self._transcriber.finished.connect(self._on_transcriber_finished)
+        self._transcriber.start()
+
+    def _on_transcribed(self, text: str) -> None:
+        self._memory_notice.setVisible(False)
+        if not text:
+            self._show_notice(self._i18n.t("voice.nothing_heard"), "warning")
+            self._set_mood(None)
+            return
+        current = self._composer.text().strip()
+        self._input_edit.setPlainText(f"{current} {text}".strip())
+        self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
+        if self._orchestrator.settings.auto_send_dictation:
+            self._on_send_clicked()
+
+    def _on_stt_failed(self, error: str) -> None:
+        self._show_notice(self._i18n.t("voice.stt_error", error=error), "warning")
+        self._set_mood(None)
+
+    def _on_tts_failed(self, error: str) -> None:
+        self._show_notice(self._i18n.t("voice.tts_error", error=error), "warning")
+
+    def _on_transcriber_finished(self) -> None:
+        if self._transcriber is not None:
+            self._transcriber.deleteLater()
+            self._transcriber = None
+
+    def _toggle_speak(self, bubble: ChatMessageWidget) -> None:
+        stopping_same = self._speaker is not None and self._speaking_bubble is bubble
+        self._stop_speaking()
+        if stopping_same or self._tts is None:
+            return
+        text = speakable_text(bubble.content, self._i18n.t("voice.code_placeholder"))
+        if not text:
+            return
+        if not self._tts.is_installed():
+            self._show_notice(self._i18n.t("voice.downloading_voice"), "info")
+        self._speaking_bubble = bubble
+        self._set_speaking_ui(bubble, True)
+        self._speaker = SpeakWorker(self._tts, text, parent=self)
+        self._speaker.failed.connect(self._on_tts_failed)
+        self._speaker.finished.connect(self._on_speaker_finished)
+        self._set_mood("writing")
+        self._speaker.start()
+
+    def _stop_speaking(self) -> None:
+        if self._speaker is not None:
+            self._speaker.stop()
+
+    def _on_speaker_finished(self) -> None:
+        if self._speaking_bubble is not None:
+            self._set_speaking_ui(self._speaking_bubble, False)
+        self._speaking_bubble = None
+        if self._speaker is not None:
+            self._speaker.deleteLater()
+            self._speaker = None
+        if not self._is_generating():
+            self._set_mood(None)
+
+    @staticmethod
+    def _set_speaking_ui(bubble: ChatMessageWidget, speaking: bool) -> None:
+        if bubble.speak_button is not None:
+            bubble.speak_button.setProperty("speaking", speaking)
+            repolish(bubble.speak_button)
+
+    def _show_notice(self, text: str, tone: str) -> None:
+        self._memory_notice.setText(text)
+        set_tone(self._memory_notice, tone)
+        self._memory_notice.setVisible(True)
+
     # ----- image attachments --------------------------------------------------------
 
     def _vision_allowed(self) -> bool:
@@ -359,10 +486,18 @@ class ChatPage(QWidget):
             self._worker.wait(timeout_ms)
         if self._summary_worker is not None and self._summary_worker.isRunning():
             self._summary_worker.wait(timeout_ms)
+        self._stop_speaking()
+        if self._speaker is not None:
+            self._speaker.wait(timeout_ms)
+        if self._recorder is not None and self._recorder.recording:
+            self._recorder.stop()
+        if self._transcriber is not None:
+            self._transcriber.wait(timeout_ms)
 
     def sync_settings(self) -> None:
         """Reflect updated settings such as active model or auto-scroll preference."""
         self.sync_thinking_support()
+        self.sync_voice_settings()
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
         self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
         if not self._orchestrator.context.active_conversation.messages:
@@ -508,6 +643,13 @@ class ChatPage(QWidget):
         self.memory_updated.emit()
         self._start_summary_if_needed()
         self.reply_completed.emit(result.content or "")
+        if (
+            bubble is not None
+            and not result.cancelled
+            and self._tts is not None
+            and self._orchestrator.settings.auto_speak_replies
+        ):
+            self._toggle_speak(bubble)
 
         if result.cancelled:
             self._orchestrator.set_state(BardoState.IDLE)
@@ -672,6 +814,10 @@ class ChatPage(QWidget):
             parent=self._messages_container,
         )
         self._setup_thinking_labels(bubble)
+        if bubble.speak_button is not None and self._tts is not None:
+            bubble.speak_button.setVisible(True)
+            bubble.speak_button.setToolTip(self._i18n.t("voice.speak_tooltip"))
+            bubble.speak_button.clicked.connect(lambda _c=False, b=bubble: self._toggle_speak(b))
         return bubble
 
     def _setup_thinking_labels(self, bubble: ChatMessageWidget) -> None:
@@ -746,6 +892,7 @@ class ChatPage(QWidget):
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
+        self._mic_btn.setToolTip(t("voice.mic_tooltip"))
         self._refresh_attach_button()
         self._history_toggle.setToolTip(t("chat.toggle_history"))
         self._composer.send_button.setToolTip(t("chat.send"))

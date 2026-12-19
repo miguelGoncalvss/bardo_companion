@@ -557,6 +557,8 @@ def build_stylesheet() -> str:
         border-radius: 10px;
     }}
     QPushButton#ThumbRemove:hover {{ background-color: {p['danger']}; }}
+    QPushButton#IconButton[recording="true"] {{ background-color: {p['danger']}; }}
+    QPushButton#IconButton[speaking="true"] {{ background-color: {p['accent_soft']}; }}
     QFrame#QuickPanel {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};
