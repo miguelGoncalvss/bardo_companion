@@ -30,6 +30,7 @@ class Conversation(BaseModel):
     # window; ``summary_upto`` = how many leading messages the summary covers.
     summary: str = ""
     summary_upto: int = 0
+    pinned: bool = False
     # Lazy loading bookkeeping (not persisted): how many messages the store holds and
     # whether ``messages`` has been filled from it yet.
     message_count: int = Field(default=0, exclude=True)
@@ -117,6 +118,7 @@ class ContextManager:
     _INCREMENTAL_API = (
         "load_index", "load_messages", "append_message", "update_message",
         "update_conversation", "delete_conversation", "clear_conversation", "delete_messages",
+        "search_ids",
     )
 
     @property
@@ -147,7 +149,53 @@ class ContextManager:
 
     @property
     def conversations(self) -> list[Conversation]:
-        return sorted(self._conversations, key=lambda c: c.updated_at, reverse=True)
+        """Pinned first, then most recently updated."""
+        by_date = sorted(self._conversations, key=lambda c: c.updated_at, reverse=True)
+        return sorted(by_date, key=lambda c: not c.pinned)
+
+    def _find(self, conversation_id: str) -> Conversation | None:
+        return next((c for c in self._conversations if c.id == conversation_id), None)
+
+    def _persist_meta(self, conv: Conversation) -> None:
+        if not (conv.messages or conv.message_count):
+            return  # empty conversations are not stored
+        if self._incremental:
+            self._store("update_conversation", conv)
+        else:
+            self.save()
+
+    def rename_conversation(self, conversation_id: str, title: str) -> None:
+        conv = self._find(conversation_id)
+        if conv is not None and title.strip():
+            conv.title = " ".join(title.split())[:120]
+            self._persist_meta(conv)
+
+    def set_pinned(self, conversation_id: str, pinned: bool) -> None:
+        conv = self._find(conversation_id)
+        if conv is not None:
+            conv.pinned = pinned
+            self._persist_meta(conv)
+
+    def search(self, text: str) -> list[Conversation]:
+        """Conversations whose title or messages contain ``text`` (same order as ``conversations``)."""
+        needle = text.strip().lower()
+        if not needle:
+            return self.conversations
+        ids: set[str] = set()
+        if self._incremental:
+            try:
+                ids = self._repository.search_ids(needle)  # type: ignore[union-attr]
+            except Exception as exc:
+                logger.warning("Conversation search failed: %s", exc)
+        for conv in self._conversations:  # unsaved / in-memory content too
+            if needle in conv.title.lower() or any(needle in m.content.lower() for m in conv.messages):
+                ids.add(conv.id)
+        return [c for c in self.conversations if c.id in ids]
+
+    def conversation(self, conversation_id: str) -> Conversation | None:
+        """A conversation with its messages loaded (for export)."""
+        conv = self._find(conversation_id)
+        return self._ensure_loaded(conv) if conv is not None else None
 
     @property
     def active_conversation(self) -> Conversation:

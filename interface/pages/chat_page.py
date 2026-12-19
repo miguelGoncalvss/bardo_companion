@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
 from ai.schemas import GenerationStats
 from config.settings import get_user_data_dir
 from core.assistant import GenerationResult
+from core.export import conversation_to_markdown, safe_filename
 from core.orchestrator import BardoOrchestrator
 from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
@@ -42,6 +45,7 @@ from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
+from interface.export_pdf import markdown_to_pdf
 from interface.styles.theme import PALETTE, repolish, set_tone
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from tools.registry import ToolResult
@@ -97,6 +101,12 @@ class ChatPage(QWidget):
         self._history_panel.new_requested.connect(self._create_new_conversation)
         self._history_panel.delete_requested.connect(self._delete_active_conversation)
         self._history_panel.conversation_selected.connect(self._on_conversation_selected)
+        self._history_query = ""
+        self._history_panel.search_changed.connect(self._on_history_search)
+        self._history_panel.rename_requested.connect(self._rename_conversation)
+        self._history_panel.pin_requested.connect(self._pin_conversation)
+        self._history_panel.export_requested.connect(self._export_conversation)
+        self._history_panel.delete_one_requested.connect(self._delete_conversation_by_id)
         root_layout.addWidget(self._history_panel)
 
         chat_col = QVBoxLayout()
@@ -927,8 +937,68 @@ class ChatPage(QWidget):
     def _refresh_history_list(self) -> None:
         context = self._orchestrator.context
         untitled = self._i18n.t("chat.untitled")
-        items = [(conv.id, conv.title or untitled) for conv in context.conversations]
+        conversations = context.search(self._history_query) if self._history_query else context.conversations
+        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations]
         self._history_panel.set_conversations(items, context.active_conversation.id)
+
+    # ----- history: search, rename, pin, export, delete -----------------------------------
+
+    def _on_history_search(self, text: str) -> None:
+        self._history_query = text.strip()
+        self._refresh_history_list()
+
+    def _rename_conversation(self, conversation_id: str) -> None:
+        conv = self._orchestrator.context.conversation(conversation_id)
+        if conv is None:
+            return
+        title, ok = QInputDialog.getText(
+            self, self._i18n.t("chat.rename_title"), self._i18n.t("chat.rename_label"), text=conv.title
+        )
+        if ok and title.strip():
+            self._orchestrator.context.rename_conversation(conversation_id, title)
+            self._refresh_history_list()
+
+    def _pin_conversation(self, conversation_id: str, pinned: bool) -> None:
+        self._orchestrator.context.set_pinned(conversation_id, pinned)
+        self._refresh_history_list()
+
+    def _export_conversation(self, conversation_id: str, fmt: str) -> None:
+        conv = self._orchestrator.context.conversation(conversation_id)
+        if conv is None or not conv.messages:
+            return
+        t = self._i18n.t
+        name = safe_filename(conv.title or t("chat.untitled"))
+        file_filter = "Markdown (*.md)" if fmt == "md" else "PDF (*.pdf)"
+        path, _ = QFileDialog.getSaveFileName(
+            self, t("chat.export_title"), str(Path.home() / "Documents" / f"{name}.{fmt}"), file_filter
+        )
+        if not path:
+            return
+        markdown = conversation_to_markdown(conv, t("chat.role.user"), t("chat.role.assistant"), t("chat.untitled"))
+        try:
+            if fmt == "md":
+                Path(path).write_text(markdown, encoding="utf-8")
+            else:
+                markdown_to_pdf(markdown, path)
+        except OSError as exc:
+            self._show_notice(t("chat.export_failed", error=str(exc)), "danger")
+            return
+        self._show_notice(t("chat.exported", path=path), "success")
+
+    def _delete_conversation_by_id(self, conversation_id: str) -> None:
+        reply = QMessageBox.question(
+            self,
+            self._i18n.t("chat.delete_confirm_title"),
+            self._i18n.t("chat.delete_confirm_body"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._orchestrator.context.delete_conversation(conversation_id)
+        self._error_banner.setVisible(False)
+        self._refresh_history_list()
+        self._render_active_conversation()
 
     # ----- message view ---------------------------------------------------------------
 
@@ -1026,6 +1096,15 @@ class ChatPage(QWidget):
     def retranslate(self) -> None:
         t = self._i18n.t
         self._refresh_think_button()
+        self._history_panel.set_menu_labels(
+            rename=t("chat.menu.rename"),
+            pin=t("chat.menu.pin"),
+            unpin=t("chat.menu.unpin"),
+            export_md=t("chat.menu.export_md"),
+            export_pdf=t("chat.menu.export_pdf"),
+            delete=t("chat.menu.delete"),
+            search_placeholder=t("chat.search_placeholder"),
+        )
         self._history_panel.retranslate(
             t("chat.new_conversation"), t("chat.history_header"), t("chat.delete_conversation")
         )

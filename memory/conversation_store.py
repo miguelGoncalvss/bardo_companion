@@ -173,6 +173,21 @@ class SQLiteConversationRepository:
             session.execute(delete(MessageRecord).where(MessageRecord.conversation_id == conversation_id))
             session.execute(delete(ConversationRecord).where(ConversationRecord.id == conversation_id))
 
+    def search_ids(self, text: str, limit: int = 200) -> set[str]:
+        """Ids of conversations whose title or any message contains ``text`` (case-insensitive)."""
+        pattern = f"%{text.strip()}%"
+        with self._db.session() as session:
+            by_title = session.scalars(
+                select(ConversationRecord.id).where(ConversationRecord.title.ilike(pattern)).limit(limit)
+            ).all()
+            by_message = session.scalars(
+                select(MessageRecord.conversation_id)
+                .where(MessageRecord.role.in_(("user", "assistant")), MessageRecord.content.ilike(pattern))
+                .distinct()
+                .limit(limit)
+            ).all()
+        return set(by_title) | set(by_message)
+
     def delete_messages(self, conv: Conversation, record_ids: list[int]) -> None:
         """Remove stored messages (regenerate / edit) and refresh the conversation row."""
         with self._db.session() as session:
@@ -190,6 +205,7 @@ class SQLiteConversationRepository:
         rec.title = conv.title
         rec.summary = conv.summary or None
         rec.summary_upto = conv.summary_upto
+        rec.pinned = conv.pinned
         rec.updated_at = _ensure_utc(conv.updated_at)
 
     @staticmethod
@@ -199,6 +215,7 @@ class SQLiteConversationRepository:
             title=rec.title,
             summary=rec.summary or "",
             summary_upto=rec.summary_upto or 0,
+            pinned=bool(rec.pinned),
             created_at=_ensure_utc(rec.created_at),
             updated_at=_ensure_utc(rec.updated_at),
         )
