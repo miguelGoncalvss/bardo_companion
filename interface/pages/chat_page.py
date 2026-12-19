@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -40,6 +41,7 @@ from interface.attachments import is_image_file, save_attachment
 from interface.components.chat_message import ChatMessageWidget
 from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
+from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
 from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import divider
@@ -67,6 +69,20 @@ class ChatPage(QWidget):
     reply_progress = Signal(str)  # answer text so far
     reply_completed = Signal(str)  # final answer text
     reply_failed = Signal(str)  # error message
+
+    # Maximum width of the message column (comfortable line length on wide windows).
+    READING_WIDTH = 820
+
+    def _centered(self, widget: QWidget) -> QHBoxLayout:
+        """Row that lets ``widget`` grow up to the reading width, centred."""
+        widget.setMaximumWidth(self.READING_WIDTH + 40)
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, widget.sizePolicy().verticalPolicy())
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        row.addWidget(widget, stretch=100)
+        row.addStretch(1)
+        return row
 
     # Below this page width the conversation list hides unless the user opens it.
     HISTORY_AUTO_HIDE_BELOW = 760
@@ -120,12 +136,23 @@ class ChatPage(QWidget):
         self._scroll_area.setWidgetResizable(True)
         self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-        self._messages_container = QWidget()
+        # Messages sit in a centred reading column (long lines are hard to read on wide
+        # windows); the outer container never asks for more width than the viewport.
+        self._messages_outer = QWidget()
+        self._messages_outer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        outer_row = QHBoxLayout(self._messages_outer)
+        outer_row.setContentsMargins(0, 0, 0, 0)
+        outer_row.addStretch(1)
+        self._messages_container = QWidget(self._messages_outer)
+        self._messages_container.setMaximumWidth(self.READING_WIDTH)
+        self._messages_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        outer_row.addWidget(self._messages_container, stretch=100)
+        outer_row.addStretch(1)
         self._messages_layout = QVBoxLayout(self._messages_container)
         self._messages_layout.setContentsMargins(0, 8, 14, 8)
         self._messages_layout.setSpacing(6)
         self._messages_layout.addStretch(1)
-        self._scroll_area.setWidget(self._messages_container)
+        self._scroll_area.setWidget(self._messages_outer)
         chat_col.addWidget(self._scroll_area, stretch=1)
 
         # Tool progress and "saved to memory" notices.
@@ -166,7 +193,7 @@ class ChatPage(QWidget):
         self._suggestion_bar.setVisible(False)
         self._pending_suggestion: tuple[str, str] | None = None
         self._dismissed_suggestions: set[str] = set()
-        chat_col.addWidget(self._suggestion_bar)
+        chat_col.addLayout(self._centered(self._suggestion_bar))  # aligned with the message column
 
         self._composer = Composer(self)
         self._composer.submit_requested.connect(self._on_send_clicked)
@@ -178,7 +205,7 @@ class ChatPage(QWidget):
         self._composer.input.image_pasted.connect(self._attach_image)
         self._setup_voice()
         self.setAcceptDrops(True)
-        chat_col.addWidget(self._composer)
+        chat_col.addLayout(self._centered(self._composer))  # aligned with the message column
         # Short aliases used across the page (and by tests).
         self._input_edit = self._composer.input
         self._think_btn = self._composer.think_button
@@ -216,6 +243,8 @@ class ChatPage(QWidget):
         self._model_badge = QLabel(self)
         self._model_badge.setObjectName("Badge")
         bar.addWidget(self._model_badge)
+        self._context_meter = ContextMeter(self._i18n, self)
+        bar.addWidget(self._context_meter)
         bar.addStretch(1)
 
         self._auto_scroll_check = QCheckBox(self)
@@ -523,10 +552,21 @@ class ChatPage(QWidget):
             bubble.speak_button.setProperty("speaking", speaking)
             repolish(bubble.speak_button)
 
+    NOTICE_SECONDS = 8
+
+    def _reveal_notice(self) -> None:
+        """Show the notice strip; it hides itself after a few seconds."""
+        self._memory_notice.setVisible(True)
+        if not hasattr(self, "_notice_timer"):
+            self._notice_timer = QTimer(self)
+            self._notice_timer.setSingleShot(True)
+            self._notice_timer.timeout.connect(lambda: self._memory_notice.setVisible(False))
+        self._notice_timer.start(self.NOTICE_SECONDS * 1000)
+
     def _show_notice(self, text: str, tone: str) -> None:
         self._memory_notice.setText(text)
         set_tone(self._memory_notice, tone)
-        self._memory_notice.setVisible(True)
+        self._reveal_notice()
 
     # ----- image attachments --------------------------------------------------------
 
@@ -653,6 +693,7 @@ class ChatPage(QWidget):
         self.sync_thinking_support()
         self.sync_voice_settings()
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
+        self._refresh_context_meter()
         self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
         if not self._orchestrator.context.active_conversation.messages:
             self._render_active_conversation()
@@ -797,11 +838,12 @@ class ChatPage(QWidget):
             preview = latest.content[:65] + ("..." if len(latest.content) > 65 else "")
             self._memory_notice.setText(self._i18n.t("chat.memory_saved_notice", text=preview))
             set_tone(self._memory_notice, "success")
-            self._memory_notice.setVisible(True)
+            self._reveal_notice()
             self._orchestrator.activity_log.record("home.activity.memory_saved", BardoState.SUCCESS, text=preview)
         self.memory_updated.emit()
         self._start_summary_if_needed()
         self.reply_completed.emit(result.content or "")
+        self._refresh_context_meter()
         if not result.cancelled:
             self._offer_suggestion(getattr(result, "suggested_memory", None))
         if (
@@ -856,7 +898,18 @@ class ChatPage(QWidget):
         self._summary_worker = worker
         worker.start()
 
+    def _refresh_context_meter(self) -> None:
+        """Update the header meter (cheap: an estimate unless the latest reply measured it)."""
+        if not self._orchestrator.context.active_conversation.messages:
+            self._context_meter.set_usage(None)
+            return
+        try:
+            self._context_meter.set_usage(self._orchestrator.context_usage())
+        except Exception:  # the meter must never break the chat
+            self._context_meter.set_usage(None)
+
     def _on_summary_done(self) -> None:
+        self._refresh_context_meter()
         if self._summary_worker is not None:
             self._summary_worker.deleteLater()
             self._summary_worker = None
@@ -865,10 +918,15 @@ class ChatPage(QWidget):
 
     SEARCH_TOOLS = ("search_knowledge", "search_conversations", "web_search")
 
+    def _tool_label(self, tool_name: str) -> str:
+        key = f"tools.name.{tool_name}"
+        label = self._i18n.t(key)
+        return tool_name if label == key else label
+
     def _on_tool_started(self, tool_name: str, _args: object) -> None:
         self._set_mood("searching" if tool_name in self.SEARCH_TOOLS else "tool", tool_name)
         self._orchestrator.set_state(BardoState.EXECUTING)
-        self._stream_status.setText(self._i18n.t("chat.tool_executing", tool=tool_name))
+        self._stream_status.setText(self._i18n.t("chat.tool_executing", tool=self._tool_label(tool_name)))
         self._stream_status.setVisible(True)
 
     def _on_tool_finished(self, result: ToolResult) -> None:
@@ -880,10 +938,13 @@ class ChatPage(QWidget):
             status=self._i18n.t(f"tools.audit.status.{status_key}"),
         )
         self._memory_notice.setText(
-            self._i18n.t("chat.tool_completed_notice", tool=result.tool_name, summary=result.summary[:95])
+            self._i18n.t(
+                "chat.tool_used" if result.success else ("chat.tool_denied" if result.denied else "chat.tool_failed"),
+                tool=self._tool_label(result.tool_name),
+            )
         )
         set_tone(self._memory_notice, "success" if result.success else "warning")
-        self._memory_notice.setVisible(True)
+        self._reveal_notice()
         self._orchestrator.set_state(BardoState.THINKING)
         self._set_mood("thinking")
         self._stream_status.setVisible(False)
@@ -1093,6 +1154,7 @@ class ChatPage(QWidget):
                 self._i18n.t("chat.welcome_body", model=self._orchestrator.model_manager.active_model),
             )
             self._messages_layout.insertWidget(0, welcome, 10)
+            self._context_meter.set_usage(None)
             return
 
         for msg in conv.messages:
@@ -1108,6 +1170,7 @@ class ChatPage(QWidget):
             self._insert_bubble(bubble)
 
         self._refresh_message_actions()
+        self._refresh_context_meter()
         QTimer.singleShot(25, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
@@ -1138,6 +1201,7 @@ class ChatPage(QWidget):
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
+        self._context_meter.retranslate()
         self._renderer.copy_label = t("chat.copy_code")
         self._suggestion_accept.setText(t("chat.suggest_accept"))
         self._suggestion_dismiss.setText(t("chat.suggest_dismiss"))

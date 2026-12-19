@@ -44,6 +44,19 @@ class GenerationResult:
     suggested_memory: tuple[str, MemoryCategory] | None = None
 
 
+@dataclass(frozen=True)
+class ContextUsage:
+    used: int  # tokens the next request would occupy (prompt + history + tools)
+    window: int  # num_ctx
+    dropped: int  # older messages left out of the window
+    summarized: int  # of those, how many the rolling summary covers
+    measured: bool  # True = Ollama's real count from the latest reply
+
+    @property
+    def fraction(self) -> float:
+        return min(1.0, self.used / self.window) if self.window else 0.0
+
+
 def sources_from_tools(results: list[ToolResult]) -> list[Source]:
     """Files and pages behind a reply, deduplicated, in the order they were consulted."""
     found: dict[str, Source] = {}
@@ -87,6 +100,8 @@ class BardoAssistant:
         self._is_generating = False
         self._lock = threading.Lock()
         self._estimator = TokenEstimator()
+        # (conversation id, message count, tokens) measured after the latest reply.
+        self._measured_usage: tuple[str, int, int] | None = None
         self._embedder: Embedder | None = None
 
     @property
@@ -110,6 +125,34 @@ class BardoAssistant:
         window = (options.num_ctx if options and options.num_ctx else None) or 4096
         reserve = max(self.MIN_REPLY_RESERVE, min(self.MAX_REPLY_RESERVE, window // 4))
         return window - reserve - self._estimator.estimate_json(tools)
+
+    def context_usage(self, options: ChatOptions | None = None) -> ContextUsage:
+        """How much of the model's context window the active conversation fills.
+
+        Right after a reply this is Ollama's own count of that request plus the reply;
+        otherwise it is estimated the same way a request is built (system prompt, the
+        messages that fit, tool definitions) with the estimator calibrated by real counts.
+        """
+        window = (options.num_ctx if options and options.num_ctx else None) or 4096
+        tools = self._tool_registry.get_ollama_tools() if self._tool_registry is not None else None
+        system_prompt = self._prompt_builder.build_system_prompt()
+        messages = self._context.build_model_messages(
+            system_prompt, token_budget=self._prompt_budget(options, tools), estimator=self._estimator
+        )
+        conversation = self._context.active_conversation
+        used = sum(self._estimator.estimate_message(m) for m in messages) + self._estimator.estimate_json(tools)
+        measured = False
+        if self._measured_usage is not None:
+            conv_id, count, tokens = self._measured_usage
+            if conv_id == conversation.id and count == len(conversation.messages):
+                used, measured = tokens, True
+        return ContextUsage(
+            used=used,
+            window=window,
+            dropped=self._context.last_dropped,
+            summarized=conversation.summary_upto if conversation.summary else 0,
+            measured=measured,
+        )
 
     def summarize_if_needed(self, options: ChatOptions | None = None) -> bool:
         """Fold messages that no longer fit the context into the conversation summary.
@@ -328,6 +371,15 @@ class BardoAssistant:
                     len(json.dumps(request_tools, ensure_ascii=False)) if request_tools else 0
                 )
                 self._estimator.calibrate(sent_chars, round_prompt_eval)
+                # Real size of this request, when Ollama counted all of it (a KV-cache hit
+                # reports only the new part, so implausibly small counts are ignored).
+                round_estimate = sum(self._estimator.estimate_message(m) for m in payload_messages)
+                round_estimate += self._estimator.estimate_json(request_tools)
+                measured_prompt = (
+                    round_prompt_eval
+                    if round_prompt_eval and round_prompt_eval >= 0.6 * round_estimate
+                    else round_estimate
+                )
 
                 round_content = "".join(round_content_parts)
                 if round_content:
@@ -444,6 +496,11 @@ class BardoAssistant:
         finally:
             with self._lock:
                 self._is_generating = False
+
+        if not cancelled and "measured_prompt" in locals():
+            reply_tokens = stats.output_tokens if stats is not None and stats.output_tokens else 0
+            conversation = self._context.active_conversation
+            self._measured_usage = (conversation.id, len(conversation.messages), measured_prompt + reply_tokens)
 
         return GenerationResult(
             content="".join(final_content_parts),

@@ -577,6 +577,19 @@ def build_stylesheet() -> str:
         color: {p['text_secondary']};
     }}
     QPushButton#SourceChip:hover {{ color: {p['text_primary']}; border-color: {p['border_strong']}; }}
+    QLabel#ContextLabel {{
+        color: {p['text_muted']};
+        font-family: {MONO_FAMILY};
+        font-size: 11px;
+    }}
+    QProgressBar#ContextBar {{
+        background-color: {p['border']};
+        border: none;
+        border-radius: 2px;
+    }}
+    QProgressBar#ContextBar::chunk {{ background-color: {p['accent']}; border-radius: 2px; }}
+    QProgressBar#ContextBar[level="warning"]::chunk {{ background-color: {p['warning']}; }}
+    QProgressBar#ContextBar[level="critical"]::chunk {{ background-color: {p['danger']}; }}
     QFrame#QuickPanel {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats, Source
+from interface.components.flow_layout import FlowLayout
 from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
@@ -203,7 +204,7 @@ class ChatMessageWidget(QWidget):
 
             # Files / pages the answer was based on, as clickable chips.
             self._sources_host = QWidget(self)
-            self._sources_row = QHBoxLayout(self._sources_host)
+            self._sources_row = FlowLayout(self._sources_host)
             self._sources_row.setContentsMargins(30, 2, 0, 0)
             self._sources_row.setSpacing(6)
             self._sources_host.setVisible(False)
@@ -251,8 +252,15 @@ class ChatMessageWidget(QWidget):
     def set_role_label(self, label: str) -> None:
         self._role_label.setText(label)
 
-    def set_sources(self, sources: list[Source], label: str = "") -> None:
-        """Show the files/pages behind this reply (click opens them)."""
+    # Sources shown before the "+N" chip that reveals the rest.
+    VISIBLE_SOURCES = 3
+
+    def set_sources(self, sources: list[Source], label: str = "", expanded: bool = False) -> None:
+        """Show the files/pages behind this reply as compact chips (click opens them).
+
+        Web pages show their site (``pt.wikipedia.org``), files their name; the full title and
+        address are in the tooltip. Beyond ``VISIBLE_SOURCES`` a "+N" chip expands the list.
+        """
         if self._sources_host is None:
             return
         while self._sources_row.count():
@@ -267,19 +275,37 @@ class ChatMessageWidget(QWidget):
             caption = QLabel(label, self._sources_host)
             caption.setObjectName("MessageStats")
             self._sources_row.addWidget(caption)
-        for source in sources:
-            is_web = source.target.startswith(("http://", "https://"))
-            chip = QPushButton(source.title[:40] + ("…" if len(source.title) > 40 else ""), self._sources_host)
-            chip.setObjectName("SourceChip")
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setIcon(make_icon("search" if is_web else "book", PALETTE["text_secondary"], 13))
-            chip.setIconSize(icon_size(13))
-            chip.setToolTip(source.target)
-            url = QUrl(source.target) if is_web else QUrl.fromLocalFile(source.target)
-            chip.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(u))
-            self._sources_row.addWidget(chip)
-        self._sources_row.addStretch(1)
+        shown = sources if expanded else sources[: self.VISIBLE_SOURCES]
+        for source in shown:
+            self._sources_row.addWidget(self._source_chip(source))
+        hidden = len(sources) - len(shown)
+        if hidden > 0:
+            more = QPushButton(f"+{hidden}", self._sources_host)
+            more.setObjectName("SourceChip")
+            more.setCursor(Qt.CursorShape.PointingHandCursor)
+            more.setToolTip("\n".join(s.title for s in sources[len(shown) :]))
+            more.clicked.connect(lambda _c=False: self.set_sources(sources, label, expanded=True))
+            self._sources_row.addWidget(more)
         self._sources_host.setVisible(True)
+        self._sources_row.invalidate()
+
+    def _source_chip(self, source: Source) -> QPushButton:
+        is_web = source.target.startswith(("http://", "https://"))
+        if is_web:
+            host = QUrl(source.target).host()
+            text = host[4:] if host.startswith("www.") else host
+        else:
+            text = source.title
+        text = text or source.title
+        chip = QPushButton(text[:32] + ("…" if len(text) > 32 else ""), self._sources_host)
+        chip.setObjectName("SourceChip")
+        chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        chip.setIcon(make_icon("search" if is_web else "book", PALETTE["text_secondary"], 13))
+        chip.setIconSize(icon_size(13))
+        chip.setToolTip(f"{source.title}\n{source.target}" if source.title != source.target else source.target)
+        url = QUrl(source.target) if is_web else QUrl.fromLocalFile(source.target)
+        chip.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(u))
+        return chip
 
     def set_stats_text(self, text: str, tooltip: str = "") -> None:
         """Show a one-line metrics summary under an assistant reply (no-op for user messages)."""

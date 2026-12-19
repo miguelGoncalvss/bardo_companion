@@ -16,7 +16,7 @@ from config.settings import (
     get_default_data_dir,
     resolve_database_path,
 )
-from core.assistant import BardoAssistant
+from core.assistant import BardoAssistant, ContextUsage
 from core.context import ConversationRepository
 from core.events import ActivityLog
 from core.permissions import PermissionManager
@@ -222,6 +222,10 @@ class BardoOrchestrator:
             think=self.model_manager.resolve_think(self.settings.think_enabled),
             keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
         )
+
+    def context_usage(self) -> ContextUsage:
+        """Context-window fill of the active conversation (for the chat's meter)."""
+        return self.assistant.context_usage(self.current_chat_options())
 
     def summarize_if_needed(self) -> bool:
         """Update the active conversation's rolling summary when old messages fall out
