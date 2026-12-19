@@ -24,7 +24,7 @@ class ShortTermMemory(ContextManager):
 
     @property
     def saved_conversation_count(self) -> int:
-        return sum(1 for conv in self._conversations if conv.messages)
+        return sum(1 for conv in self._conversations if conv.messages or conv.message_count)
 
     def get_recent_messages(self, limit: int | None = None) -> list:
         window = limit if limit is not None else self._max_context_messages

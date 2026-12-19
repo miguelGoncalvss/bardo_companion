@@ -600,7 +600,11 @@ class ChatPage(QWidget):
                 result.stats.vram_total_mb = self._gpu_sampler.vram_total_mb
             self._apply_stats(bubble, result.stats)
             # The stored reply shares this stats object; persist the hardware figures too.
-            self._orchestrator.context.save()
+            context = self._orchestrator.context
+            for message in reversed(context.active_conversation.messages):
+                if message.stats is result.stats:
+                    context.update_message(message)
+                    break
         if bubble is not None and bubble.thinking is not None:
             bubble.thinking.finish()
         if bubble is not None:

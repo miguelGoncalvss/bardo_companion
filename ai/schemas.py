@@ -52,6 +52,10 @@ class ChatMessage(BaseModel):
     # Local-only metadata; never sent to Ollama (see to_ollama_payload).
     stats: GenerationStats | None = None
     thinking: str = ""  # the model's visible reasoning for this reply, if any
+    # Local image file paths attached to this message (sent base64 to vision models).
+    images: list[str] = Field(default_factory=list)
+    # Database row id once persisted (lets the store update this message in place).
+    record_id: int | None = Field(default=None, exclude=True)
 
     def to_ollama_payload(self) -> dict[str, Any]:
         """Serialize message into the schema expected by Ollama /api/chat."""

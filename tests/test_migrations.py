@@ -62,9 +62,9 @@ def test_reply_stats_and_reasoning_survive_a_restart(tmp_path: Path) -> None:
     context.append_message(ChatMessage(role="user", content="8+8?"))
     stats = GenerationStats(first_token_seconds=1.5, total_seconds=2.0, output_tokens=10, used_thinking=True)
     context.append_message(ChatMessage(role="assistant", content="16", stats=stats, thinking="somar 8 e 8"))
-    # The UI fills hardware figures after the reply and saves again.
+    # The UI fills hardware figures after the reply and updates the stored message.
     stats.gpu_avg_percent = 87.0
-    context.save()
+    context.update_message(context.active_conversation.messages[-1])
 
     reloaded = ContextManager(repository=SQLiteConversationRepository(DatabaseManager(db_path=db_file)))
     reply = reloaded.active_conversation.messages[-1]

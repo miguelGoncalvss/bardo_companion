@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import selectinload
 
 from ai.schemas import ChatMessage, GenerationStats, ToolCall
@@ -91,6 +91,95 @@ class SQLiteConversationRepository:
                     for msg in conv.messages:
                         rec.messages.append(self._to_message_record(conv.id, msg))
 
+    # ----- incremental API (used by ContextManager) -------------------------
+
+    def load_index(self) -> list[Conversation]:
+        """Conversations without their messages (loaded on demand), newest first."""
+        with self._db.session() as session:
+            counts = (
+                select(MessageRecord.conversation_id, func.count(MessageRecord.id).label("n"))
+                .group_by(MessageRecord.conversation_id)
+                .subquery()
+            )
+            rows = session.execute(
+                select(ConversationRecord, counts.c.n)
+                .outerjoin(counts, counts.c.conversation_id == ConversationRecord.id)
+                .order_by(ConversationRecord.updated_at.desc())
+            ).all()
+            conversations = []
+            for rec, count in rows:
+                conv = self._conversation_meta(rec)
+                conv.message_count = int(count or 0)
+                conv.messages_loaded = False
+                conversations.append(conv)
+            return conversations
+
+    def load_messages(self, conversation_id: str) -> list[ChatMessage]:
+        with self._db.session() as session:
+            records = session.scalars(
+                select(MessageRecord)
+                .where(MessageRecord.conversation_id == conversation_id)
+                .order_by(MessageRecord.id.asc())
+            ).all()
+            return [self._message_to_domain(m) for m in records]
+
+    def append_message(self, conv: Conversation, message: ChatMessage) -> None:
+        """Insert one message (and create/update its conversation row)."""
+        with self._db.session() as session:
+            rec = session.get(ConversationRecord, conv.id)
+            if rec is None:
+                rec = ConversationRecord(id=conv.id, created_at=_ensure_utc(conv.created_at))
+                session.add(rec)
+            self._apply_meta(rec, conv)
+            record = self._to_message_record(conv.id, message)
+            session.add(record)
+            session.flush()
+            message.record_id = record.id
+
+    def update_message(self, message: ChatMessage) -> None:
+        if message.record_id is None:
+            return
+        with self._db.session() as session:
+            record = session.get(MessageRecord, message.record_id)
+            if record is None:
+                return
+            fresh = self._to_message_record(record.conversation_id, message)
+            for column in ("content", "tool_calls_json", "tool_name", "stats_json", "thinking", "images_json"):
+                setattr(record, column, getattr(fresh, column))
+
+    def update_conversation(self, conv: Conversation) -> None:
+        """Title / summary / timestamps. Empty conversations are never created."""
+        with self._db.session() as session:
+            rec = session.get(ConversationRecord, conv.id)
+            if rec is not None:
+                self._apply_meta(rec, conv)
+
+    def delete_conversation(self, conversation_id: str) -> None:
+        with self._db.session() as session:
+            session.execute(delete(MessageRecord).where(MessageRecord.conversation_id == conversation_id))
+            session.execute(delete(ConversationRecord).where(ConversationRecord.id == conversation_id))
+
+    # Clearing empties the conversation; empty conversations are not kept.
+    clear_conversation = delete_conversation
+
+    @staticmethod
+    def _apply_meta(rec: ConversationRecord, conv: Conversation) -> None:
+        rec.title = conv.title
+        rec.summary = conv.summary or None
+        rec.summary_upto = conv.summary_upto
+        rec.updated_at = _ensure_utc(conv.updated_at)
+
+    @staticmethod
+    def _conversation_meta(rec: ConversationRecord) -> Conversation:
+        return Conversation(
+            id=rec.id,
+            title=rec.title,
+            summary=rec.summary or "",
+            summary_upto=rec.summary_upto or 0,
+            created_at=_ensure_utc(rec.created_at),
+            updated_at=_ensure_utc(rec.updated_at),
+        )
+
     def count_conversations(self) -> int:
         """Return the number of persisted conversations."""
         with self._db.session() as session:
@@ -134,42 +223,45 @@ class SQLiteConversationRepository:
             timestamp=_ensure_utc(msg.timestamp),
             stats_json=_stats_json(msg),
             thinking=msg.thinking or None,
+            images_json=json.dumps(msg.images, ensure_ascii=False) if msg.images else None,
         )
 
     @staticmethod
-    def _to_domain(rec: ConversationRecord) -> Conversation:
-        messages: list[ChatMessage] = []
-        for m in rec.messages:
-            tool_calls: list[ToolCall] = []
-            if m.tool_calls_json:
-                try:
-                    raw_calls = json.loads(m.tool_calls_json)
-                    tool_calls = [ToolCall.model_validate(tc) for tc in raw_calls]
-                except Exception as exc:
-                    logger.warning("Ignoring malformed tool_calls_json in message %s: %s", m.id, exc)
-            stats: GenerationStats | None = None
-            if m.stats_json:
-                try:
-                    stats = GenerationStats.model_validate_json(m.stats_json)
-                except Exception as exc:
-                    logger.warning("Ignoring malformed stats_json in message %s: %s", m.id, exc)
-            messages.append(
-                ChatMessage(
-                    role=m.role,  # type: ignore[arg-type]
-                    content=m.content,
-                    timestamp=_ensure_utc(m.timestamp),
-                    tool_calls=tool_calls,
-                    tool_name=m.tool_name,
-                    stats=stats,
-                    thinking=m.thinking or "",
-                )
-            )
-        return Conversation(
-            id=rec.id,
-            title=rec.title,
-            summary=rec.summary or "",
-            summary_upto=rec.summary_upto or 0,
-            created_at=_ensure_utc(rec.created_at),
-            updated_at=_ensure_utc(rec.updated_at),
-            messages=messages,
+    def _message_to_domain(m: MessageRecord) -> ChatMessage:
+        tool_calls: list[ToolCall] = []
+        if m.tool_calls_json:
+            try:
+                raw_calls = json.loads(m.tool_calls_json)
+                tool_calls = [ToolCall.model_validate(tc) for tc in raw_calls]
+            except Exception as exc:
+                logger.warning("Ignoring malformed tool_calls_json in message %s: %s", m.id, exc)
+        stats: GenerationStats | None = None
+        if m.stats_json:
+            try:
+                stats = GenerationStats.model_validate_json(m.stats_json)
+            except Exception as exc:
+                logger.warning("Ignoring malformed stats_json in message %s: %s", m.id, exc)
+        images: list[str] = []
+        if m.images_json:
+            try:
+                images = [str(p) for p in json.loads(m.images_json)]
+            except Exception as exc:
+                logger.warning("Ignoring malformed images_json in message %s: %s", m.id, exc)
+        return ChatMessage(
+            role=m.role,  # type: ignore[arg-type]
+            content=m.content,
+            timestamp=_ensure_utc(m.timestamp),
+            tool_calls=tool_calls,
+            tool_name=m.tool_name,
+            stats=stats,
+            thinking=m.thinking or "",
+            images=images,
+            record_id=m.id,
         )
+
+    @classmethod
+    def _to_domain(cls, rec: ConversationRecord) -> Conversation:
+        conv = cls._conversation_meta(rec)
+        conv.messages = [cls._message_to_domain(m) for m in rec.messages]
+        conv.message_count = len(conv.messages)
+        return conv

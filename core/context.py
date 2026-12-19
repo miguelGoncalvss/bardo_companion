@@ -30,9 +30,14 @@ class Conversation(BaseModel):
     # window; ``summary_upto`` = how many leading messages the summary covers.
     summary: str = ""
     summary_upto: int = 0
+    # Lazy loading bookkeeping (not persisted): how many messages the store holds and
+    # whether ``messages`` has been filled from it yet.
+    message_count: int = Field(default=0, exclude=True)
+    messages_loaded: bool = Field(default=True, exclude=True)
 
     def add_message(self, message: ChatMessage) -> None:
         self.messages.append(message)
+        self.message_count = len(self.messages)
         self.updated_at = datetime.now(timezone.utc)
         if not self.title and message.role == "user" and message.content.strip():
             snippet = " ".join(message.content.strip().split())
@@ -40,6 +45,7 @@ class Conversation(BaseModel):
 
     def clear(self) -> None:
         self.messages.clear()
+        self.message_count = 0
         self.title = ""
         self.summary = ""
         self.summary_upto = 0
@@ -97,12 +103,40 @@ class ContextManager:
         self.last_dropped = 0
 
         if self._repository is not None:
-            self._conversations = self._repository.load_all()
+            # Incremental stores load titles only; messages arrive when a chat is opened.
+            if self._incremental:
+                self._conversations = self._repository.load_index()  # type: ignore[attr-defined]
+            else:
+                self._conversations = self._repository.load_all()
 
         if self._conversations:
             self._active_id = self._conversations[0].id
         else:
             self.create_conversation(persist=False)
+
+    _INCREMENTAL_API = (
+        "load_index", "load_messages", "append_message", "update_message",
+        "update_conversation", "delete_conversation", "clear_conversation",
+    )
+
+    @property
+    def _incremental(self) -> bool:
+        repo = self._repository
+        return repo is not None and all(hasattr(repo, name) for name in self._INCREMENTAL_API)
+
+    def _ensure_loaded(self, conv: Conversation) -> Conversation:
+        if not conv.messages_loaded and self._incremental:
+            conv.messages = self._repository.load_messages(conv.id)  # type: ignore[union-attr]
+            conv.message_count = len(conv.messages)
+            conv.messages_loaded = True
+        return conv
+
+    def _store(self, action: str, *args) -> None:
+        """Run one incremental repository call, logging (not raising) on failure."""
+        try:
+            getattr(self._repository, action)(*args)
+        except Exception as exc:
+            logger.exception("Failed persisting conversation change (%s): %s", action, exc)
 
     @property
     def max_context_messages(self) -> int:
@@ -119,7 +153,7 @@ class ContextManager:
     def active_conversation(self) -> Conversation:
         for conv in self._conversations:
             if conv.id == self._active_id:
-                return conv
+                return self._ensure_loaded(conv)
         return self.create_conversation(persist=False)
 
     def create_conversation(self, persist: bool = True) -> Conversation:
@@ -134,7 +168,7 @@ class ContextManager:
         for conv in self._conversations:
             if conv.id == conversation_id:
                 self._active_id = conv.id
-                return conv
+                return self._ensure_loaded(conv)
         raise KeyError(f"Conversation '{conversation_id}' not found.")
 
     def delete_conversation(self, conversation_id: str) -> Conversation:
@@ -146,16 +180,34 @@ class ContextManager:
             self._active_id = active.id
         else:
             active = self.active_conversation
-        self.save()
+        if self._incremental:
+            self._store("delete_conversation", conversation_id)
+        else:
+            self.save()
         return active
 
     def clear_active_conversation(self) -> None:
-        self.active_conversation.clear()
-        self.save()
+        conv = self.active_conversation
+        conv.clear()
+        if self._incremental:
+            self._store("clear_conversation", conv.id)
+        else:
+            self.save()
 
     def append_message(self, message: ChatMessage) -> None:
-        self.active_conversation.add_message(message)
-        self.save()
+        conv = self.active_conversation
+        conv.add_message(message)
+        if self._incremental:
+            self._store("append_message", conv, message)
+        else:
+            self.save()
+
+    def update_message(self, message: ChatMessage) -> None:
+        """Persist changes to an already stored message (e.g. stats filled in later)."""
+        if self._incremental:
+            self._store("update_message", message)
+        else:
+            self.save()
 
     def build_model_messages(
         self,
@@ -198,11 +250,21 @@ class ContextManager:
             if conv.id == conversation_id:
                 conv.summary = summary.strip()
                 conv.summary_upto = upto
-                self.save()
+                if self._incremental:
+                    self._store("update_conversation", conv)
+                else:
+                    self.save()
                 return
 
     def save(self) -> None:
         if self._repository is None:
+            return
+        if self._incremental:
+            # Messages are written as they happen. Never full-sync here: conversations
+            # that were not opened have no messages in memory and would be deleted.
+            for conv in self._conversations:
+                if conv.messages_loaded and conv.messages:
+                    self._store("update_conversation", conv)
             return
         # Persist only conversations that have messages (keep workspace clean),
         # or always persist current list if empty so deletions are reflected.

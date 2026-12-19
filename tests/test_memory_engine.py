@@ -66,7 +66,9 @@ def test_sqlite_conversation_persistence_and_recovery(tmp_path: Path) -> None:
     by_id = {c.id: c for c in short_term2.conversations}
     assert first_id in by_id
     assert second_id in by_id
-    assert len(by_id[first_id].messages) == 2
+    # Messages load lazily when a conversation is opened.
+    assert by_id[first_id].messages_loaded is False
+    assert len(short_term2.select_conversation(first_id).messages) == 2
     assert by_id[first_id].messages[1].tool_calls[0].function.name == "get_system_info"
 
     # Delete one conversation and verify removal persists
