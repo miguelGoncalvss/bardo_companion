@@ -142,6 +142,8 @@ class AppSettings(BaseModel):
     stt_model: str = Field(default="base")
     auto_send_dictation: bool = Field(default=False)
     auto_speak_replies: bool = Field(default=False)
+    # Folder where save_note writes Markdown notes (also part of the knowledge base).
+    notes_directory: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "Bardo Notas"))
     # The first-run assistant is shown once, only if Ollama or a model is missing.
     first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).

@@ -367,6 +367,8 @@ class BardoAssistant:
                                 role="tool",
                                 content=tool_res.to_llm_json(),
                                 tool_name=tool_name,
+                                # e.g. capture_screen: the vision model sees the screenshot
+                                images=[str(tool_res.data["image_path"])] if tool_res.data.get("image_path") else [],
                             )
                         )
                     # Continue loop so the LLM can present the verified tool results to the user

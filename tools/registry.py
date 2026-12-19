@@ -19,7 +19,11 @@ from core.permissions import (
 from monitoring.system_monitor import SystemMonitor
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     from knowledge.knowledge_base import KnowledgeBase
+    from memory.reminders import ReminderStore
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +276,9 @@ def create_default_tool_registry(
     permissions: PermissionManager,
     system_monitor: SystemMonitor | None = None,
     knowledge_base: KnowledgeBase | None = None,
+    reminder_store: ReminderStore | None = None,
+    notes_dir: Path | None = None,
+    on_note_saved: Callable[[Path], None] | None = None,
 ) -> ToolRegistry:
     """Build and populate the default Bardo tool registry."""
     from tools.app_launcher import OpenApplicationTool
@@ -294,4 +301,17 @@ def create_default_tool_registry(
 
     registry.register(ProcessListTool())
     registry.register(WebSearchTool())
+    from tools.file_reader import ReadFileTool
+
+    registry.register(ReadFileTool())
+    if reminder_store is not None:
+        from tools.reminders import CancelReminderTool, ListRemindersTool, SetReminderTool
+
+        registry.register(SetReminderTool(reminder_store))
+        registry.register(ListRemindersTool(reminder_store))
+        registry.register(CancelReminderTool(reminder_store))
+    if notes_dir is not None:
+        from tools.notes import SaveNoteTool
+
+        registry.register(SaveNoteTool(notes_dir, on_note_saved))
     return registry

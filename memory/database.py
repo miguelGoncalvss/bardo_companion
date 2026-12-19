@@ -199,6 +199,18 @@ class ActivityRecord(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class ReminderRecord(Base):
+    """A local reminder (set_reminder tool); the UI notifies when it is due."""
+
+    __tablename__ = "reminders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    done: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
 class DatabaseManager:
     """Manages SQLite engine lifecycle, schema initialization, and transactional sessions."""
 

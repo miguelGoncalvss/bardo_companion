@@ -28,6 +28,7 @@ from memory.activity_store import SQLiteActivityStore
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
 from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemorySource
+from memory.reminders import ReminderStore
 from memory.short_term import ShortTermMemory
 from monitoring.system_monitor import SystemMonitor
 from tools.registry import ToolRegistry, create_default_tool_registry
@@ -87,10 +88,14 @@ class BardoOrchestrator:
             tools_enabled=self.settings.enable_tools,
         )
         self.knowledge = KnowledgeBase(self.db)
+        self.reminders = ReminderStore(self.db)
         self.tool_registry: ToolRegistry = create_default_tool_registry(
             permissions=self.permissions,
             system_monitor=self.system_monitor,
             knowledge_base=self.knowledge,
+            reminder_store=self.reminders,
+            notes_dir=Path(self.settings.notes_directory),
+            on_note_saved=self._on_note_saved,
         )
 
         self.client = client or OllamaClient(
@@ -256,6 +261,25 @@ class BardoOrchestrator:
         return sorted(disabled)
 
     # ----- knowledge base ----------------------------------------------------
+
+    def _on_note_saved(self, path: Path) -> None:
+        """A note was written: make sure its folder is in the knowledge base and index it now."""
+        folder = str(path.parent)
+        if folder not in self.settings.knowledge_directories:
+            self.set_knowledge_directories([*self.settings.knowledge_directories, folder])
+        try:
+            self.knowledge.index_file(path)
+        except Exception as exc:
+            logger.warning("Could not index note %s: %s", path, exc)
+        self.activity_log.record("home.activity.note_saved", BardoState.SUCCESS, name=path.name)
+
+    def register_desktop_tools(self, capture_screen, read_clipboard) -> None:
+        """Screen and clipboard tools need the UI thread; the UI provides them at start-up."""
+        from tools.desktop import CaptureScreenTool, ReadClipboardTool
+
+        for tool in (CaptureScreenTool(capture_screen), ReadClipboardTool(read_clipboard)):
+            if self.tool_registry.get(tool.name) is None:
+                self.tool_registry.register(tool)
 
     def set_knowledge_directories(self, directories: list[str]) -> None:
         cleaned = sorted({str(Path(d).expanduser()) for d in directories if d.strip()})

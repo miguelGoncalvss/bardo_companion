@@ -180,6 +180,16 @@ class KnowledgeBase:
                     )
                 )
 
+    def index_file(self, path: Path) -> int:
+        """(Re)index a single file now (e.g. a note just saved); returns its chunk count."""
+        stat = path.stat()
+        chunks = chunk_text(read_text(path))
+        vectors = self._embedder.embed_documents([c.text for c in chunks]) if self._embedder and chunks else []
+        model = self._embedder.model if self._embedder else None
+        self._store_document(str(path.resolve()), path, stat.st_size, stat.st_mtime, model, chunks, vectors)
+        self._cache = None
+        return len(chunks)
+
     def clear(self) -> None:
         with self._db.session() as session:
             session.execute(delete(KnowledgeChunkRecord))

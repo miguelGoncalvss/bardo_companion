@@ -7,17 +7,19 @@ from collections.abc import Callable
 from functools import partial
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 from ai.schemas import HealthStatus
 from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
+from interface.attachments import save_attachment
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
 from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
+from interface.gui_bridge import GuiBridge
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
@@ -60,6 +62,13 @@ class MainWindow(QMainWindow):
         self.resize(1240, 780)
         self.setStyleSheet(build_stylesheet())
         self.setWindowIcon(mascot_icon())
+
+        # Tools that need the UI thread (screen, clipboard) — before the Tools page lists them.
+        self._gui = GuiBridge(self)
+        self._orchestrator.register_desktop_tools(
+            capture_screen=lambda: self._gui.call(self._grab_screen),
+            read_clipboard=lambda: self._gui.call(lambda: QGuiApplication.clipboard().text()),
+        )
 
         root = QWidget(self)
         root.setObjectName("RootWindow")
@@ -127,6 +136,13 @@ class MainWindow(QMainWindow):
 
         self._install_shortcuts()
 
+        # Local reminders (set_reminder tool): checked every 15 s; missed ones fire on start.
+        self._reminder_timer = QTimer(self)
+        self._reminder_timer.setInterval(15_000)
+        self._reminder_timer.timeout.connect(self._check_reminders)
+        self._reminder_timer.start()
+        QTimer.singleShot(3000, self._check_reminders)
+
         # Real-time local hardware telemetry timer (independent of AI engine)
         self._monitor_timer = QTimer(self)
         self._monitor_timer.setInterval(2000)
@@ -141,6 +157,29 @@ class MainWindow(QMainWindow):
 
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
+
+    # ----- desktop tools and reminders -------------------------------------------------
+
+    @staticmethod
+    def _grab_screen() -> str | None:
+        """Screenshot of the screen under the mouse, stored like an attached image."""
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is None:
+            return None
+        return save_attachment(screen.grabWindow(0).toImage())
+
+    def _check_reminders(self) -> None:
+        try:
+            due = self._orchestrator.reminders.due()
+        except Exception as exc:
+            logger.warning("Could not read reminders: %s", exc)
+            return
+        t = self._orchestrator.i18n.t
+        for reminder in due:
+            self._orchestrator.reminders.mark_done(reminder.id)
+            self.notify(t("notify.reminder_title"), reminder.message)
+            self._orchestrator.activity_log.record("home.activity.reminder", BardoState.SUCCESS, text=reminder.message)
+            self._sidebar.wave()
 
     # ----- keyboard shortcuts ---------------------------------------------------------
 
@@ -354,9 +393,7 @@ class MainWindow(QMainWindow):
 
     def _on_resource_alert(self, alert) -> None:
         """A resource just crossed its threshold: log it (and notify, when a tray exists)."""
-        self._orchestrator.activity_log.record(
-            f"home.alert.{alert.key}", BardoState.ERROR, value=f"{alert.value:.0f}"
-        )
+        self._orchestrator.activity_log.record(f"home.alert.{alert.key}", BardoState.ERROR, value=f"{alert.value:.0f}")
         i18n = self._orchestrator.i18n
         self.notify(i18n.t("notify.resource_title"), i18n.t(f"home.alert.{alert.key}", value=f"{alert.value:.0f}"))
 
@@ -407,6 +444,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._monitor_timer.stop()
+        self._reminder_timer.stop()
         if self._hotkey is not None:
             self._hotkey.unregister()
         self._quick.close()
