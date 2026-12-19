@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats, Source
+from interface.components.file_chip import FileChip
 from interface.components.flow_layout import FlowLayout
 from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
@@ -93,6 +94,7 @@ class ChatMessageWidget(QWidget):
         timestamp: datetime | None = None,
         parent: QWidget | None = None,
         images: list[str] | None = None,
+        files: list[str] | None = None,
     ) -> None:
         super().__init__(parent)
         self._role = role
@@ -115,6 +117,8 @@ class ChatMessageWidget(QWidget):
         self.regenerate_button: QPushButton | None = None
         self.edit_button: QPushButton | None = None
         self.images = list(images or [])
+        self.files = list(files or [])
+        self._media_host: QWidget | None = None
         self.code_blocks: list[str] = []
         self._sources_host: QWidget | None = None
         self.stats: GenerationStats | None = None  # shown under assistant replies, if any
@@ -149,6 +153,13 @@ class ChatMessageWidget(QWidget):
                 for path in images:
                     thumbs.addWidget(ImageThumb(path, height=120, parent=self))
                 column.addLayout(thumbs)
+            if files:
+                chips = QHBoxLayout()
+                chips.setSpacing(6)
+                chips.addStretch(1)
+                for path in files:
+                    chips.addWidget(FileChip(path, parent=self))
+                column.addLayout(chips)
             column.addWidget(bubble)
             meta = QHBoxLayout()
             meta.addStretch(1)
@@ -210,6 +221,13 @@ class ChatMessageWidget(QWidget):
             self._sources_host.setVisible(False)
             column.addWidget(self._sources_host)
 
+            # Images a tool produced for this reply (e.g. the capture_screen screenshot).
+            self._media_host = QWidget(self)
+            self._media_row = FlowLayout(self._media_host)
+            self._media_row.setContentsMargins(30, 4, 0, 0)
+            self._media_host.setVisible(False)
+            column.addWidget(self._media_host)
+
             # Discreet per-reply metrics (thinking time, tokens, speed, CPU).
             self._stats_label = QLabel(self)
             self._stats_label.setObjectName("MessageStats")
@@ -251,6 +269,15 @@ class ChatMessageWidget(QWidget):
 
     def set_role_label(self, label: str) -> None:
         self._role_label.setText(label)
+
+    def add_images(self, paths: list[str]) -> None:
+        """Show images a tool attached to this reply (screenshot previews)."""
+        if self._media_host is None:
+            return
+        for path in paths:
+            self._media_row.addWidget(ImageThumb(path, height=140, parent=self._media_host))
+        self._media_host.setVisible(self._media_row.count() > 0)
+        self._media_row.invalidate()
 
     # Sources shown before the "+N" chip that reveals the rest.
     VISIBLE_SOURCES = 3

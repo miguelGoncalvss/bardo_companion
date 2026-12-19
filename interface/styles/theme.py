@@ -568,6 +568,13 @@ def build_stylesheet() -> str:
         border: 1px solid rgba(109, 139, 255, 0.35);
         border-radius: 10px;
     }}
+    QFrame#FileChip {{
+        background-color: {p['surface_raised']};
+        border: 1px solid {p['border_strong']};
+        border-radius: 10px;
+    }}
+    QFrame#FileChip:hover {{ border-color: {p['accent']}; }}
+    QLabel#FileChipText {{ font-size: 12px; color: {p['text_primary']}; }}
     QPushButton#SourceChip {{
         background-color: {p['surface_raised']};
         border: 1px solid {p['border']};

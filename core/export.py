@@ -17,6 +17,8 @@ def conversation_to_markdown(conv: Conversation, user_label: str, assistant_labe
         lines += [message.content.strip(), ""]
         for path in message.images:
             lines += [f"*[imagem: {path}]*", ""]
+        for path in message.files:
+            lines += [f"*[arquivo: {path}]*", ""]
         if message.sources:
             lines += [" · ".join(f"[{s.title}]({s.target})" for s in message.sources), ""]
         lines += ["---", ""]

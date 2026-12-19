@@ -65,6 +65,9 @@ class ChatMessage(BaseModel):
     sources: list[Source] = Field(default_factory=list)
     # Local image file paths attached to this message (sent base64 to vision models).
     images: list[str] = Field(default_factory=list)
+    # Attached documents (copies in the attachments folder); their extracted text is sent
+    # to the model with the message.
+    files: list[str] = Field(default_factory=list)
     # Database row id once persisted (lets the store update this message in place).
     record_id: int | None = Field(default=None, exclude=True)
 
@@ -78,10 +81,33 @@ class ChatMessage(BaseModel):
             payload["tool_calls"] = [call.model_dump(mode="json") for call in self.tool_calls]
         if self.tool_name:
             payload["tool_name"] = self.tool_name
+        if self.files:
+            blocks = [attachment_block(path) for path in self.files]
+            payload["content"] = "\n\n".join([self.content, *[b for b in blocks if b]])
         if self.images:
             encoded = [_encode_image(path) for path in self.images]
             payload["images"] = [img for img in encoded if img]
         return payload
+
+
+# Characters of an attached document sent to the model (~3k tokens, fits an 8k window).
+MAX_ATTACHED_CHARS = 12_000
+
+
+def attachment_text(path: str) -> str:
+    """Extracted text of an attached document (stored beside it as ``<file>.txt``)."""
+    try:
+        return Path(f"{path}.txt").read_text(encoding="utf-8")[:MAX_ATTACHED_CHARS]
+    except OSError:
+        return ""
+
+
+def attachment_block(path: str) -> str:
+    text = attachment_text(path)
+    if not text.strip():
+        return ""
+    name = Path(path).name.split("-", 1)[-1]
+    return f"[Attached file: {name}]\n```\n{text}\n```"
 
 
 def _encode_image(path: str) -> str:

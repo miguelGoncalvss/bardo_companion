@@ -32,6 +32,7 @@ _EDITABLE_COLUMNS = (
     "thinking",
     "images_json",
     "sources_json",
+    "files_json",
 )
 
 
@@ -265,6 +266,7 @@ class SQLiteConversationRepository:
             thinking=msg.thinking or None,
             images_json=json.dumps(msg.images, ensure_ascii=False) if msg.images else None,
             sources_json=json.dumps([s.model_dump() for s in msg.sources], ensure_ascii=False) if msg.sources else None,
+            files_json=json.dumps(msg.files, ensure_ascii=False) if msg.files else None,
         )
 
     @staticmethod
@@ -294,7 +296,14 @@ class SQLiteConversationRepository:
                 sources = [Source.model_validate(item) for item in json.loads(m.sources_json)]
             except Exception as exc:
                 logger.warning("Ignoring malformed sources_json in message %s: %s", m.id, exc)
+        files: list[str] = []
+        if m.files_json:
+            try:
+                files = [str(p) for p in json.loads(m.files_json)]
+            except Exception as exc:
+                logger.warning("Ignoring malformed files_json in message %s: %s", m.id, exc)
         return ChatMessage(
+            files=files,
             sources=sources,
             role=m.role,  # type: ignore[arg-type]
             content=m.content,

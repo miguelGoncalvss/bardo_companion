@@ -6,6 +6,8 @@ from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
+from interface.attachments import is_image_file
+from interface.components.file_chip import FileChip
 from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
 from interface.styles.theme import PALETTE, repolish
@@ -143,9 +145,13 @@ class Composer(QFrame):
         if path in self._attachments:
             return
         self._attachments.append(path)
-        thumb = ImageThumb(path, height=56, removable=True, parent=self._strip_host)
-        thumb.removed.connect(self.remove_attachment)
-        self._strip.insertWidget(self._strip.count() - 1, thumb)
+        widget: QWidget
+        if is_image_file(path):
+            widget = ImageThumb(path, height=56, removable=True, parent=self._strip_host)
+        else:
+            widget = FileChip(path, removable=True, parent=self._strip_host)
+        widget.removed.connect(self.remove_attachment)  # type: ignore[attr-defined]
+        self._strip.insertWidget(self._strip.count() - 1, widget)
         self._strip_host.setVisible(True)
 
     def remove_attachment(self, path: str) -> None:
@@ -154,7 +160,7 @@ class Composer(QFrame):
         for index in range(self._strip.count()):
             item = self._strip.itemAt(index)
             widget = item.widget() if item is not None else None
-            if isinstance(widget, ImageThumb) and widget.path == path:
+            if isinstance(widget, ImageThumb | FileChip) and widget.path == path:
                 self._strip.removeWidget(widget)
                 widget.deleteLater()
                 break
@@ -162,6 +168,12 @@ class Composer(QFrame):
 
     def attachments(self) -> list[str]:
         return list(self._attachments)
+
+    def image_attachments(self) -> list[str]:
+        return [p for p in self._attachments if is_image_file(p)]
+
+    def file_attachments(self) -> list[str]:
+        return [p for p in self._attachments if not is_image_file(p)]
 
     def clear_attachments(self) -> None:
         for path in list(self._attachments):

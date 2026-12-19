@@ -61,12 +61,17 @@ def _v5_conversation_pinned(conn: Connection) -> None:
     add_column_if_missing(conn, "conversations", "pinned", "INTEGER NOT NULL DEFAULT 0")
 
 
+def _v6_message_files(conn: Connection) -> None:
+    add_column_if_missing(conn, "messages", "files_json", "TEXT")
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "messages: per-reply stats and visible reasoning", _v1_message_stats_and_thinking),
     Migration(2, "messages: attached images", _v2_message_images),
     Migration(3, "conversations: rolling summary of messages beyond the context window", _v3_conversation_summary),
     Migration(4, "messages: sources a reply was based on", _v4_message_sources),
     Migration(5, "conversations: pinned flag", _v5_conversation_pinned),
+    Migration(6, "messages: attached documents", _v6_message_files),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

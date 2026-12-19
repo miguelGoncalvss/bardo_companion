@@ -166,12 +166,14 @@ class ChatStreamWorker(QThread):
         options: ChatOptions | None = None,
         parent=None,
         images: list[str] | None = None,
+        files: list[str] | None = None,
     ) -> None:
         super().__init__(parent)
         self._assistant = assistant
         self._user_text = user_text
         self._options = options
         self._images = list(images or [])
+        self._files = list(files or [])
         self._pending_confirm_event: threading.Event | None = None
         self._stop_requested = False
 
@@ -208,6 +210,7 @@ class ChatStreamWorker(QThread):
                 on_tool_result=_handle_tool_result,
                 confirmation_callback=_request_confirmation,
                 images=self._images,
+                files=self._files,
             )
             self.finished_reply.emit(result)
         except OllamaError as exc:

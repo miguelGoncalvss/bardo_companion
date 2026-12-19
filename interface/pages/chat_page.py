@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from typing import cast
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
@@ -37,7 +38,13 @@ from core.export import conversation_to_markdown, safe_filename
 from core.orchestrator import BardoOrchestrator
 from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
-from interface.attachments import is_image_file, save_attachment
+from interface.attachments import (
+    IMAGE_EXTENSIONS,
+    is_document_file,
+    is_image_file,
+    save_attachment,
+    save_document,
+)
 from interface.components.chat_message import ChatMessageWidget
 from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
@@ -50,6 +57,8 @@ from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
 from interface.styles.theme import PALETTE, repolish, set_tone
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
+from knowledge.documents import SUPPORTED_EXTENSIONS
+from memory.long_term import MemoryCategory
 from tools.registry import ToolResult
 from voice.recorder import MicRecorder
 from voice.stt import SpeechToText, stt_available
@@ -371,10 +380,10 @@ class ChatPage(QWidget):
         if not indices:
             return
         message = self._orchestrator.context.active_conversation.messages[indices[-1]]
-        text, images = message.content, list(message.images)
+        text, images, files = message.content, list(message.images), list(message.files)
         self._orchestrator.context.truncate_from(indices[-1])
         self._render_active_conversation()
-        self._start_turn(text, images)
+        self._start_turn(text, images, files)
 
     def _edit_message(self, bubble: ChatMessageWidget) -> None:
         """Put a sent message back in the composer and drop it and everything after it."""
@@ -403,7 +412,7 @@ class ChatPage(QWidget):
         self._render_active_conversation()
         self._input_edit.setPlainText(message.content)
         self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
-        for path in message.images:
+        for path in [*message.images, *message.files]:
             self._composer.add_attachment(path)
         self._input_edit.setFocus()
 
@@ -421,7 +430,10 @@ class ChatPage(QWidget):
             return
         content, category = self._pending_suggestion
         self._orchestrator.save_memory_item(
-            content=content, category=category, importance=4, source="assistant_note"  # type: ignore[arg-type]
+            content=content,
+            category=cast("MemoryCategory", category),
+            importance=4,
+            source="assistant_note",
         )
         self._show_notice(self._i18n.t("chat.memory_saved_notice", text=content[:65]), "success")
         self.memory_updated.emit()
@@ -575,43 +587,60 @@ class ChatPage(QWidget):
 
     def _attach_image(self, source) -> None:
         if not self._vision_allowed():
+            self._show_notice(
+                self._i18n.t("chat.attach_no_vision", model=self._orchestrator.model_manager.active_model), "warning"
+            )
             return
         path = save_attachment(source)
         if path:
             self._composer.add_attachment(path)
 
+    def _attach_file(self, file: str) -> None:
+        """Route a dropped/picked file: images to vision, documents to text extraction."""
+        if is_image_file(file):
+            self._attach_image(file)
+        elif is_document_file(file):
+            path = save_document(file)
+            if path:
+                self._composer.add_attachment(path)
+            else:
+                self._show_notice(self._i18n.t("chat.attach_no_text", name=Path(file).name), "warning")
+        else:
+            self._show_notice(self._i18n.t("chat.attach_unsupported", name=Path(file).name), "warning")
+
     def _on_attach_clicked(self) -> None:
+        patterns = " ".join(f"*{ext}" for ext in sorted({*IMAGE_EXTENSIONS, *SUPPORTED_EXTENSIONS}))
         files, _ = QFileDialog.getOpenFileNames(
-            self, self._i18n.t("chat.attach_title"), "", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"
+            self, self._i18n.t("chat.attach_title"), "", f"{self._i18n.t('chat.attach_filter')} ({patterns})"
         )
         for file in files:
-            self._attach_image(file)
+            self._attach_file(file)
 
     def dragEnterEvent(self, event) -> None:
         mime = event.mimeData()
-        if self._vision_allowed() and (
-            mime.hasImage() or any(is_image_file(url.toLocalFile()) for url in mime.urls())
+        if mime.hasImage() or any(
+            is_image_file(url.toLocalFile()) or is_document_file(url.toLocalFile()) for url in mime.urls()
         ):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
         mime = event.mimeData()
-        if mime.hasImage():
+        if mime.hasImage() and not mime.urls():
             self._attach_image(mime.imageData())
         for url in mime.urls():
-            if is_image_file(url.toLocalFile()):
-                self._attach_image(url.toLocalFile())
+            if url.isLocalFile():
+                self._attach_file(url.toLocalFile())
         event.acceptProposedAction()
 
     def _refresh_attach_button(self) -> None:
         vision = self._orchestrator.model_manager.supports_vision()
         button = self._composer.attach_button
-        button.setEnabled(vision is not False)
+        button.setEnabled(True)  # documents work with any model
         model = self._orchestrator.model_manager.active_model
         button.setToolTip(
             self._i18n.t("chat.attach_tooltip")
             if vision is not False
-            else self._i18n.t("chat.attach_no_vision", model=model)
+            else self._i18n.t("chat.attach_tooltip_docs_only", model=model)
         )
 
     # ----- mascot mood -----------------------------------------------------------
@@ -704,14 +733,15 @@ class ChatPage(QWidget):
         if self._is_generating():
             return
         text = self._composer.text().strip()
-        images = self._composer.attachments() if self._vision_allowed() else []
-        if not text and not images:
+        images = self._composer.image_attachments() if self._vision_allowed() else []
+        files = self._composer.file_attachments()
+        if not text and not images and not files:
             return
         if not text:
-            text = self._i18n.t("chat.describe_image")
-        self._start_turn(text, images)
+            text = self._i18n.t("chat.describe_file" if files else "chat.describe_image")
+        self._start_turn(text, images, files)
 
-    def _start_turn(self, text: str, images: list[str]) -> None:
+    def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Show the user's message and stream Bardo's reply to it."""
         self._idle_reset_timer.stop()
         self._hide_suggestion()
@@ -724,7 +754,7 @@ class ChatPage(QWidget):
         if not self._message_widgets:
             self._clear_message_widgets()  # remove the welcome view
 
-        self._insert_bubble(self._make_bubble("user", text, images=images))
+        self._insert_bubble(self._make_bubble("user", text, images=images, files=files or []))
         assistant_bubble = self._make_bubble("assistant", "...")
         self._active_assistant_bubble = assistant_bubble
         self._received_any_chunk = False
@@ -751,6 +781,7 @@ class ChatPage(QWidget):
             options=options,
             parent=self,
             images=images,
+            files=files or [],
         )
         self._worker.chunk_received.connect(self._on_chunk_received)
         self._worker.thinking_received.connect(self._on_thinking_received)
@@ -930,6 +961,9 @@ class ChatPage(QWidget):
         self._stream_status.setVisible(True)
 
     def _on_tool_finished(self, result: ToolResult) -> None:
+        image = result.data.get("image_path") if result.success else None
+        if image and self._active_assistant_bubble is not None:
+            self._active_assistant_bubble.add_images([str(image)])
         status_key = "denied" if result.denied else ("success" if result.success else "error")
         self._orchestrator.activity_log.record(
             "home.activity.tool_executed",
@@ -1086,11 +1120,21 @@ class ChatPage(QWidget):
 
     # ----- message view ---------------------------------------------------------------
 
-    def _make_bubble(self, role: str, content: str, message=None, images: list[str] | None = None) -> ChatMessageWidget:
+    def _make_bubble(
+        self,
+        role: str,
+        content: str,
+        message=None,
+        images: list[str] | None = None,
+        files: list[str] | None = None,
+    ) -> ChatMessageWidget:
         if images is None and message is not None:
             images = message.images
+        if files is None and message is not None:
+            files = message.files
         bubble = ChatMessageWidget(
             images=images,
+            files=files,
             role=role,
             role_label=self._i18n.t("chat.role.user" if role == "user" else "chat.role.assistant"),
             content=content,
@@ -1157,10 +1201,17 @@ class ChatPage(QWidget):
             self._context_meter.set_usage(None)
             return
 
+        tool_images: list[str] = []  # e.g. screenshots, shown in the reply that follows
         for msg in conv.messages:
-            if msg.role == "tool" or (msg.role == "assistant" and not msg.content.strip()):
+            if msg.role == "tool":
+                tool_images.extend(msg.images)
+                continue
+            if msg.role == "assistant" and not msg.content.strip():
                 continue
             bubble = self._make_bubble(msg.role, msg.content, msg)
+            if msg.role == "assistant" and tool_images:
+                bubble.add_images(tool_images)
+                tool_images = []
             if msg.thinking and bubble.thinking is not None:
                 bubble.thinking.set_text(msg.thinking)
             if msg.stats is not None:

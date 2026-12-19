@@ -221,6 +221,7 @@ class BardoAssistant:
         on_tool_result: Callable[[ToolResult], None] | None = None,
         confirmation_callback: ConfirmationCallback | None = None,
         images: list[str] | None = None,
+        files: list[str] | None = None,
     ) -> GenerationResult:
         """Append user prompt, handle memory & structured tool calling, stream reply, and persist."""
         cleaned = user_text.strip()
@@ -234,7 +235,7 @@ class BardoAssistant:
             self._cancel_event.clear()
 
         model_name = self._model_manager.active_model
-        user_message = ChatMessage(role="user", content=cleaned, images=list(images or []))
+        user_message = ChatMessage(role="user", content=cleaned, images=list(images or []), files=list(files or []))
         # Persist conversation first so foreign keys from memories/audits resolve cleanly.
         self._context.append_message(user_message)
 
@@ -292,9 +293,7 @@ class BardoAssistant:
                 "Never claim a tool ran or invent tool outputs if a tool was denied or failed."
             )
 
-        system_prompt = self._prompt_builder.build_system_prompt(
-            extra_instructions=extra_instructions or None
-        )
+        system_prompt = self._prompt_builder.build_system_prompt(extra_instructions=extra_instructions or None)
 
         final_content_parts: list[str] = []
         round_content_parts: list[str] = []
@@ -315,9 +314,7 @@ class BardoAssistant:
         try:
             for round_idx in range(MAX_TOOL_ROUNDS):
                 request_tools = (
-                    effective_tools
-                    if (allow_tools_in_request and round_idx < MAX_TOOL_ROUNDS - 1)
-                    else None
+                    effective_tools if (allow_tools_in_request and round_idx < MAX_TOOL_ROUNDS - 1) else None
                 )
                 payload_messages = self._context.build_model_messages(
                     system_prompt,
@@ -429,9 +426,7 @@ class BardoAssistant:
                 # Build performance stats for the final assistant reply
                 finished_at = time.perf_counter()
                 total_seconds = max(0.0, finished_at - started_at)
-                first_token_seconds = (
-                    max(0.0, first_token_at - started_at) if first_token_at is not None else None
-                )
+                first_token_seconds = max(0.0, first_token_at - started_at) if first_token_at is not None else None
                 output_tokens = eval_count_total if eval_count_total > 0 else (content_chunks or None)
                 tokens_per_second: float | None = None
                 if output_tokens:
@@ -470,9 +465,7 @@ class BardoAssistant:
                 final_content_parts.append("".join(round_content_parts))
             finished_at = time.perf_counter()
             total_seconds = max(0.0, finished_at - started_at)
-            first_token_seconds = (
-                max(0.0, first_token_at - started_at) if first_token_at is not None else None
-            )
+            first_token_seconds = max(0.0, first_token_at - started_at) if first_token_at is not None else None
             stats = GenerationStats(
                 used_thinking=bool(thinking_parts),
                 first_token_seconds=first_token_seconds,

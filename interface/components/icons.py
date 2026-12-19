@@ -57,6 +57,10 @@ _ICONS: dict[str, str] = {
     ),
     "edit": '<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="m13 7 4 4"/>',
     "pin": '<path d="M9 4.5h6l-1 5 3.5 3.5h-11L10 9.5z"/><path d="M12 13v6.5"/>',
+    "file": (
+        '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/>'
+        '<path d="M13.5 3.5V8.5h5M9.5 13h6M9.5 16.5h6"/>'
+    ),
     "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',

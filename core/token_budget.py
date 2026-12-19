@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from ai.schemas import ChatMessage
+from ai.schemas import ChatMessage, attachment_block
 
 # Per-message framing tokens (role markers, separators) added by chat templates.
 MESSAGE_OVERHEAD_TOKENS = 4
@@ -36,6 +36,8 @@ class TokenEstimator:
     def estimate_message(self, message: ChatMessage) -> int:
         tokens = self.estimate(message.content) + MESSAGE_OVERHEAD_TOKENS
         tokens += IMAGE_TOKENS * len(message.images)
+        for path in message.files:
+            tokens += self.estimate(attachment_block(path))
         if message.tool_calls:
             tokens += self.estimate(json.dumps([c.model_dump(mode="json") for c in message.tool_calls]))
         return tokens
