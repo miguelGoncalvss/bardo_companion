@@ -1,6 +1,6 @@
 # Bardo — Roadmap
 
-> Atualizado em 19/12/2026 · versão **0.7** · cada entrega tem seu commit no git (`git log`).
+> Atualizado em 19/12/2026 · versão **0.8** · cada entrega tem seu commit no git (`git log`).
 
 ## Como ler
 
@@ -56,25 +56,23 @@
 
 ## Próximos passos
 
-### 🔴 Qualidade das respostas
-| | Item | Esforço |
-|---|---|---|
-| ⬜ | **Modelo de embedding multilíngue** (o `nomic-embed-text` é fraco em português: notas 0,47–0,64). Requer novo download. | P |
-| ⬜ | **Fontes clicáveis** embaixo da resposta quando a base de conhecimento for usada. | P |
-| ⬜ | **Bardo sugerir memórias** ("quer que eu lembre disso?"). | M |
-| ⬜ | **Aviso de VRAM ocupada** por outros programas (ex.: AnythingLLM). | P |
+### ✅ Qualidade das respostas
+- ✅ **Embedding multilíngue `bge-m3`** — em 10 perguntas em português sem palavras em comum com a resposta: acerto no 1º lugar 9/10 (antes 4/10), MRR 0,95 (antes 0,55). Cortes de similaridade calibrados por modelo.
+- ✅ **Fontes clicáveis** embaixo das respostas (arquivos da base e links da web).
+- ✅ **Bardo sugere memórias** ("quer que eu lembre disso?") ao detectar preferências e fatos pessoais.
+- ✅ **Aviso de GPU disputada** (AnythingLLM, LM Studio…, ou outros programas ocupando VRAM).
 
-### 🟡 Chat mais prático
-- ⬜ Copiar código · regenerar resposta · editar e reenviar.
-- ⬜ Busca no histórico pela interface · renomear, fixar e exportar conversas.
-- ⬜ Atalhos de teclado (nova conversa, foco no campo).
+### ✅ Chat mais prático
+- ✅ Copiar código e resposta · regenerar · editar e reenviar.
+- ✅ Busca no histórico (títulos e conteúdo) · renomear, fixar, exportar em Markdown/PDF.
+- ✅ Atalhos de teclado (F1 mostra a lista).
 
-### 🟡 Novas ferramentas
-- ⬜ Resumir um arquivo · "o que tem na minha tela?" (print + visão).
-- ⬜ Lembretes e timers locais · criar anotações na base · área de transferência.
+### ✅ Novas ferramentas
+- ✅ `read_file` (resumir arquivos) · `capture_screen` (com confirmação) · `read_clipboard` (com confirmação).
+- ✅ Lembretes e timers locais com notificação · `save_note` grava anotações na base (com confirmação).
 
 ### 🟢 Robustez, conforto e longo prazo
-- ⬜ Backup/restauração com um botão · visualizador de logs · criptografia opcional do banco.
+- ✅ Backup/restauração com um botão · ✅ visualizador de logs · ⬜ criptografia opcional do banco.
 - ⬜ Repositório privado no GitHub com testes automáticos.
 - ⬜ Tamanho de fonte · tema claro · navegação completa por teclado.
 - ⬜ Roteamento de modelos · plugins de ferramentas · integração com o MigOS.
@@ -86,4 +84,5 @@
 - **Modelo de 4B alucina fatos específicos** quando não há fonte; a base de conhecimento resolve para os seus próprios documentos (testado com uma receita de brigadeiro).
 - **4 GB de VRAM:** o modelo não cabe inteiro na GPU; parte roda na CPU. Fechar programas que usam a GPU ajuda.
 - **`qwen3:4b` sempre raciocina** (não aceita `think: false`); por isso o padrão é o `qwen3.5:4b`.
+- **Respostas com ferramentas levam mais tempo** (10–40 s no RTX 2050): o modelo responde duas vezes, antes e depois da ferramenta.
 - **Primeira imagem/voz é lenta:** o projetor de visão e o modelo de ditado carregam no primeiro uso.

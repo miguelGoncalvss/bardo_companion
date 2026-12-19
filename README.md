@@ -2,7 +2,7 @@
 
 **Bardo** is a local-first desktop AI companion built with **Python + PySide6** and powered by **Ollama**. Everything — chat, memory, documents, voice — runs on your machine; nothing is sent to the cloud (the only exception, web search, is off by default).
 
-> **Current release:** `v0.7` · default model `qwen3.5:4b` · see [ROADMAP.md](ROADMAP.md) for what is done and what is next.
+> **Current release:** `v0.8` · default model `qwen3.5:4b` · see [ROADMAP.md](ROADMAP.md) for what is done and what is next.
 
 ---
 
@@ -10,12 +10,15 @@
 
 | Area | What you get |
 |---|---|
-| **Chat** | Streaming Markdown with highlighted code, a **"Pensar"** toggle (reasoning on/off), visible reasoning that folds away when the answer starts, per-reply stats (time, tokens, tok/s, GPU), image attachments for vision models (button, drag & drop, Ctrl+V). |
+| **Chat** | Streaming Markdown with highlighted code (one-click **copy**), a **"Pensar"** toggle (reasoning on/off), visible reasoning that folds away when the answer starts, per-reply stats (time, tokens, tok/s, GPU), image attachments for vision models (button, drag & drop, Ctrl+V), **regenerate**, **edit and resend**, **clickable sources** under answers, and "quer que eu lembre disso?" when you share a preference. |
+| **History** | Search titles and message text, rename, pin to top, export to **Markdown** or **PDF**. |
 | **Quick ask** | **Ctrl+Alt+B** from any app opens a floating box that answers in place; tray icon and desktop notifications. |
-| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local embeddings) + keywords. |
+| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. |
 | **Knowledge** | Index folders of Markdown, text, code, **PDF** and **Word**; Bardo searches them with the `search_knowledge` tool and cites the source file. Past conversations are searchable too. |
-| **Tools** | `get_system_info`, `list_processes`, `search_files`, `analyze_storage`, `open_application` (allowlist + confirmation), `search_knowledge`, `search_conversations`, `web_search` (off by default). Every call is validated and audited. |
-| **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU. |
+| **Tools** | `get_system_info`, `list_processes`, `search_files`, `read_file`, `analyze_storage`, `open_application`, `search_knowledge`, `search_conversations`, `set_reminder` / `list_reminders` / `cancel_reminder`, `save_note`, `capture_screen`, `read_clipboard`, `web_search` (off by default). Anything that touches your screen, clipboard, files or apps asks first; every call is validated and audited. |
+| **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU, and a warning when other AI apps (AnythingLLM, LM Studio…) crowd the GPU. |
+| **Data** | One-click backup (.zip) and restore, in-app log viewer. |
+| **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…6 pages · Ctrl+Alt+B quick ask · F1 list. |
 | **Voice** | Hold-to-talk dictation (faster-whisper) and spoken replies (Piper), all offline. |
 | **Personality** | Four styles (balanced, technical, friendly, teacher) plus your own instructions. |
 | **Mascot** | A pixel-art bard that reacts to what happens in the chat: listening, thinking, writing, coding (nerd glasses), searching, saving a memory, dozing… |
@@ -28,7 +31,7 @@
 1. **Python 3.12+** (tested on 3.13) — not needed for the packaged `.exe`.
 2. **Ollama** running locally: <https://ollama.com>. On first launch Bardo offers to download what is missing:
    - `qwen3.5:4b` (~3.3 GB) — chat model with vision and switchable reasoning.
-   - `nomic-embed-text` (~274 MB) — embeddings for meaning-based search (runs on the CPU).
+   - `bge-m3` (~1.2 GB) — multilingual embeddings for meaning-based search (runs on the CPU).
 
 ## Install & run (from source)
 
@@ -59,6 +62,8 @@ The executable keeps settings and data in `%APPDATA%\Bardo`. Voice is not bundle
 | Database | `%APPDATA%\Bardo\bardo.db` (an existing `D:\BARDODNB\bardo.db` keeps being used) — change it in **Settings** |
 | Settings & log (from source) | `data/settings.json`, `data/bardo.log` |
 | Attachments, voices | `%APPDATA%\Bardo\attachments`, `%APPDATA%\Bardo\voices` |
+| Notes written by Bardo | `Documents\Bardo Notas` (part of the knowledge base) |
+| Backups | wherever you save them (Settings → Dados); restores keep `bardo.before-restore-<time>.db` |
 | Override everything | set `BARDO_DATA_DIR` to use another folder (separate profile) |
 
 Database schema changes are applied automatically by `memory/migrations.py`; the previous file is copied to `bardo.backup-v<N>.db` first.
