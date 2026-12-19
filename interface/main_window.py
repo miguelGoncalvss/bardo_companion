@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Callable
 from functools import partial
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 from ai.schemas import HealthStatus
+from config.settings import is_frozen
 from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
@@ -111,6 +113,7 @@ class MainWindow(QMainWindow):
         self._chat_page.tools_updated.connect(self._tools_page.refresh_view)
         self._settings_page.refresh_connection_requested.connect(self.trigger_health_check)
         self._settings_page.settings_applied.connect(self._on_settings_applied)
+        self._settings_page.restart_requested.connect(self.restart_app)
 
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
@@ -157,6 +160,12 @@ class MainWindow(QMainWindow):
 
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
+
+    def restart_app(self) -> None:
+        """Start a fresh copy of Bardo, then close this one (used to apply a restore)."""
+        args = sys.argv[1:] if is_frozen() else sys.argv
+        if QProcess.startDetached(sys.executable, args):
+            self.close()
 
     # ----- desktop tools and reminders -------------------------------------------------
 

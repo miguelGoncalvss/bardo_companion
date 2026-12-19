@@ -10,7 +10,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication
 
-from config.settings import APP_VERSION, get_default_data_dir, is_frozen
+from config.settings import APP_VERSION, SettingsStore, get_default_data_dir, is_frozen, resolve_database_path
+from core.backup import apply_pending_restore
 from core.orchestrator import BardoOrchestrator
 from interface.main_window import MainWindow
 
@@ -59,6 +60,12 @@ def main() -> int:
     app.setApplicationName("Bardo")
     app.setApplicationVersion(APP_VERSION)
     app.setFont(QFont("Segoe UI", 10))
+
+    # A restore chosen in Settings is applied now, before the database is opened.
+    store = SettingsStore()
+    db_path = resolve_database_path(store.load().database_path)
+    if apply_pending_restore(get_default_data_dir(), db_path, store.path):
+        logger.info("Backup restored into %s", db_path)
 
     orchestrator = BardoOrchestrator()
     window = MainWindow(orchestrator)

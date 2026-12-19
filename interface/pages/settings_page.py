@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -22,10 +27,18 @@ from PySide6.QtWidgets import (
 from ai.model_manager import ModelManager
 from ai.prompts import PERSONALITY_PRESETS
 from ai.schemas import HealthStatus
-from config.settings import AppSettings, get_user_data_dir
+from config.settings import (
+    APP_VERSION,
+    AppSettings,
+    get_default_data_dir,
+    get_user_data_dir,
+    resolve_database_path,
+)
+from core.backup import create_backup, inspect_backup, stage_restore
 from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
-from interface.components.layout import PageHeader, scroll_page, section_title
+from interface.components.layout import PageHeader, card, scroll_page, section_title
+from interface.log_viewer import LogViewerDialog
 from interface.styles.theme import PALETTE, set_tone
 from interface.workers import VoiceDownloadWorker
 from voice.stt import MODEL_SIZES, stt_available
@@ -37,6 +50,7 @@ class SettingsPage(QWidget):
 
     settings_applied = Signal()
     refresh_connection_requested = Signal()
+    restart_requested = Signal()  # a restore was staged: the app must restart to apply it
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -129,6 +143,36 @@ class SettingsPage(QWidget):
         voice_card.setVisible(stt_available() or tts_available())
         self._voice_worker: VoiceDownloadWorker | None = None
         layout.addWidget(voice_card)
+
+        # Data section: backup / restore / logs
+        self._sec_data = section_title(self, layout)
+        data_card, data_layout = card(self)
+        data_buttons = QHBoxLayout()
+        data_buttons.setSpacing(8)
+        self._backup_btn = QPushButton(data_card)
+        self._backup_btn.setObjectName("SecondaryButton")
+        self._backup_btn.clicked.connect(self._on_backup)
+        self._restore_btn = QPushButton(data_card)
+        self._restore_btn.setObjectName("SecondaryButton")
+        self._restore_btn.clicked.connect(self._on_restore)
+        self._logs_btn = QPushButton(data_card)
+        self._logs_btn.setObjectName("GhostButton")
+        self._logs_btn.clicked.connect(self._on_show_logs)
+        for button in (self._backup_btn, self._restore_btn, self._logs_btn):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            data_buttons.addWidget(button)
+        data_buttons.addStretch(1)
+        data_layout.addLayout(data_buttons)
+        self._data_feedback = QLabel(data_card)
+        self._data_feedback.setObjectName("Feedback")
+        self._data_feedback.setWordWrap(True)
+        self._data_feedback.setVisible(False)
+        data_layout.addWidget(self._data_feedback)
+        self._data_hint = QLabel(data_card)
+        self._data_hint.setObjectName("SectionHint")
+        self._data_hint.setWordWrap(True)
+        data_layout.addWidget(self._data_hint)
+        layout.addWidget(data_card)
 
         # AI Engine section
         self._sec_ai = section_title(self, layout)
@@ -316,6 +360,59 @@ class SettingsPage(QWidget):
             self._voice_worker = None
         self._refresh_voice_status()
 
+    # ----- data: backup, restore, logs -------------------------------------------------
+
+    def _data_message(self, text: str, tone: str) -> None:
+        self._data_feedback.setText(text)
+        set_tone(self._data_feedback, tone)
+        self._data_feedback.setVisible(True)
+
+    def _db_path(self) -> Path:
+        return self._orchestrator.db.db_path or resolve_database_path(self._orchestrator.settings.database_path)
+
+    def _on_backup(self) -> None:
+        t = self._i18n.t
+        default = Path.home() / "Documents" / f"Bardo backup {datetime.now():%Y-%m-%d}.zip"
+        path, _ = QFileDialog.getSaveFileName(self, t("data.backup_title"), str(default), "Zip (*.zip)")
+        if not path:
+            return
+        try:
+            info = create_backup(self._db_path(), self._orchestrator.settings_store.path, Path(path), APP_VERSION)
+        except Exception as exc:
+            self._data_message(t("data.backup_failed", error=str(exc)), "danger")
+            return
+        self._data_message(
+            t("data.backup_done", path=path, conversations=info.conversations, memories=info.memories), "success"
+        )
+
+    def _on_restore(self) -> None:
+        t = self._i18n.t
+        path, _ = QFileDialog.getOpenFileName(
+            self, t("data.restore_title"), str(Path.home() / "Documents"), "Zip (*.zip)"
+        )
+        if not path:
+            return
+        try:
+            info = inspect_backup(Path(path))
+        except ValueError as exc:
+            self._data_message(t("data.restore_invalid", error=str(exc)), "danger")
+            return
+        reply = QMessageBox.question(
+            self,
+            t("data.restore_title"),
+            t("data.restore_confirm", created=info.created, conversations=info.conversations, memories=info.memories),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        stage_restore(Path(path), get_default_data_dir())
+        self._data_message(t("data.restore_staged"), "warning")
+        self.restart_requested.emit()
+
+    def _on_show_logs(self) -> None:
+        LogViewerDialog(get_default_data_dir() / "bardo.log", self._i18n, self).exec()
+
     def _update_preset_hint(self) -> None:
         preset = self._preset_combo.currentData() or "balanced"
         self._preset_hint.setText(self._i18n.t(f"settings.personality.{preset}_hint"))
@@ -477,6 +574,11 @@ class SettingsPage(QWidget):
         self._sec_general.setText(self._i18n.t("settings.section.general"))
         self._sec_personality.setText(self._i18n.t("settings.section.personality"))
         self._sec_voice.setText(self._i18n.t("settings.section.voice"))
+        self._sec_data.setText(self._i18n.t("data.section"))
+        self._backup_btn.setText(self._i18n.t("data.backup"))
+        self._restore_btn.setText(self._i18n.t("data.restore"))
+        self._logs_btn.setText(self._i18n.t("data.logs"))
+        self._data_hint.setText(self._i18n.t("data.hint"))
         self._stt_label.setText(self._i18n.t("voice.stt_model"))
         self._voice_label.setText(self._i18n.t("voice.voice"))
         self._voice_download_btn.setText(self._i18n.t("voice.download"))
