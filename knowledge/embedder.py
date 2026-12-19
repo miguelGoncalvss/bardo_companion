@@ -1,0 +1,80 @@
+"""Text embeddings through Ollama plus small, dependency-light vector helpers."""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import math
+from collections.abc import Sequence
+from typing import Any
+
+from ai.ollama_client import OllamaClient
+
+logger = logging.getLogger(__name__)
+
+_np: Any
+try:  # numpy makes large similarity scans fast; everything still works without it.
+    _np = importlib.import_module("numpy")
+except Exception:  # pragma: no cover - numpy is a declared dependency
+    _np = None
+
+DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
+
+# Some embedding models are trained with task prefixes and work noticeably better with them.
+_TASK_PREFIXES: dict[str, tuple[str, str]] = {
+    "nomic-embed-text": ("search_query: ", "search_document: "),
+}
+
+
+def _prefixes(model: str) -> tuple[str, str]:
+    base = model.split(":", 1)[0].lower()
+    return _TASK_PREFIXES.get(base, ("", ""))
+
+
+def normalize(vector: Sequence[float]) -> list[float]:
+    norm = math.sqrt(sum(v * v for v in vector))
+    return [v / norm for v in vector] if norm > 0 else list(vector)
+
+
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    """Cosine similarity of two vectors (assumed same length)."""
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def cosine_many(query: Sequence[float], matrix: Sequence[Sequence[float]]) -> list[float]:
+    """Cosine of ``query`` against every row of ``matrix`` (vectorised when numpy is present)."""
+    if not matrix:
+        return []
+    if _np is not None:
+        q = _np.asarray(query, dtype=_np.float32)
+        m = _np.asarray(matrix, dtype=_np.float32)
+        denom = _np.linalg.norm(m, axis=1) * (_np.linalg.norm(q) or 1.0)
+        denom[denom == 0] = 1.0
+        return [float(x) for x in (m @ q) / denom]
+    return [cosine(query, row) for row in matrix]
+
+
+class Embedder:
+    """Embeds queries and documents with a local Ollama embedding model (on the CPU)."""
+
+    BATCH_SIZE = 32
+
+    def __init__(self, client: OllamaClient, model: str = DEFAULT_EMBEDDING_MODEL, keep_alive: str | None = "10m"):
+        self._client = client
+        self.model = model
+        self._keep_alive = keep_alive
+
+    def embed_query(self, text: str) -> list[float]:
+        query_prefix, _ = _prefixes(self.model)
+        return self._client.embed([query_prefix + text], self.model, keep_alive=self._keep_alive)[0]
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        _, doc_prefix = _prefixes(self.model)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.BATCH_SIZE):
+            batch = [doc_prefix + t for t in texts[start : start + self.BATCH_SIZE]]
+            vectors.extend(self._client.embed(batch, self.model, keep_alive=self._keep_alive))
+        return vectors

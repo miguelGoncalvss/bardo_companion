@@ -21,6 +21,7 @@ from core.context import ConversationRepository
 from core.events import ActivityLog
 from core.permissions import PermissionManager
 from core.states import BardoState
+from knowledge.embedder import Embedder
 from localization.i18n import TranslationManager
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
@@ -106,6 +107,9 @@ class BardoOrchestrator:
             enable_long_term_memory=self.settings.enable_long_term_memory,
             max_recalled_memories=self.settings.max_recalled_memories,
         )
+
+        self.embedder: Embedder | None = None
+        self._configure_embedder()
 
         self._state: BardoState = BardoState.IDLE
         self._state_listeners: list[StateListener] = []
@@ -219,6 +223,14 @@ class BardoOrchestrator:
         self.settings = self.settings.model_copy(update={"think_enabled": enabled})
         self.settings_store.save(self.settings)
 
+    def _configure_embedder(self) -> None:
+        """Meaning-based search uses a small local embedding model (off when disabled)."""
+        if self.settings.semantic_search and self.settings.embedding_model.strip():
+            self.embedder = Embedder(self.client, self.settings.embedding_model.strip())
+        else:
+            self.embedder = None
+        self.assistant.set_embedder(self.embedder)
+
     def apply_settings(self, new_settings: AppSettings) -> None:
         """Validate, persist, and propagate updated application settings."""
         self.settings = new_settings
@@ -240,6 +252,7 @@ class BardoOrchestrator:
         self.permissions.set_authorized_directories(new_settings.authorized_directories)
         self.permissions.set_allowed_applications(new_settings.allowed_applications)
         self.permissions.set_disabled_tools(new_settings.disabled_tools)
+        self._configure_embedder()
         self.activity_log.record("home.activity.settings_saved", BardoState.SUCCESS)
 
     def shutdown(self) -> None:

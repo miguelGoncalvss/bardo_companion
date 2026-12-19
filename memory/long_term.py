@@ -12,12 +12,14 @@ import logging
 import re
 import unicodedata
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from knowledge.embedder import Embedder, cosine_many
 from memory.database import DatabaseManager, LongTermMemoryRecord, utc_now
 
 logger = logging.getLogger(__name__)
@@ -242,11 +244,24 @@ class LongTermMemory:
                 session.delete(rec)
             return count
 
-    def retrieve_relevant(self, query: str, max_items: int = 8) -> list[MemoryItem]:
-        """Retrieve relevant long-term memories for a user prompt.
+    # Cosine above which a memory counts as "about" the query, and the weight that turns
+    # similarity into score points (calibrated for nomic-embed-text, whose scores bunch up
+    # between ~0.45 and ~0.75).
+    SEMANTIC_FLOOR = 0.5
+    SEMANTIC_MATCH = 0.58
+    SEMANTIC_WEIGHT = 20.0
 
-        Prioritizes explicit/high-importance memories and lexical overlap with the query.
-        This method is the extension seam for future vector/embedding similarity search.
+    def retrieve_relevant(
+        self,
+        query: str,
+        max_items: int = 8,
+        embedder: Embedder | None = None,
+    ) -> list[MemoryItem]:
+        """Retrieve the long-term memories most relevant to a user prompt.
+
+        Hybrid scoring: meaning (embedding cosine, when an ``embedder`` is available),
+        shared keywords, importance and category. Any embedding failure falls back to
+        keywords only, so recall never breaks because Ollama's embedding model is missing.
         """
         if max_items <= 0:
             return []
@@ -259,14 +274,23 @@ class LongTermMemory:
             if not records:
                 return []
 
+            similarities = self._semantic_similarities(query, records, embedder) if embedder else {}
+
             scored: list[tuple[float, LongTermMemoryRecord]] = []
             for rec in records:
                 mem_tokens = _tokenize(rec.content)
                 overlap = len(query_tokens & mem_tokens) if query_tokens else 0
                 category_boost = 1.25 if rec.category in ("explicit", "preference") else 0.7
-                score = (overlap * 3.0) + (rec.importance * 0.65) + category_boost
-                # Include memories that either match the query or are high-priority user profile facts
-                if overlap > 0 or rec.importance >= 4 or rec.category in ("explicit", "preference"):
+                similarity = similarities.get(rec.id, 0.0)
+                semantic_bonus = max(0.0, similarity - self.SEMANTIC_FLOOR) * self.SEMANTIC_WEIGHT
+                score = (overlap * 3.0) + (rec.importance * 0.65) + category_boost + semantic_bonus
+                # Include memories that match the query (words or meaning) or are high-priority profile facts
+                if (
+                    overlap > 0
+                    or similarity >= self.SEMANTIC_MATCH
+                    or rec.importance >= 4
+                    or rec.category in ("explicit", "preference")
+                ):
                     scored.append((score, rec))
 
             scored.sort(
@@ -279,6 +303,27 @@ class LongTermMemory:
                 rec.access_count += 1
 
             return [self._to_domain(rec) for rec in chosen]
+
+    @staticmethod
+    def _semantic_similarities(
+        query: str,
+        records: Sequence[LongTermMemoryRecord],
+        embedder: Embedder,
+    ) -> dict[str, float]:
+        """Cosine similarity per memory id; embeds (and stores) any missing vectors first."""
+        try:
+            stale = [r for r in records if not r.embedding_json or r.embedding_model != embedder.model]
+            if stale:
+                vectors = embedder.embed_documents([r.content for r in stale])
+                for rec, vector in zip(stale, vectors, strict=True):
+                    rec.embedding_json = json.dumps(vector)
+                    rec.embedding_model = embedder.model
+            query_vector = embedder.embed_query(query)
+            matrix = [json.loads(r.embedding_json or "[]") for r in records]
+            return {rec.id: sim for rec, sim in zip(records, cosine_many(query_vector, matrix), strict=True)}
+        except Exception as exc:
+            logger.warning("Semantic memory search unavailable, using keywords only: %s", exc)
+            return {}
 
     @staticmethod
     def detect_explicit_memory_request(user_text: str) -> tuple[str, MemoryCategory] | None:

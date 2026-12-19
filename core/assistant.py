@@ -17,6 +17,7 @@ from ai.schemas import ChatMessage, ChatOptions, GenerationStats, StreamChunk, T
 from core.context import ContextManager
 from core.permissions import ConfirmationCallback
 from core.token_budget import TokenEstimator
+from knowledge.embedder import Embedder
 from memory.long_term import LongTermMemory, MemoryItem
 from tools.registry import ToolRegistry, ToolResult
 
@@ -66,11 +67,16 @@ class BardoAssistant:
         self._is_generating = False
         self._lock = threading.Lock()
         self._estimator = TokenEstimator()
+        self._embedder: Embedder | None = None
 
     @property
     def is_generating(self) -> bool:
         with self._lock:
             return self._is_generating
+
+    def set_embedder(self, embedder: Embedder | None) -> None:
+        """Enable meaning-based memory recall (None = keywords only)."""
+        self._embedder = embedder
 
     def configure_memory(self, enabled: bool, max_recalled: int) -> None:
         self._enable_long_term_memory = enabled
@@ -197,6 +203,7 @@ class BardoAssistant:
                     recalled_memories = self._long_term.retrieve_relevant(
                         cleaned,
                         max_items=self._max_recalled_memories,
+                        embedder=self._embedder,
                     )
                     memory_block = self._long_term.format_for_prompt(recalled_memories)
                     if memory_block:

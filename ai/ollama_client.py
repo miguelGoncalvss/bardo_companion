@@ -149,6 +149,42 @@ class OllamaClient:
             )
         return str((response.json().get("message") or {}).get("content") or "").strip()
 
+    def embed(
+        self,
+        texts: list[str],
+        model: str,
+        keep_alive: str | None = None,
+        cpu_only: bool = True,
+    ) -> list[list[float]]:
+        """Embedding vectors for ``texts`` via /api/embed.
+
+        ``cpu_only`` keeps the (small) embedding model off the GPU so it never evicts
+        the chat model from scarce VRAM.
+        """
+        if not texts:
+            return []
+        payload: dict[str, Any] = {"model": model, "input": texts}
+        if cpu_only:
+            payload["options"] = {"num_gpu": 0}
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        try:
+            response = self._client.post("/api/embed", json=payload)
+        except httpx.TimeoutException as exc:
+            raise OllamaTimeoutError(f"Ollama timed out while embedding: {exc}") from exc
+        except httpx.HTTPError as exc:
+            raise OllamaConnectionError(f"Could not reach Ollama: {exc}") from exc
+        if response.status_code == 404:
+            raise OllamaModelError(f"Embedding model '{model}' not found. Run: ollama pull {model}")
+        if response.status_code >= 400:
+            raise OllamaResponseError(
+                f"Ollama /api/embed failed ({response.status_code}): {self._extract_error_message(response)}"
+            )
+        vectors = response.json().get("embeddings") or []
+        if len(vectors) != len(texts):
+            raise OllamaResponseError(f"Expected {len(texts)} embeddings, got {len(vectors)}")
+        return [[float(v) for v in vec] for vec in vectors]
+
     def list_running(self) -> dict[str, tuple[int, int]]:
         """Loaded models from /api/ps as {name: (total_bytes, bytes_in_vram)}."""
         response = self._client.get("/api/ps", timeout=httpx.Timeout(self._connect_timeout + 2.0))

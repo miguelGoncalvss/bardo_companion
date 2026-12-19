@@ -105,6 +105,9 @@ class AppSettings(BaseModel):
     context_window: int = Field(default=8192, ge=2048, le=131072)
     # Keep the model loaded in memory between messages (0 = Ollama default of 5 min).
     keep_alive_minutes: int = Field(default=30, ge=0, le=1440)
+    # Local embedding model (runs on the CPU) for meaning-based memory and document search.
+    embedding_model: str = Field(default="nomic-embed-text")
+    semantic_search: bool = Field(default=True)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 
