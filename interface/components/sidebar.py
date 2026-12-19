@@ -1,0 +1,142 @@
+"""Navigation sidebar for Bardo."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from core.states import BardoState
+from interface.components.icons import icon_size, make_icon
+from interface.components.mascot import mascot_pixmap
+from interface.components.status_indicator import StatusIndicator
+from interface.styles.theme import PALETTE, repolish
+from localization.i18n import TranslationManager
+
+
+class Sidebar(QFrame):
+    """Left navigation rail with brand identity, page buttons, and live AI status."""
+
+    page_selected = Signal(int)
+
+    NAV_ITEMS: list[tuple[str, str]] = [
+        ("home", "nav.home"),
+        ("chat", "nav.chat"),
+        ("memory", "nav.memory"),
+        ("tools", "nav.tools"),
+        ("settings", "nav.settings"),
+    ]
+
+    FULL_WIDTH = 232
+    COMPACT_WIDTH = 68
+
+    def __init__(self, i18n: TranslationManager, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._i18n = i18n
+        self._compact = False
+        self.setObjectName("Sidebar")
+        self.setFixedWidth(self.FULL_WIDTH)
+
+        layout = QVBoxLayout(self)
+        self._layout = layout
+        layout.setContentsMargins(14, 20, 14, 16)
+        layout.setSpacing(2)
+
+        # Brand header: logo mark + name + version
+        brand = QHBoxLayout()
+        self._brand_layout = brand
+        brand.setContentsMargins(6, 0, 0, 0)
+        brand.setSpacing(10)
+        mark = QLabel(self)
+        mark.setPixmap(mascot_pixmap(height=30, head_only=True))
+        mark.setFixedSize(30, 30)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand.addWidget(mark)
+
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(0)
+        self._brand_title = QLabel(self)
+        self._brand_title.setObjectName("BrandTitle")
+        self._version_badge = QLabel(self)
+        self._version_badge.setObjectName("BrandSubtitle")
+        brand_text.addWidget(self._brand_title)
+        brand_text.addWidget(self._version_badge)
+        brand.addLayout(brand_text, stretch=1)
+        layout.addLayout(brand)
+
+        layout.addSpacing(26)
+
+        self._buttons: list[QPushButton] = []
+        for idx, (_icon, _key) in enumerate(self.NAV_ITEMS):
+            btn = QPushButton(self)
+            btn.setObjectName("NavButton")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setIconSize(icon_size(18))
+            btn.setFixedHeight(36)
+            btn.clicked.connect(lambda _checked=False, page_idx=idx: self._on_nav_clicked(page_idx))
+            layout.addWidget(btn)
+            self._buttons.append(btn)
+
+        layout.addStretch(1)
+
+        status_frame = QFrame(self)
+        status_frame.setObjectName("SidebarStatus")
+        status_layout = QVBoxLayout(status_frame)
+        self._status_frame = status_frame
+        self._status_layout = status_layout
+        status_layout.setContentsMargins(12, 10, 12, 10)
+        self._status_indicator = StatusIndicator(i18n=self._i18n, orb_size=40, parent=status_frame)
+        status_layout.addWidget(self._status_indicator)
+        layout.addWidget(status_frame)
+
+        self._active_index = 0
+        self.set_active_index(0)
+        self.retranslate()
+
+    def _on_nav_clicked(self, index: int) -> None:
+        self.set_active_index(index)
+        self.page_selected.emit(index)
+
+    def set_active_index(self, index: int) -> None:
+        self._active_index = index
+        for idx, (btn, (icon_name, _key)) in enumerate(zip(self._buttons, self.NAV_ITEMS, strict=True)):
+            active = idx == index
+            btn.setProperty("active", active)
+            color = PALETTE["accent"] if active else PALETTE["text_muted"]
+            btn.setIcon(make_icon(icon_name, color, 18))
+            repolish(btn)
+
+    def set_compact(self, compact: bool) -> None:
+        """Icon-only rail for narrow windows (labels move into tooltips)."""
+        if compact == self._compact:
+            return
+        self._compact = compact
+        self.setFixedWidth(self.COMPACT_WIDTH if compact else self.FULL_WIDTH)
+        self._layout.setContentsMargins(*((10, 20, 10, 16) if compact else (14, 20, 14, 16)))
+        self._brand_layout.setContentsMargins(*((9, 0, 0, 0) if compact else (6, 0, 0, 0)))
+        self._brand_title.setVisible(not compact)
+        self._version_badge.setVisible(not compact)
+        self._status_layout.setContentsMargins(*((4, 8, 4, 8) if compact else (12, 10, 12, 10)))
+        self._status_indicator.set_compact(compact)
+        self.retranslate()
+
+    @property
+    def compact(self) -> bool:
+        return self._compact
+
+    def set_mood(self, mood: str | None, detail: str = "") -> None:
+        self._status_indicator.set_mood(mood, detail)
+
+    def set_state(self, state: BardoState) -> None:
+        self._status_indicator.set_state(state)
+
+    def retranslate(self) -> None:
+        name = self._i18n.t("app.name")
+        self._brand_title.setText(name[:1].upper() + name[1:].lower())
+        self._brand_title.setToolTip(self._i18n.t("app.tagline"))
+        self._version_badge.setText(self._i18n.t("app.version_badge"))
+        for btn, (_icon, key) in zip(self._buttons, self.NAV_ITEMS, strict=True):
+            label = self._i18n.t(key)
+            btn.setText("" if self._compact else f"  {label}")
+            btn.setToolTip(label if self._compact else "")
+            btn.setStyleSheet("text-align: center; padding: 8px 0px;" if self._compact else "")
+        self._status_indicator.retranslate()

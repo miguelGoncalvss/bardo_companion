@@ -1,0 +1,228 @@
+"""Chat message widget with Markdown/code rendering and streaming updates."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from interface.components.markdown_renderer import MarkdownRenderer
+from interface.components.mascot import mascot_pixmap
+from interface.components.thinking_block import ThinkingBlock
+
+
+class _AutoHeightTextBrowser(QTextBrowser):
+    """QTextBrowser that automatically adjusts its height to match its rich document."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("MessageContent")
+        self.setOpenExternalLinks(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.document().setDocumentMargin(0)
+        self.document().contentsChanged.connect(self.update_height)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.update_height()
+
+    def trim_trailing_margin(self) -> None:
+        """Drop the bottom margin of the last block so content hugs the container edge."""
+        cursor = QTextCursor(self.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        fmt = cursor.blockFormat()
+        if fmt.bottomMargin() > 0:
+            fmt.setBottomMargin(0)
+            cursor.setBlockFormat(fmt)
+
+    def update_height(self) -> None:
+        viewport_width = self.viewport().width()
+        if viewport_width > 20:
+            self.document().setTextWidth(viewport_width)
+        doc_height = int(self.document().size().height()) + 2
+        self.setFixedHeight(max(20, doc_height))
+
+
+class ChatMessageWidget(QWidget):
+    """Renders a single user or assistant message.
+
+    User messages appear as a compact right-aligned bubble; assistant replies are laid
+    out as full-width prose under an avatar + name row, which reads better for long
+    answers and code.
+    """
+
+    def __init__(
+        self,
+        role: str,
+        role_label: str,
+        content: str,
+        renderer: MarkdownRenderer,
+        timestamp: datetime | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._role = role
+        self._renderer = renderer
+        self._raw_content = content
+        self._render_dirty = False
+
+        # Coalesce rapid token updates (~30 FPS) to keep Markdown rendering fluid during streaming.
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(35)
+        self._render_timer.timeout.connect(self._flush_render)
+
+        is_user = role == "user"
+        self._bubble: QFrame | None = None
+        self._stats_label: QLabel | None = None
+        self.thinking: ThinkingBlock | None = None
+        self.stats = None  # GenerationStats shown under assistant replies, if any
+        ts = (timestamp or datetime.now()).astimezone()
+
+        outer = QHBoxLayout(self)
+        outer.setSpacing(0)
+
+        self._role_label = QLabel(role_label, self)
+        self._role_label.setObjectName("MessageRole")
+        time_label = QLabel(ts.strftime("%H:%M"), self)
+        time_label.setObjectName("MessageTime")
+
+        if is_user:
+            outer.setContentsMargins(80, 6, 0, 6)
+            bubble = QFrame(self)
+            bubble.setObjectName("UserBubble")
+            bubble.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            bubble_layout = QVBoxLayout(bubble)
+            bubble_layout.setContentsMargins(14, 10, 14, 10)
+            bubble_layout.setSpacing(0)
+            self._browser = _AutoHeightTextBrowser(bubble)
+            bubble_layout.addWidget(self._browser)
+
+            column = QVBoxLayout()
+            column.setSpacing(4)
+            column.addWidget(bubble)
+            meta = QHBoxLayout()
+            meta.addStretch(1)
+            # Role label is redundant beside the user's own bubble; keep it for retranslation only.
+            self._role_label.setVisible(False)
+            meta.addWidget(time_label)
+            column.addLayout(meta)
+
+            self._bubble = bubble
+            outer.addStretch(1)
+            outer.addLayout(column)
+        else:
+            outer.setContentsMargins(0, 10, 40, 10)
+            column = QVBoxLayout()
+            column.setSpacing(8)
+
+            header = QHBoxLayout()
+            header.setSpacing(8)
+            avatar = QLabel(self)
+            avatar.setPixmap(mascot_pixmap(height=22, head_only=True))
+            avatar.setFixedSize(22, 22)
+            avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            header.addWidget(avatar)
+            header.addWidget(self._role_label)
+            header.addWidget(time_label)
+            header.addStretch(1)
+            column.addLayout(header)
+
+            # Reasoning (only shown when the model actually thinks).
+            thinking_row = QHBoxLayout()
+            thinking_row.setContentsMargins(30, 0, 0, 0)
+            self.thinking = ThinkingBlock(self)
+            thinking_row.addWidget(self.thinking)
+            column.addLayout(thinking_row)
+
+            body = QHBoxLayout()
+            body.setContentsMargins(30, 0, 0, 0)
+            self._browser = _AutoHeightTextBrowser(self)
+            body.addWidget(self._browser)
+            column.addLayout(body)
+
+            # Discreet per-reply metrics (thinking time, tokens, speed, CPU).
+            self._stats_label = QLabel(self)
+            self._stats_label.setObjectName("MessageStats")
+            self._stats_label.setContentsMargins(30, 0, 0, 0)
+            self._stats_label.setVisible(False)
+            column.addWidget(self._stats_label)
+
+            outer.addLayout(column, stretch=1)
+
+        self._flush_render()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_user_bubble()
+
+    def _fit_user_bubble(self) -> None:
+        """Size the user bubble to its text, capped at ~70% of the available width."""
+        if self._bubble is None:
+            return
+        max_width = max(180, int(self.width() * 0.70))
+        doc = self._browser.document()
+        doc.setTextWidth(-1)
+        ideal = doc.idealWidth()
+        margins = self._bubble.layout().contentsMargins()
+        target = int(min(max_width, ideal + margins.left() + margins.right() + 6))
+        self._bubble.setFixedWidth(max(60, target))
+        self._browser.update_height()
+
+    @property
+    def role(self) -> str:
+        return self._role
+
+    @property
+    def content(self) -> str:
+        return self._raw_content
+
+    def set_role_label(self, label: str) -> None:
+        self._role_label.setText(label)
+
+    def set_stats_text(self, text: str, tooltip: str = "") -> None:
+        """Show a one-line metrics summary under an assistant reply (no-op for user messages)."""
+        if self._stats_label is None:
+            return
+        self._stats_label.setText(text)
+        self._stats_label.setToolTip(tooltip)
+        self._stats_label.setVisible(bool(text))
+
+    def append_text(self, delta: str) -> None:
+        self._raw_content += delta
+        self._render_dirty = True
+        if not self._render_timer.isActive():
+            self._render_timer.start()
+
+    def set_text(self, full_text: str) -> None:
+        self._raw_content = full_text
+        self._render_timer.stop()
+        self._flush_render()
+
+    def finalize_stream(self) -> None:
+        self._render_timer.stop()
+        self._flush_render()
+
+    def _flush_render(self) -> None:
+        self._render_dirty = False
+        rendered_html = self._renderer.render(self._raw_content)
+        self._browser.setHtml(rendered_html)
+        # Assistant replies may start with reasoning only; keep the body hidden until text arrives.
+        if self._role != "user":
+            self._browser.setVisible(bool(self._raw_content.strip()))
+        self._browser.trim_trailing_margin()
+        self._fit_user_bubble()
+        self._browser.update_height()

@@ -1,0 +1,398 @@
+"""Interactive Tools, Permissions, Allowlists, and Audit Log console for Bardo v0.3."""
+
+from __future__ import annotations
+
+import json
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.orchestrator import BardoOrchestrator
+from core.permissions import PermissionLevel, ToolAuditEntry
+from interface.components.icons import icon_pixmap, icon_size, make_icon
+from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
+from interface.styles.theme import PALETTE, set_tone
+
+_PERM_TONE: dict[PermissionLevel, str] = {
+    PermissionLevel.SAFE_READ: "success",
+    PermissionLevel.FS_READ: "info",
+    PermissionLevel.SENSITIVE_ACTION: "warning",
+}
+
+_AUDIT_TONE: dict[str, str] = {
+    "success": "success",
+    "denied": "warning",
+    "error": "danger",
+}
+
+
+class ToolsPage(QWidget):
+    """Displays registered tools, editable security permissions, allowlists, and audit logs."""
+
+    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._orchestrator = orchestrator
+        self._i18n = orchestrator.i18n
+
+        layout = scroll_page(self)
+
+        # Header
+        self._header = PageHeader(self)
+        self._title = self._header.title
+        self._subtitle = self._header.subtitle
+        self._badge = QLabel(self._header)
+        self._badge.setObjectName("Badge")
+        set_tone(self._badge, "success")
+        self._header.add_trailing(self._badge)
+        layout.addWidget(self._header)
+
+        # Security policy & master toggle banner
+        sec_card, sec_layout = card(self)
+        sec_layout.setSpacing(10)
+
+        sec_head = QHBoxLayout()
+        sec_head.setSpacing(8)
+        shield_icon = QLabel(sec_card)
+        shield_icon.setPixmap(icon_pixmap("shield", PALETTE["success_text"], 18))
+        sec_head.addWidget(shield_icon)
+        self._sec_title = QLabel(sec_card)
+        self._sec_title.setStyleSheet(f"font-size: 13.5px; font-weight: 600; color: {PALETTE['success_text']};")
+        sec_head.addWidget(self._sec_title, stretch=1)
+        sec_layout.addLayout(sec_head)
+
+        self._sec_body = QLabel(sec_card)
+        self._sec_body.setObjectName("MutedText")
+        self._sec_body.setWordWrap(True)
+        sec_layout.addWidget(self._sec_body)
+
+        sec_layout.addWidget(divider(sec_card))
+
+        self._master_toggle = QCheckBox(sec_card)
+        self._master_toggle.setChecked(self._orchestrator.permissions.tools_enabled)
+        self._master_toggle.toggled.connect(self._on_master_toggled)
+        sec_layout.addWidget(self._master_toggle)
+        layout.addWidget(sec_card)
+
+        # Registered tools section
+        self._sec_registered = section_title(self, layout)
+        self._tool_controls: list[tuple[str, QLabel, QLabel, QCheckBox, PermissionLevel]] = []
+        for tool in self._orchestrator.tool_registry.list_tools():
+            t_card, t_vbox = card(self)
+            t_vbox.setContentsMargins(16, 12, 16, 12)
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(12)
+
+            info_box = QVBoxLayout()
+            info_box.setSpacing(3)
+            name_lbl = QLabel(tool.name, t_card)
+            name_lbl.setStyleSheet(
+                f"font-family: Consolas, 'Cascadia Code', monospace; "
+                f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
+            )
+            desc_lbl = QLabel(t_card)
+            desc_lbl.setObjectName("MutedText")
+            desc_lbl.setWordWrap(True)
+            info_box.addWidget(name_lbl)
+            info_box.addWidget(desc_lbl)
+            row_layout.addLayout(info_box, stretch=1)
+
+            perm_lbl = QLabel(t_card)
+            perm_lbl.setObjectName("Badge")
+            set_tone(perm_lbl, _PERM_TONE[tool.permission_level])
+            row_layout.addWidget(perm_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+            enabled_chk = QCheckBox(t_card)
+            enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
+            enabled_chk.toggled.connect(
+                lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked)
+            )
+            row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+            t_vbox.addLayout(row_layout)
+            layout.addWidget(t_card)
+            self._tool_controls.append(
+                (tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level)
+            )
+
+        # Authorized directories section
+        self._sec_dirs = section_title(self, layout)
+        dirs_card, dirs_outer = card(self)
+        dirs_outer.setSpacing(10)
+
+        dirs_btn_row = QHBoxLayout()
+        self._add_dir_btn = QPushButton(dirs_card)
+        self._add_dir_btn.setObjectName("SecondaryButton")
+        self._add_dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._add_dir_btn.setIcon(make_icon("plus", PALETTE["text_primary"], 16))
+        self._add_dir_btn.setIconSize(icon_size(16))
+        self._add_dir_btn.clicked.connect(self._on_add_directory)
+        dirs_btn_row.addWidget(self._add_dir_btn)
+        dirs_btn_row.addStretch(1)
+        dirs_outer.addLayout(dirs_btn_row)
+
+        self._dirs_list_layout = QVBoxLayout()
+        self._dirs_list_layout.setSpacing(6)
+        dirs_outer.addLayout(self._dirs_list_layout)
+        layout.addWidget(dirs_card)
+
+        # Allowed applications section
+        self._sec_apps = section_title(self, layout)
+        apps_card, apps_outer = card(self)
+        apps_outer.setSpacing(10)
+
+        add_app_row = QHBoxLayout()
+        add_app_row.setSpacing(8)
+        self._app_alias_input = QLineEdit(apps_card)
+        self._app_exec_input = QLineEdit(apps_card)
+        self._add_app_btn = QPushButton(apps_card)
+        self._add_app_btn.setObjectName("SecondaryButton")
+        self._add_app_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._add_app_btn.setIcon(make_icon("plus", PALETTE["text_primary"], 16))
+        self._add_app_btn.setIconSize(icon_size(16))
+        self._add_app_btn.clicked.connect(self._on_add_app)
+        add_app_row.addWidget(self._app_alias_input, stretch=1)
+        add_app_row.addWidget(self._app_exec_input, stretch=2)
+        add_app_row.addWidget(self._add_app_btn)
+        apps_outer.addLayout(add_app_row)
+
+        self._app_feedback = QLabel("", apps_card)
+        self._app_feedback.setObjectName("Feedback")
+        set_tone(self._app_feedback, "danger")
+        self._app_feedback.setVisible(False)
+        apps_outer.addWidget(self._app_feedback)
+
+        self._apps_list_layout = QVBoxLayout()
+        self._apps_list_layout.setSpacing(6)
+        apps_outer.addLayout(self._apps_list_layout)
+        layout.addWidget(apps_card)
+
+        # Audit log section
+        audit_row = QHBoxLayout()
+        self._sec_audit = QLabel(self)
+        self._sec_audit.setObjectName("SectionTitle")
+        layout.addSpacing(16)
+        audit_row.addWidget(self._sec_audit)
+        audit_row.addStretch(1)
+
+        self._refresh_audit_btn = QPushButton(self)
+        self._refresh_audit_btn.setObjectName("SecondaryButton")
+        self._refresh_audit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_audit_btn.setIcon(make_icon("refresh", PALETTE["text_primary"], 15))
+        self._refresh_audit_btn.setIconSize(icon_size(15))
+        self._refresh_audit_btn.clicked.connect(self.refresh_view)
+        audit_row.addWidget(self._refresh_audit_btn)
+        layout.addLayout(audit_row)
+
+        audit_card, self._audit_layout = card(self)
+        self._audit_layout.setSpacing(8)
+        layout.addWidget(audit_card)
+
+        layout.addStretch(1)
+        self.retranslate()
+        self.refresh_view()
+
+    def _on_master_toggled(self, checked: bool) -> None:
+        self._orchestrator.permissions.set_tools_enabled(checked)
+        self._orchestrator.persist_permissions()
+
+    def _on_tool_toggled(self, tool_name: str, checked: bool) -> None:
+        self._orchestrator.permissions.set_tool_enabled(tool_name, checked)
+        self._orchestrator.persist_permissions()
+
+    def _on_add_directory(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            self._i18n.t("tools.select_directory_title"),
+        )
+        if not selected:
+            return
+        try:
+            self._orchestrator.permissions.add_authorized_directory(selected)
+            self._orchestrator.persist_permissions()
+            self.refresh_view()
+        except ValueError:
+            pass
+
+    def _on_remove_directory(self, directory: str) -> None:
+        self._orchestrator.permissions.remove_authorized_directory(directory)
+        self._orchestrator.persist_permissions()
+        self.refresh_view()
+
+    def _on_add_app(self) -> None:
+        alias = self._app_alias_input.text().strip()
+        executable = self._app_exec_input.text().strip()
+        if not alias or not executable:
+            return
+        try:
+            self._orchestrator.permissions.add_allowed_application(alias, executable)
+            self._orchestrator.persist_permissions()
+            self._app_alias_input.clear()
+            self._app_exec_input.clear()
+            self._app_feedback.setVisible(False)
+            self.refresh_view()
+        except ValueError as exc:
+            self._app_feedback.setText(str(exc))
+            self._app_feedback.setVisible(True)
+
+    def _on_remove_app(self, alias: str) -> None:
+        self._orchestrator.permissions.remove_allowed_application(alias)
+        self._orchestrator.persist_permissions()
+        self.refresh_view()
+
+    @staticmethod
+    def _clear_layout(target_layout: QVBoxLayout) -> None:
+        while target_layout.count():
+            child = target_layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+    def refresh_view(self) -> None:
+        """Refresh toggle states, directories, allowlist, and SQLite audit log."""
+        self._master_toggle.blockSignals(True)
+        self._master_toggle.setChecked(self._orchestrator.permissions.tools_enabled)
+        self._master_toggle.blockSignals(False)
+
+        disabled = self._orchestrator.permissions.disabled_tools
+        for tool_name, _desc, _perm, chk, _level in self._tool_controls:
+            chk.blockSignals(True)
+            chk.setChecked(tool_name not in disabled)
+            chk.blockSignals(False)
+
+        # Authorized directories
+        self._clear_layout(self._dirs_list_layout)
+        remove_txt = self._i18n.t("tools.remove")
+        for directory in self._orchestrator.permissions.authorized_directories:
+            dir_str = str(directory)
+            row = QWidget()
+            r_layout = QHBoxLayout(row)
+            r_layout.setContentsMargins(4, 2, 4, 2)
+            lbl = QLabel(dir_str, row)
+            lbl.setStyleSheet(
+                f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_primary']};"
+            )
+            r_layout.addWidget(lbl, stretch=1)
+            btn = QPushButton(remove_txt, row)
+            btn.setObjectName("GhostButton")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, d=dir_str: self._on_remove_directory(d))
+            r_layout.addWidget(btn)
+            self._dirs_list_layout.addWidget(row)
+
+        # Allowed applications
+        self._clear_layout(self._apps_list_layout)
+        for alias, exe in sorted(self._orchestrator.permissions.allowed_applications.items()):
+            row = QWidget()
+            r_layout = QHBoxLayout(row)
+            r_layout.setContentsMargins(4, 2, 4, 2)
+            alias_lbl = QLabel(alias, row)
+            alias_lbl.setStyleSheet(
+                f"font-family: Consolas, monospace; font-size: 12.5px; font-weight: 600; color: {PALETTE['accent']};"
+            )
+            exe_lbl = QLabel(f"→  {exe}", row)
+            exe_lbl.setStyleSheet(
+                f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_secondary']};"
+            )
+            r_layout.addWidget(alias_lbl)
+            r_layout.addWidget(exe_lbl, stretch=1)
+            btn = QPushButton(remove_txt, row)
+            btn.setObjectName("GhostButton")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, a=alias: self._on_remove_app(a))
+            r_layout.addWidget(btn)
+            self._apps_list_layout.addWidget(row)
+
+        # Audit log
+        self._clear_layout(self._audit_layout)
+        entries: list[ToolAuditEntry] = self._orchestrator.permissions.list_audit_logs(limit=25)
+        if not entries:
+            empty = QLabel(self._i18n.t("tools.audit.empty"))
+            empty.setObjectName("MutedText")
+            self._audit_layout.addWidget(empty)
+            return
+
+        for entry in entries:
+            item_w = QFrame()
+            item_w.setStyleSheet(
+                f"background-color: {PALETTE['surface_raised']}; border: 1px solid {PALETTE['border']}; border-radius: 10px;"
+            )
+            i_layout = QVBoxLayout(item_w)
+            i_layout.setContentsMargins(12, 8, 12, 8)
+            i_layout.setSpacing(4)
+
+            top = QHBoxLayout()
+            tname = QLabel(entry.tool_name, item_w)
+            tname.setStyleSheet(
+                f"font-family: Consolas, monospace; font-weight: 600; color: {PALETTE['accent']}; font-size: 12.5px;"
+            )
+            top.addWidget(tname)
+
+            args_str = json.dumps(entry.arguments, ensure_ascii=False)
+            args_lbl = QLabel(args_str[:90] + ("..." if len(args_str) > 90 else ""), item_w)
+            args_lbl.setStyleSheet(
+                f"color: {PALETTE['text_muted']}; font-family: Consolas, monospace; font-size: 11px;"
+            )
+            top.addWidget(args_lbl, stretch=1)
+
+            status_badge = QLabel(self._i18n.t(f"tools.audit.status.{entry.status}"), item_w)
+            status_badge.setObjectName("Badge")
+            set_tone(status_badge, _AUDIT_TONE.get(entry.status, "info"))
+            top.addWidget(status_badge)
+            i_layout.addLayout(top)
+
+            summary_lbl = QLabel(entry.summary, item_w)
+            summary_lbl.setWordWrap(True)
+            summary_lbl.setStyleSheet(f"color: {PALETTE['text_primary']}; font-size: 12px;")
+            i_layout.addWidget(summary_lbl)
+
+            local_dt = entry.timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            meta_lbl = QLabel(
+                self._i18n.t(
+                    "tools.audit.meta",
+                    date=local_dt,
+                    decision=entry.decision,
+                    ms=entry.duration_ms,
+                ),
+                item_w,
+            )
+            meta_lbl.setObjectName("MutedText")
+            i_layout.addWidget(meta_lbl)
+
+            self._audit_layout.addWidget(item_w)
+
+    def retranslate(self) -> None:
+        self._title.setText(self._i18n.t("tools.title"))
+        self._subtitle.setText(self._i18n.t("tools.subtitle"))
+        self._badge.setText(self._i18n.t("tools.badge"))
+        self._sec_title.setText(self._i18n.t("tools.security_title"))
+        self._sec_body.setText(self._i18n.t("tools.security_body"))
+        self._master_toggle.setText(self._i18n.t("tools.master_toggle"))
+
+        self._sec_registered.setText(self._i18n.t("tools.section.registered"))
+        self._sec_dirs.setText(self._i18n.t("tools.section.directories"))
+        self._sec_apps.setText(self._i18n.t("tools.section.apps"))
+        self._sec_audit.setText(self._i18n.t("tools.section.audit"))
+
+        enabled_txt = self._i18n.t("tools.enabled")
+        for tool_name, desc_lbl, perm_lbl, chk, level in self._tool_controls:
+            desc_lbl.setText(self._i18n.t(f"tools.item.{tool_name}.desc"))
+            perm_lbl.setText(self._i18n.t(f"tools.perm.{level.value}"))
+            chk.setText(enabled_txt)
+
+        self._add_dir_btn.setText(f" {self._i18n.t('tools.add_directory')}")
+        self._app_alias_input.setPlaceholderText(self._i18n.t("tools.app_alias_placeholder"))
+        self._app_exec_input.setPlaceholderText(self._i18n.t("tools.app_exec_placeholder"))
+        self._add_app_btn.setText(f" {self._i18n.t('tools.add_app')}")
+        self._refresh_audit_btn.setText(f" {self._i18n.t('tools.audit.refresh')}")
+        self.refresh_view()

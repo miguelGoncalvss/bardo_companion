@@ -1,0 +1,345 @@
+"""Settings page for language selection, Ollama configuration, and inference controls."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ai.model_manager import ModelManager
+from ai.schemas import HealthStatus
+from interface.components.icons import icon_size, make_icon
+from interface.components.layout import PageHeader, scroll_page, section_title
+from interface.styles.theme import PALETTE, set_tone
+from config.settings import AppSettings
+from core.orchestrator import BardoOrchestrator
+
+
+class SettingsPage(QWidget):
+    """Configures Bardo's language, Ollama endpoint, active model, and inference options."""
+
+    settings_applied = Signal()
+    refresh_connection_requested = Signal()
+
+    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._orchestrator = orchestrator
+        self._i18n = orchestrator.i18n
+
+        layout = scroll_page(self, max_width=780)
+
+        self._header = PageHeader(self)
+        self._title = self._header.title
+        self._subtitle = self._header.subtitle
+        layout.addWidget(self._header)
+
+        # General & Language section
+        self._sec_general = section_title(self, layout, spacing_before=12)
+
+        general_card = QFrame(self)
+        general_card.setObjectName("Card")
+        general_form = self._make_form(general_card)
+
+        self._lang_label = QLabel(general_card)
+        self._lang_combo = QComboBox(general_card)
+        for code, display_name in self._i18n.available_languages.items():
+            self._lang_combo.addItem(display_name, userData=code)
+        general_form.addRow(self._lang_label, self._lang_combo)
+
+        self._lang_hint = QLabel(general_card)
+        self._lang_hint.setObjectName("SectionHint")
+        self._lang_hint.setWordWrap(True)
+        general_form.addRow("", self._lang_hint)
+
+        self._auto_scroll_check = QCheckBox(general_card)
+        general_form.addRow("", self._auto_scroll_check)
+        layout.addWidget(general_card)
+
+        # AI Engine section
+        self._sec_ai = section_title(self, layout)
+
+        ai_card = QFrame(self)
+        ai_card.setObjectName("Card")
+        ai_form = self._make_form(ai_card)
+
+        self._url_label = QLabel(ai_card)
+        self._url_input = QLineEdit(ai_card)
+        ai_form.addRow(self._url_label, self._url_input)
+
+        self._model_label = QLabel(ai_card)
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        self._model_combo = QComboBox(ai_card)
+        self._model_combo.setEditable(True)
+        model_row.addWidget(self._model_combo, stretch=1)
+
+        self._refresh_models_btn = QPushButton(ai_card)
+        self._refresh_models_btn.setObjectName("SecondaryButton")
+        self._refresh_models_btn.setIcon(make_icon("refresh", PALETTE["text_secondary"], 15))
+        self._refresh_models_btn.setIconSize(icon_size(15))
+        self._refresh_models_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_models_btn.clicked.connect(self._on_test_or_refresh_clicked)
+        model_row.addWidget(self._refresh_models_btn)
+
+        self._test_conn_btn = QPushButton(ai_card)
+        self._test_conn_btn.setObjectName("SecondaryButton")
+        self._test_conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._test_conn_btn.clicked.connect(self._on_test_or_refresh_clicked)
+        model_row.addWidget(self._test_conn_btn)
+        ai_form.addRow(self._model_label, model_row)
+
+        self._conn_feedback = QLabel("", ai_card)
+        self._conn_feedback.setObjectName("Feedback")
+        self._conn_feedback.setWordWrap(True)
+        self._conn_feedback.setVisible(False)
+        ai_form.addRow("", self._conn_feedback)
+        layout.addWidget(ai_card)
+
+        # Inference parameters section
+        self._sec_inference = section_title(self, layout)
+
+        inf_card = QFrame(self)
+        inf_card.setObjectName("Card")
+        inf_form = self._make_form(inf_card)
+
+        self._temp_label = QLabel(inf_card)
+        self._temp_spin = QDoubleSpinBox(inf_card)
+        self._temp_spin.setRange(0.0, 2.0)
+        self._temp_spin.setSingleStep(0.1)
+        self._temp_spin.setDecimals(2)
+        inf_form.addRow(self._temp_label, self._temp_spin)
+
+        self._ctx_label = QLabel(inf_card)
+        self._ctx_spin = QSpinBox(inf_card)
+        self._ctx_spin.setRange(2, 200)
+        inf_form.addRow(self._ctx_label, self._ctx_spin)
+
+        self._enable_memory_check = QCheckBox(inf_card)
+        inf_form.addRow("", self._enable_memory_check)
+
+        self._recalled_label = QLabel(inf_card)
+        self._recalled_spin = QSpinBox(inf_card)
+        self._recalled_spin.setRange(0, 30)
+        inf_form.addRow(self._recalled_label, self._recalled_spin)
+
+        self._db_path_label = QLabel(inf_card)
+        self._db_path_input = QLineEdit(inf_card)
+        inf_form.addRow(self._db_path_label, self._db_path_input)
+
+        self._timeout_label = QLabel(inf_card)
+        self._timeout_spin = QSpinBox(inf_card)
+        self._timeout_spin.setRange(5, 600)
+        inf_form.addRow(self._timeout_label, self._timeout_spin)
+        layout.addWidget(inf_card)
+
+        # Action row
+        layout.addSpacing(12)
+        actions = QHBoxLayout()
+        actions.setSpacing(10)
+
+        self._save_btn = QPushButton(self)
+        self._save_btn.setObjectName("PrimaryButton")
+        self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._save_btn.clicked.connect(self._save_settings)
+        actions.addWidget(self._save_btn)
+
+        self._reset_btn = QPushButton(self)
+        self._reset_btn.setObjectName("GhostButton")
+        self._reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reset_btn.clicked.connect(self._reset_defaults)
+        actions.addWidget(self._reset_btn)
+
+        self._save_feedback = QLabel("", self)
+        self._save_feedback.setObjectName("Feedback")
+        actions.addWidget(self._save_feedback)
+        actions.addStretch(1)
+        layout.addLayout(actions)
+
+        layout.addStretch(1)
+
+        for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin):
+            spin.setFixedWidth(130)
+        self._forms = [general_form, ai_form, inf_form]
+        self._field_labels = [
+            self._lang_label, self._url_label, self._model_label, self._temp_label,
+            self._ctx_label, self._recalled_label, self._db_path_label, self._timeout_label,
+        ]
+        self._stacked_forms: bool | None = None
+        for label in self._field_labels:
+            label.setObjectName("FieldLabel")
+            label.setMinimumWidth(240)
+        for hint in (self._lang_hint, self._conn_feedback):
+            hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self._lang_combo.setMinimumWidth(260)
+
+        self.load_from_orchestrator()
+        self.retranslate()
+
+    # Below this page width labels move above their fields.
+    STACK_FORMS_BELOW = 720
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        stacked = self.width() < self.STACK_FORMS_BELOW
+        if stacked == self._stacked_forms:
+            return
+        self._stacked_forms = stacked
+        policy = QFormLayout.RowWrapPolicy.WrapAllRows if stacked else QFormLayout.RowWrapPolicy.DontWrapRows
+        for form in self._forms:
+            form.setRowWrapPolicy(policy)
+            form.setVerticalSpacing(10 if stacked else 14)
+        for label in self._field_labels:
+            label.setMinimumWidth(0 if stacked else 240)
+
+    @staticmethod
+    def _make_form(card_widget: QFrame) -> QFormLayout:
+        form = QFormLayout(card_widget)
+        form.setContentsMargins(20, 18, 20, 18)
+        form.setHorizontalSpacing(28)
+        form.setVerticalSpacing(14)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+        return form
+
+    def load_from_orchestrator(self) -> None:
+        settings = self._orchestrator.settings
+        lang_idx = self._lang_combo.findData(settings.language)
+        if lang_idx >= 0:
+            self._lang_combo.setCurrentIndex(lang_idx)
+
+        self._auto_scroll_check.setChecked(settings.auto_scroll)
+        self._url_input.setText(settings.ollama_base_url)
+        self._populate_models(
+            self._orchestrator.model_manager.installed_model_names,
+            selected=settings.default_model,
+        )
+        self._temp_spin.setValue(settings.temperature)
+        self._ctx_spin.setValue(settings.max_context_messages)
+        self._enable_memory_check.setChecked(settings.enable_long_term_memory)
+        self._recalled_spin.setValue(settings.max_recalled_memories)
+        self._db_path_input.setText(settings.database_path)
+        self._timeout_spin.setValue(int(settings.request_timeout_seconds))
+
+    def _populate_models(self, model_names: list[str], selected: str) -> None:
+        current_text = selected.strip() or self._model_combo.currentText().strip()
+        self._model_combo.clear()
+        seen: set[str] = set()
+        for name in [current_text, ModelManager.DEFAULT_MODEL, *model_names]:
+            cleaned = name.strip()
+            if cleaned and cleaned not in seen:
+                self._model_combo.addItem(cleaned)
+                seen.add(cleaned)
+        if current_text:
+            self._model_combo.setCurrentText(current_text)
+
+    def update_health(self, status: HealthStatus) -> None:
+        if status.available:
+            names = [m.name for m in status.models]
+            self._populate_models(names, selected=self._model_combo.currentText())
+            version = status.version or self._i18n.t("common.unknown")
+            set_tone(self._conn_feedback, "success")
+            self._conn_feedback.setText(
+                self._i18n.t("settings.connection_ok", version=version, count=len(names))
+            )
+            self._conn_feedback.setVisible(True)
+        else:
+            set_tone(self._conn_feedback, "danger")
+            self._conn_feedback.setText(
+                self._i18n.t("settings.connection_fail", error=status.error or status.base_url)
+            )
+            self._conn_feedback.setVisible(True)
+
+    def _on_test_or_refresh_clicked(self) -> None:
+        url = self._url_input.text().strip()
+        if not url.startswith(("http://", "https://")):
+            set_tone(self._conn_feedback, "danger")
+            self._conn_feedback.setText(self._i18n.t("settings.invalid_url"))
+            self._conn_feedback.setVisible(True)
+            return
+
+        self._orchestrator.client.configure(base_url=url)
+        set_tone(self._conn_feedback, "info")
+        self._conn_feedback.setText(self._i18n.t("connection.checking"))
+        self._conn_feedback.setVisible(True)
+        self.refresh_connection_requested.emit()
+
+    def _save_settings(self) -> None:
+        url = self._url_input.text().strip()
+        model = self._model_combo.currentText().strip() or ModelManager.DEFAULT_MODEL
+        lang_code = self._lang_combo.currentData() or "pt_BR"
+
+        try:
+            # Start from the current settings so fields this page does not edit
+            # (tool permissions, the chat's "Pensar" toggle, ...) are preserved.
+            new_settings = AppSettings.model_validate({
+                **self._orchestrator.settings.model_dump(),
+                **dict(
+                language=lang_code,
+                ollama_base_url=url,
+                default_model=model,
+                temperature=float(self._temp_spin.value()),
+                max_context_messages=int(self._ctx_spin.value()),
+                enable_long_term_memory=self._enable_memory_check.isChecked(),
+                max_recalled_memories=int(self._recalled_spin.value()),
+                database_path=self._db_path_input.text().strip(),
+                request_timeout_seconds=float(self._timeout_spin.value()),
+                auto_scroll=self._auto_scroll_check.isChecked(),
+                ),
+            })
+        except Exception as exc:
+            set_tone(self._save_feedback, "danger")
+            self._save_feedback.setText(str(exc))
+            return
+
+        self._orchestrator.apply_settings(new_settings)
+        set_tone(self._save_feedback, "success")
+        self._save_feedback.setText(self._i18n.t("settings.saved_feedback"))
+        self.settings_applied.emit()
+
+    def _reset_defaults(self) -> None:
+        defaults = AppSettings()
+        self._orchestrator.apply_settings(defaults)
+        self.load_from_orchestrator()
+        set_tone(self._save_feedback, "success")
+        self._save_feedback.setText(self._i18n.t("settings.saved_feedback"))
+        self.settings_applied.emit()
+
+    def retranslate(self) -> None:
+        self._title.setText(self._i18n.t("settings.title"))
+        self._subtitle.setText(self._i18n.t("settings.subtitle"))
+        self._sec_general.setText(self._i18n.t("settings.section.general"))
+        self._sec_ai.setText(self._i18n.t("settings.section.ai"))
+        self._sec_inference.setText(self._i18n.t("settings.section.inference"))
+
+        self._lang_label.setText(self._i18n.t("settings.language"))
+        self._lang_hint.setText(self._i18n.t("settings.language_hint"))
+        self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
+
+        self._url_label.setText(self._i18n.t("settings.ollama_url"))
+        self._model_label.setText(self._i18n.t("settings.model"))
+        self._refresh_models_btn.setText(f" {self._i18n.t('settings.refresh_models')}")
+        self._test_conn_btn.setText(self._i18n.t("settings.test_connection"))
+
+        self._temp_label.setText(self._i18n.t("settings.temperature"))
+        self._ctx_label.setText(self._i18n.t("settings.context_messages"))
+        self._enable_memory_check.setText(self._i18n.t("settings.enable_memory"))
+        self._recalled_label.setText(self._i18n.t("settings.recalled_memories"))
+        self._db_path_label.setText(self._i18n.t("settings.database_path"))
+        self._timeout_label.setText(self._i18n.t("settings.timeout"))
+
+        self._save_btn.setText(self._i18n.t("settings.save"))
+        self._reset_btn.setText(self._i18n.t("settings.reset"))

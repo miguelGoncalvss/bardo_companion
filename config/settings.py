@@ -1,0 +1,130 @@
+"""Application configuration and persistent settings management."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+logger = logging.getLogger(__name__)
+
+SupportedLanguage = Literal["pt_BR", "en_US"]
+DEFAULT_DATABASE_PATH = r"D:\BARDODNB\bardo.db"
+
+
+def get_project_root() -> Path:
+    """Return the root directory of the Bardo project."""
+    return Path(__file__).resolve().parent.parent
+
+
+def get_default_data_dir() -> Path:
+    """Return the default directory for local runtime data."""
+    data_dir = get_project_root() / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
+def resolve_database_path(path_value: str | Path | None) -> Path:
+    """Resolve a configured database file or directory path into a concrete .db file Path."""
+    if path_value is None or not str(path_value).strip():
+        return get_default_data_dir() / "bardo.db"
+    candidate = Path(str(path_value).strip())
+    if candidate.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+        return candidate
+    return candidate / "bardo.db"
+
+
+def get_default_authorized_directories() -> list[str]:
+    """Return safe initial directories the user commonly searches (Documents/Desktop if present)."""
+    home = Path.home()
+    candidates = [home / "Documents", home / "Desktop"]
+    existing = [str(p.resolve()) for p in candidates if p.exists() and p.is_dir()]
+    return existing or [str(get_project_root())]
+
+
+def get_default_allowed_applications() -> dict[str, str]:
+    """Return a conservative, shell-free default allowlist of desktop applications."""
+    import os
+
+    if os.name == "nt":
+        return {
+            "notepad": "notepad.exe",
+            "calculator": "calc.exe",
+            "explorer": "explorer.exe",
+        }
+    return {}
+
+
+class AppSettings(BaseModel):
+    """Validated user and runtime settings for Bardo."""
+
+    language: SupportedLanguage = Field(default="pt_BR")
+    ollama_base_url: str = Field(default="http://localhost:11434")
+    default_model: str = Field(default="qwen3.5:4b")
+    request_timeout_seconds: float = Field(default=120.0, ge=5.0, le=600.0)
+    connect_timeout_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_context_messages: int = Field(default=30, ge=2, le=200)
+    enable_long_term_memory: bool = Field(default=True)
+    max_recalled_memories: int = Field(default=8, ge=0, le=30)
+    database_path: str = Field(default=DEFAULT_DATABASE_PATH)
+    enable_tools: bool = Field(default=True)
+    authorized_directories: list[str] = Field(default_factory=get_default_authorized_directories)
+    allowed_applications: dict[str, str] = Field(default_factory=get_default_allowed_applications)
+    disabled_tools: list[str] = Field(default_factory=list)
+    auto_scroll: bool = Field(default=True)
+    # "Pensar" toggle in the chat: let the model reason before answering (slower).
+    think_enabled: bool = Field(default=False)
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def normalize_base_url(cls, value: str) -> str:
+        cleaned = value.strip().rstrip("/")
+        if not cleaned.startswith(("http://", "https://")):
+            raise ValueError("Ollama URL must start with http:// or https://")
+        return cleaned
+
+    @field_validator("default_model")
+    @classmethod
+    def validate_model_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Model name cannot be empty")
+        return cleaned
+
+    @field_validator("database_path")
+    @classmethod
+    def normalize_database_path(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return DEFAULT_DATABASE_PATH
+        return str(resolve_database_path(cleaned))
+
+
+class SettingsStore:
+    """Loads and persists AppSettings to a local JSON file."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (get_default_data_dir() / "settings.json")
+
+    def load(self) -> AppSettings:
+        """Load settings from disk, falling back to defaults if absent or invalid."""
+        if not self.path.exists():
+            return AppSettings()
+
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            return AppSettings.model_validate(raw)
+        except Exception as exc:
+            logger.warning("Failed to load settings from %s: %s. Using defaults.", self.path, exc)
+            return AppSettings()
+
+    def save(self, settings: AppSettings) -> None:
+        """Persist validated settings to disk."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = settings.model_dump(mode="json")
+        self.path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        logger.info("Settings saved to %s", self.path)

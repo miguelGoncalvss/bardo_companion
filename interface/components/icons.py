@@ -1,0 +1,79 @@
+"""Crisp stroke icons rendered from inline SVG, tinted on demand."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+# 24x24 line icons. Each value is the inner SVG markup; stroke colour is injected.
+_ICONS: dict[str, str] = {
+    "home": '<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>',
+    "chat": '<path d="M20 11.5a7.5 7.5 0 0 1-10.9 6.7L4.5 19.5l1.3-4.2A7.5 7.5 0 1 1 20 11.5z"/>',
+    "memory": (
+        '<ellipse cx="12" cy="6" rx="7" ry="2.75"/>'
+        '<path d="M5 6v12c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75V6"/>'
+        '<path d="M5 12c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75"/>'
+    ),
+    "tools": (
+        '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>'
+        '<path d="M7.5 9.5 10 12l-2.5 2.5M12.5 14.5h4"/>'
+    ),
+    "settings": (
+        '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/>'
+        '<circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>'
+    ),
+    "send": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{color}"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "trash": '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12M9.5 7V4.5h5V7"/>',
+    "refresh": '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
+    "shield": '<path d="M12 3.5 19 6v5.5c0 4.2-3 7.9-7 9-4-1.1-7-4.8-7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+    "alert": '<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+    "think": (
+        '<path d="M9.5 17.5h5M10.5 20.5h3"/>'
+        '<path d="M12 3.5a5.5 5.5 0 0 0-3.3 9.9c.6.5.8 1.1.8 1.8v.3h5v-.3c0-.7.2-1.3.8-1.8A5.5 5.5 0 0 0 12 3.5z"/>'
+    ),
+    "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
+    "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
+    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "sidebar": '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
+    "erase": '<path d="M5 7h14M9 7V5h6v2M7 7l1 12.5h8L17 7"/>',
+}
+
+
+def _svg_markup(name: str, color: str, stroke_width: float) -> bytes:
+    body = _ICONS[name].replace("{color}", color)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+        f'stroke="{color}" stroke-width="{stroke_width}" stroke-linecap="round" '
+        f'stroke-linejoin="round">{body}</svg>'
+    ).encode("utf-8")
+
+
+@lru_cache(maxsize=256)
+def icon_pixmap(name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> QPixmap:
+    """Render a named icon into a device-pixel-ratio aware pixmap."""
+    app = QGuiApplication.instance()
+    dpr = app.devicePixelRatio() if app is not None else 1.0
+    pixmap = QPixmap(int(size * dpr), int(size * dpr))
+    pixmap.fill(Qt.GlobalColor.transparent)
+    renderer = QSvgRenderer(QByteArray(_svg_markup(name, color, stroke_width)))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    renderer.render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(dpr)
+    return pixmap
+
+
+def make_icon(name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> QIcon:
+    """Return a QIcon for buttons; size is the logical icon size in pixels."""
+    return QIcon(icon_pixmap(name, color, size, stroke_width))
+
+
+def icon_size(size: int = 18) -> QSize:
+    return QSize(size, size)

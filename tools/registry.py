@@ -1,0 +1,283 @@
+"""Modular tool registry with argument validation, permission checks, and audit logging."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from abc import ABC, abstractmethod
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+from core.permissions import (
+    ConfirmationCallback,
+    PermissionLevel,
+    PermissionManager,
+    ToolConfirmationRequest,
+)
+from monitoring.system_monitor import SystemMonitor
+
+logger = logging.getLogger(__name__)
+
+
+class ToolResult(BaseModel):
+    """Structured outcome returned by every tool execution."""
+
+    tool_name: str
+    success: bool
+    summary: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+    denied: bool = False
+    duration_ms: int = 0
+
+    def to_llm_json(self) -> str:
+        """Serialize structured result cleanly for Ollama role='tool' messages."""
+        payload = {
+            "tool_name": self.tool_name,
+            "success": self.success,
+            "denied": self.denied,
+            "summary": self.summary,
+            "data": self.data,
+        }
+        if self.error:
+            payload["error"] = self.error
+        return json.dumps(payload, ensure_ascii=False)
+
+
+class BaseTool(ABC):
+    """Contract implemented by every modular Bardo tool."""
+
+    name: str
+    description: str
+    args_schema: type[BaseModel]
+    permission_level: PermissionLevel
+    requires_confirmation: bool = False
+
+    def to_ollama_schema(self) -> dict[str, Any]:
+        """Export model-agnostic Ollama function calling schema."""
+        raw_schema = self.args_schema.model_json_schema()
+        parameters: dict[str, Any] = {
+            "type": "object",
+            "properties": raw_schema.get("properties", {}),
+        }
+        if "required" in raw_schema:
+            parameters["required"] = raw_schema["required"]
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": parameters,
+            },
+        }
+
+    @abstractmethod
+    def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
+        """Execute the validated tool logic and return a structured ToolResult."""
+
+
+class ToolRegistry:
+    """Stores registered tools and mediates safe, validated, audited execution."""
+
+    def __init__(self, permissions: PermissionManager) -> None:
+        self._permissions = permissions
+        self._tools: dict[str, BaseTool] = {}
+
+    @property
+    def permissions(self) -> PermissionManager:
+        return self._permissions
+
+    def register(self, tool: BaseTool) -> None:
+        if not tool.name or not tool.name.strip():
+            raise ValueError("Tool name cannot be empty.")
+        if tool.name in self._tools:
+            raise ValueError(f"Tool '{tool.name}' is already registered.")
+        self._tools[tool.name] = tool
+
+    def get(self, name: str) -> BaseTool | None:
+        return self._tools.get(name)
+
+    def list_tools(self) -> list[BaseTool]:
+        return list(self._tools.values())
+
+    def get_ollama_tools(self) -> list[dict[str, Any]]:
+        """Return Ollama tool schemas only for enabled tools."""
+        if not self._permissions.tools_enabled:
+            return []
+        return [
+            tool.to_ollama_schema()
+            for tool in self._tools.values()
+            if self._permissions.is_tool_enabled(tool.name)
+        ]
+
+    def execute_tool(
+        self,
+        tool_name: str,
+        raw_arguments: dict[str, Any] | None = None,
+        confirmation_callback: ConfirmationCallback | None = None,
+        conversation_id: str | None = None,
+    ) -> ToolResult:
+        """Validate arguments, enforce permissions & confirmation, run handler, and log audit."""
+        started = time.perf_counter()
+        raw_args = raw_arguments if isinstance(raw_arguments, dict) else {}
+
+        tool = self._tools.get(tool_name)
+        if tool is None:
+            msg = f"Unknown tool '{tool_name}'."
+            self._permissions.log_audit(
+                tool_name=tool_name,
+                arguments=raw_args,
+                decision="blocked",
+                status="error",
+                summary=msg,
+                conversation_id=conversation_id,
+            )
+            return ToolResult(tool_name=tool_name, success=False, summary=msg, error=msg)
+
+        if not self._permissions.is_tool_enabled(tool.name):
+            msg = f"Tool '{tool.name}' is currently disabled by user permissions."
+            self._permissions.log_audit(
+                tool_name=tool.name,
+                arguments=raw_args,
+                decision="blocked",
+                status="denied",
+                summary=msg,
+                conversation_id=conversation_id,
+            )
+            return ToolResult(
+                tool_name=tool.name,
+                success=False,
+                denied=True,
+                summary=msg,
+                error=msg,
+            )
+
+        # Strict Pydantic argument validation
+        try:
+            validated_args = tool.args_schema.model_validate(raw_args)
+        except ValidationError as exc:
+            msg = f"Invalid arguments for '{tool.name}': {exc.errors()[0].get('msg', str(exc))}"
+            self._permissions.log_audit(
+                tool_name=tool.name,
+                arguments=raw_args,
+                decision="blocked",
+                status="error",
+                summary=msg,
+                conversation_id=conversation_id,
+            )
+            return ToolResult(tool_name=tool.name, success=False, summary=msg, error=msg)
+
+        clean_args_dict = validated_args.model_dump(mode="json")
+
+        # Require explicit user confirmation for sensitive tools
+        decision = "auto_approved"
+        if tool.requires_confirmation or tool.permission_level == PermissionLevel.SENSITIVE_ACTION:
+            if confirmation_callback is None:
+                msg = f"Tool '{tool.name}' requires explicit user confirmation, which is unavailable."
+                self._permissions.log_audit(
+                    tool_name=tool.name,
+                    arguments=clean_args_dict,
+                    decision="denied",
+                    status="denied",
+                    summary=msg,
+                    conversation_id=conversation_id,
+                )
+                return ToolResult(
+                    tool_name=tool.name,
+                    success=False,
+                    denied=True,
+                    summary=msg,
+                    error=msg,
+                )
+
+            req = ToolConfirmationRequest(
+                tool_name=tool.name,
+                description=tool.description,
+                permission_level=tool.permission_level,
+                arguments=clean_args_dict,
+            )
+            approved = False
+            try:
+                approved = bool(confirmation_callback(req))
+            except Exception as exc:
+                logger.exception("Confirmation callback failed for '%s': %s", tool.name, exc)
+                approved = False
+
+            if not approved:
+                msg = f"Execution of '{tool.name}' was denied by the user."
+                self._permissions.log_audit(
+                    tool_name=tool.name,
+                    arguments=clean_args_dict,
+                    decision="denied",
+                    status="denied",
+                    summary=msg,
+                    conversation_id=conversation_id,
+                )
+                return ToolResult(
+                    tool_name=tool.name,
+                    success=False,
+                    denied=True,
+                    summary=msg,
+                    error=msg,
+                )
+            decision = "approved"
+
+        # Execute the tool handler safely
+        try:
+            result = tool.execute(validated_args, self._permissions)
+        except Exception as exc:
+            logger.exception("Unhandled error executing tool '%s': %s", tool.name, exc)
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            msg = f"Tool '{tool.name}' failed: {exc}"
+            self._permissions.log_audit(
+                tool_name=tool.name,
+                arguments=clean_args_dict,
+                decision=decision,
+                status="error",
+                summary=msg,
+                conversation_id=conversation_id,
+                duration_ms=elapsed_ms,
+            )
+            return ToolResult(
+                tool_name=tool.name,
+                success=False,
+                summary=msg,
+                error=str(exc),
+                duration_ms=elapsed_ms,
+            )
+
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        result.duration_ms = elapsed_ms
+
+        audit_decision = "blocked" if result.denied else decision
+        audit_status = "denied" if result.denied else ("success" if result.success else "error")
+        self._permissions.log_audit(
+            tool_name=tool.name,
+            arguments=clean_args_dict,
+            decision=audit_decision,
+            status=audit_status,
+            summary=result.summary,
+            conversation_id=conversation_id,
+            duration_ms=elapsed_ms,
+        )
+        return result
+
+
+def create_default_tool_registry(
+    permissions: PermissionManager,
+    system_monitor: SystemMonitor | None = None,
+) -> ToolRegistry:
+    """Build and populate the default Bardo v0.3 tool registry."""
+    from tools.app_launcher import OpenApplicationTool
+    from tools.file_search import FileSearchTool
+    from tools.storage_analyzer import StorageAnalyzerTool
+    from tools.system_info import SystemInfoTool
+
+    registry = ToolRegistry(permissions=permissions)
+    registry.register(SystemInfoTool(monitor=system_monitor or SystemMonitor()))
+    registry.register(FileSearchTool())
+    registry.register(OpenApplicationTool())
+    registry.register(StorageAnalyzerTool())
+    return registry

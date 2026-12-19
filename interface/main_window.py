@@ -1,0 +1,191 @@
+"""Main application window coordinating navigation, telemetry, and background workers."""
+
+from __future__ import annotations
+
+import logging
+
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QWidget
+
+from ai.schemas import HealthStatus
+from core.events import ActivityEntry
+from core.orchestrator import BardoOrchestrator
+from core.states import BardoState
+from interface.components.sidebar import Sidebar
+from interface.pages.chat_page import ChatPage
+from interface.pages.home_page import HomePage
+from interface.pages.memory_page import MemoryPage
+from interface.pages.settings_page import SettingsPage
+from interface.pages.tools_page import ToolsPage
+from interface.components.mascot import mascot_icon
+from interface.styles.theme import build_stylesheet
+from interface.workers import HealthCheckWorker
+from monitoring.system_monitor import SystemMonitor
+
+logger = logging.getLogger(__name__)
+
+
+class MainWindow(QMainWindow):
+    """Primary desktop shell for Bardo."""
+
+    PAGE_HOME = 0
+    PAGE_CHAT = 1
+    PAGE_MEMORY = 2
+    PAGE_TOOLS = 3
+    PAGE_SETTINGS = 4
+
+    def __init__(
+        self,
+        orchestrator: BardoOrchestrator,
+        system_monitor: SystemMonitor | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._orchestrator = orchestrator
+        self._system_monitor = system_monitor or SystemMonitor()
+        self._health_worker: HealthCheckWorker | None = None
+
+        self.setMinimumSize(760, 540)
+        self.resize(1240, 780)
+        self.setStyleSheet(build_stylesheet())
+        self.setWindowIcon(mascot_icon())
+
+        root = QWidget(self)
+        root.setObjectName("RootWindow")
+        self.setCentralWidget(root)
+
+        root_layout = QHBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        self._sidebar = Sidebar(self._orchestrator.i18n, parent=root)
+        self._sidebar.page_selected.connect(self._switch_page)
+        root_layout.addWidget(self._sidebar)
+
+        self._stack = QStackedWidget(root)
+        self._home_page = HomePage(self._orchestrator, parent=self._stack)
+        self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
+        self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
+        self._tools_page = ToolsPage(self._orchestrator, parent=self._stack)
+        self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
+
+        self._stack.addWidget(self._home_page)
+        self._stack.addWidget(self._chat_page)
+        self._stack.addWidget(self._memory_page)
+        self._stack.addWidget(self._tools_page)
+        self._stack.addWidget(self._settings_page)
+        root_layout.addWidget(self._stack, stretch=1)
+
+        # Connect page signals
+        self._home_page.quick_command_submitted.connect(self._on_quick_command)
+        self._home_page.retry_connection_requested.connect(self.trigger_health_check)
+        self._chat_page.retry_connection_requested.connect(self.trigger_health_check)
+        self._chat_page.memory_updated.connect(self._memory_page.refresh_memories)
+        self._chat_page.mood_changed.connect(self._sidebar.set_mood)
+        self._chat_page.tools_updated.connect(self._tools_page.refresh_view)
+        self._settings_page.refresh_connection_requested.connect(self.trigger_health_check)
+        self._settings_page.settings_applied.connect(self._on_settings_applied)
+
+        # Subscribe to orchestrator events
+        self._orchestrator.subscribe_state(self._on_state_changed)
+        self._orchestrator.i18n.subscribe(self._on_language_changed)
+        self._orchestrator.activity_log.subscribe(self._on_activity_recorded)
+
+        # Real-time local hardware telemetry timer (independent of AI engine)
+        self._monitor_timer = QTimer(self)
+        self._monitor_timer.setInterval(2000)
+        self._monitor_timer.timeout.connect(self._poll_system_metrics)
+        self._monitor_timer.start()
+
+        self._retranslate_window()
+        self._poll_system_metrics()
+        self._home_page.refresh_activity()
+
+        # Run initial Ollama health check asynchronously once event loop starts
+        QTimer.singleShot(100, self.trigger_health_check)
+
+    def _switch_page(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        self._sidebar.set_active_index(index)
+        if index == self.PAGE_MEMORY:
+            self._memory_page.refresh_memories()
+        elif index == self.PAGE_TOOLS:
+            self._tools_page.refresh_view()
+
+    def _on_quick_command(self, prompt: str) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.send_prompt(prompt)
+
+    def _on_state_changed(self, state: BardoState) -> None:
+        self._sidebar.set_state(state)
+        self._home_page.set_state(state)
+
+    def _on_language_changed(self, _language_code: str) -> None:
+        self._retranslate_window()
+
+    def _on_activity_recorded(self, _entry: ActivityEntry) -> None:
+        self._home_page.refresh_activity()
+
+    def _on_settings_applied(self) -> None:
+        self._chat_page.sync_settings()
+        self._memory_page.refresh_memories()
+        self._tools_page.refresh_view()
+        self._home_page.update_health(self._orchestrator.last_health)
+        self.trigger_health_check()
+
+    def _retranslate_window(self) -> None:
+        i18n = self._orchestrator.i18n
+        self.setWindowTitle(f"{i18n.t('app.name')} — {i18n.t('app.tagline')}")
+        self._sidebar.retranslate()
+        self._home_page.retranslate()
+        self._chat_page.retranslate()
+        self._memory_page.retranslate()
+        self._tools_page.retranslate()
+        self._settings_page.retranslate()
+
+    # Below this window width the sidebar collapses to an icon rail.
+    COMPACT_SIDEBAR_BELOW = 1100
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._sidebar.set_compact(self.width() < self.COMPACT_SIDEBAR_BELOW)
+
+    def _poll_system_metrics(self) -> None:
+        try:
+            snapshot = self._system_monitor.get_snapshot()
+            self._home_page.update_system_snapshot(snapshot)
+        except Exception as exc:
+            logger.warning("Failed collecting system snapshot: %s", exc)
+
+    def trigger_health_check(self) -> None:
+        """Probe Ollama connectivity in a background worker thread."""
+        if self._health_worker is not None and self._health_worker.isRunning():
+            return
+
+        self._home_page.update_health(None)
+        self._health_worker = HealthCheckWorker(self._orchestrator.model_manager, parent=self)
+        self._health_worker.completed.connect(self._on_health_check_completed)
+        self._health_worker.finished.connect(self._on_health_worker_done)
+        self._health_worker.start()
+
+    def _on_health_check_completed(self, status: HealthStatus) -> None:
+        self._orchestrator.update_health(status)
+        self._home_page.update_health(status)
+        self._settings_page.update_health(status)
+        self._chat_page.sync_thinking_support()
+
+    def _on_health_worker_done(self) -> None:
+        if self._health_worker is not None:
+            self._health_worker.deleteLater()
+            self._health_worker = None
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        self._monitor_timer.stop()
+        # Close client and cancel active streams first so blocked sockets unblock promptly.
+        self._orchestrator.shutdown()
+        self._chat_page.shutdown_worker(3000)
+        if self._health_worker is not None and self._health_worker.isRunning():
+            wait_ms = int((self._orchestrator.settings.connect_timeout_seconds + 2.0) * 1000)
+            self._health_worker.wait(wait_ms)
+        super().closeEvent(event)

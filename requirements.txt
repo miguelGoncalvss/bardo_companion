@@ -1,0 +1,9 @@
+PySide6>=6.7.0
+httpx>=0.27.0
+pydantic>=2.7.0
+psutil>=6.0.0
+nvidia-ml-py>=12.535.0  # GPU usage in chat stats (optional; falls back to CPU)
+markdown-it-py>=3.0.0
+Pygments>=2.18.0
+SQLAlchemy>=2.0.30
+pytest>=8.2.0

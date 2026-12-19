@@ -1,0 +1,345 @@
+"""Core assistant logic connecting prompts, memory, controlled tools, and Ollama."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ai.model_manager import ModelManager
+from ai.ollama_client import GenerationCancelledError, OllamaClient, OllamaResponseError
+from ai.prompts import PromptBuilder
+from ai.schemas import ChatMessage, ChatOptions, GenerationStats, StreamChunk, ToolCall
+from core.context import ContextManager
+from core.permissions import ConfirmationCallback
+from memory.long_term import LongTermMemory, MemoryItem
+from tools.registry import ToolRegistry, ToolResult
+
+logger = logging.getLogger(__name__)
+
+MAX_TOOL_ROUNDS = 4
+
+
+@dataclass
+class GenerationResult:
+    """Outcome of a single assistant turn (including optional memory & tool executions)."""
+
+    content: str
+    thinking: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_results: list[ToolResult] = field(default_factory=list)
+    cancelled: bool = False
+    model: str = ""
+    saved_memories: list[MemoryItem] = field(default_factory=list)
+    recalled_memories: list[MemoryItem] = field(default_factory=list)
+    stats: GenerationStats | None = None
+
+
+class BardoAssistant:
+    """Coordinates conversational turns with streaming, memory, structured tool calls, and cancellation."""
+
+    def __init__(
+        self,
+        client: OllamaClient,
+        model_manager: ModelManager,
+        context_manager: ContextManager,
+        prompt_builder: PromptBuilder | None = None,
+        long_term_memory: LongTermMemory | None = None,
+        tool_registry: ToolRegistry | None = None,
+        enable_long_term_memory: bool = True,
+        max_recalled_memories: int = 8,
+    ) -> None:
+        self._client = client
+        self._model_manager = model_manager
+        self._context = context_manager
+        self._prompt_builder = prompt_builder or PromptBuilder()
+        self._long_term = long_term_memory
+        self._tool_registry = tool_registry
+        self._enable_long_term_memory = enable_long_term_memory
+        self._max_recalled_memories = max(0, max_recalled_memories)
+        self._cancel_event = threading.Event()
+        self._is_generating = False
+        self._lock = threading.Lock()
+
+    @property
+    def is_generating(self) -> bool:
+        with self._lock:
+            return self._is_generating
+
+    def configure_memory(self, enabled: bool, max_recalled: int) -> None:
+        self._enable_long_term_memory = enabled
+        self._max_recalled_memories = max(0, max_recalled)
+
+    def stop_generation(self) -> None:
+        """Signal cooperative cancellation and abort the underlying HTTP stream."""
+        self._cancel_event.set()
+        self._client.cancel_active_stream()
+
+    def generate_reply(
+        self,
+        user_text: str,
+        options: ChatOptions | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        on_chunk: Callable[[StreamChunk], None] | None = None,
+        on_tool_start: Callable[[str, dict[str, Any]], None] | None = None,
+        on_tool_result: Callable[[ToolResult], None] | None = None,
+        confirmation_callback: ConfirmationCallback | None = None,
+    ) -> GenerationResult:
+        """Append user prompt, handle memory & structured tool calling, stream reply, and persist."""
+        cleaned = user_text.strip()
+        if not cleaned:
+            raise ValueError("User message cannot be empty.")
+
+        with self._lock:
+            if self._is_generating:
+                raise RuntimeError("A generation request is already in progress.")
+            self._is_generating = True
+            self._cancel_event.clear()
+
+        model_name = self._model_manager.active_model
+        user_message = ChatMessage(role="user", content=cleaned)
+        # Persist conversation first so foreign keys from memories/audits resolve cleanly.
+        self._context.append_message(user_message)
+
+        saved_memories: list[MemoryItem] = []
+        recalled_memories: list[MemoryItem] = []
+        extra_instructions: list[str] = []
+
+        if self._long_term is not None and self._enable_long_term_memory:
+            explicit = self._long_term.detect_explicit_memory_request(cleaned)
+            if explicit is not None:
+                mem_content, mem_category = explicit
+                try:
+                    saved = self._long_term.add_memory(
+                        content=mem_content,
+                        category=mem_category,
+                        importance=5,
+                        source="explicit_user",
+                        conversation_id=self._context.active_conversation.id,
+                    )
+                    saved_memories.append(saved)
+                    extra_instructions.append(
+                        f"The system just saved this explicit user memory to SQLite: '{saved.content}'. "
+                        "Briefly confirm naturally that you will remember it."
+                    )
+                except Exception as exc:
+                    logger.exception("Failed saving explicit memory: %s", exc)
+
+            if self._max_recalled_memories > 0:
+                try:
+                    recalled_memories = self._long_term.retrieve_relevant(
+                        cleaned,
+                        max_items=self._max_recalled_memories,
+                    )
+                    memory_block = self._long_term.format_for_prompt(recalled_memories)
+                    if memory_block:
+                        extra_instructions.append(memory_block)
+                except Exception as exc:
+                    logger.exception("Failed retrieving long-term memories: %s", exc)
+
+        effective_tools = (
+            tools
+            if tools is not None
+            else (self._tool_registry.get_ollama_tools() if self._tool_registry is not None else None)
+        )
+        if effective_tools:
+            extra_instructions.append(
+                "You have controlled local tools available via structured tool calling. "
+                "Use them when helpful to fetch real local data or execute allowlisted actions. "
+                "Never claim a tool ran or invent tool outputs if a tool was denied or failed."
+            )
+
+        system_prompt = self._prompt_builder.build_system_prompt(
+            extra_instructions=extra_instructions or None
+        )
+
+        final_content_parts: list[str] = []
+        round_content_parts: list[str] = []
+        thinking_parts: list[str] = []
+        all_tool_calls: list[ToolCall] = []
+        all_tool_results: list[ToolResult] = []
+        cancelled = False
+        allow_tools_in_request = bool(effective_tools)
+
+        started_at = time.perf_counter()
+        first_token_at: float | None = None
+        content_chunks = 0
+        eval_count_total = 0
+        eval_duration_ns_total = 0
+        prompt_eval_count_last: int | None = None
+        stats: GenerationStats | None = None
+
+        try:
+            for round_idx in range(MAX_TOOL_ROUNDS):
+                payload_messages = self._context.build_model_messages(system_prompt)
+                request_tools = (
+                    effective_tools
+                    if (allow_tools_in_request and round_idx < MAX_TOOL_ROUNDS - 1)
+                    else None
+                )
+
+                round_content_parts: list[str] = []
+                round_tool_calls: list[ToolCall] = []
+
+                try:
+                    for chunk in self._client.chat_stream(
+                        messages=payload_messages,
+                        model=model_name,
+                        options=options,
+                        tools=request_tools,
+                        cancel_event=self._cancel_event,
+                    ):
+                        if chunk.content:
+                            if first_token_at is None:
+                                first_token_at = time.perf_counter()
+                            content_chunks += 1
+                            round_content_parts.append(chunk.content)
+                        if chunk.thinking:
+                            thinking_parts.append(chunk.thinking)
+                        if chunk.tool_calls:
+                            round_tool_calls.extend(chunk.tool_calls)
+                        if chunk.done:
+                            if chunk.eval_count is not None:
+                                eval_count_total += chunk.eval_count
+                            if chunk.eval_duration is not None:
+                                eval_duration_ns_total += chunk.eval_duration
+                            if chunk.prompt_eval_count is not None:
+                                prompt_eval_count_last = chunk.prompt_eval_count
+                        if on_chunk is not None:
+                            on_chunk(chunk)
+                except OllamaResponseError as exc:
+                    if request_tools and "does not support tools" in str(exc).lower():
+                        logger.warning(
+                            "Model '%s' does not support structured tool calling; falling back to plain chat.",
+                            model_name,
+                        )
+                        allow_tools_in_request = False
+                        continue
+                    raise
+
+                round_content = "".join(round_content_parts)
+                if round_content:
+                    final_content_parts.append(round_content)
+
+                if round_tool_calls and self._tool_registry is not None:
+                    all_tool_calls.extend(round_tool_calls)
+                    self._context.append_message(
+                        ChatMessage(
+                            role="assistant",
+                            content=round_content,
+                            tool_calls=round_tool_calls,
+                        )
+                    )
+
+                    for call in round_tool_calls:
+                        if self._cancel_event.is_set():
+                            raise GenerationCancelledError("Generation cancelled before tool execution.")
+
+                        tool_name = call.function.name
+                        tool_args = call.function.arguments
+                        if on_tool_start is not None:
+                            on_tool_start(tool_name, tool_args)
+
+                        tool_res = self._tool_registry.execute_tool(
+                            tool_name=tool_name,
+                            raw_arguments=tool_args,
+                            confirmation_callback=confirmation_callback,
+                            conversation_id=self._context.active_conversation.id,
+                        )
+                        all_tool_results.append(tool_res)
+                        if on_tool_result is not None:
+                            on_tool_result(tool_res)
+
+                        self._context.append_message(
+                            ChatMessage(
+                                role="tool",
+                                content=tool_res.to_llm_json(),
+                                tool_name=tool_name,
+                            )
+                        )
+                    # Continue loop so the LLM can present the verified tool results to the user
+                    continue
+
+                # Build performance stats for the final assistant reply
+                finished_at = time.perf_counter()
+                total_seconds = max(0.0, finished_at - started_at)
+                first_token_seconds = (
+                    max(0.0, first_token_at - started_at) if first_token_at is not None else None
+                )
+                output_tokens = eval_count_total if eval_count_total > 0 else (content_chunks or None)
+                tokens_per_second: float | None = None
+                if output_tokens:
+                    if eval_duration_ns_total > 0:
+                        tokens_per_second = output_tokens / (eval_duration_ns_total / 1_000_000_000.0)
+                    elif first_token_at is not None and (finished_at - first_token_at) > 0:
+                        tokens_per_second = output_tokens / (finished_at - first_token_at)
+
+                stats = GenerationStats(
+                    used_thinking=bool(thinking_parts),
+                    first_token_seconds=first_token_seconds,
+                    total_seconds=total_seconds,
+                    output_tokens=output_tokens,
+                    tokens_per_second=tokens_per_second,
+                    prompt_tokens=prompt_eval_count_last,
+                )
+
+                # Final non-tool assistant reply
+                if round_content or round_tool_calls:
+                    self._context.append_message(
+                        ChatMessage(
+                            role="assistant",
+                            content=round_content,
+                            tool_calls=round_tool_calls,
+                            stats=stats,
+                            thinking="".join(thinking_parts),
+                        )
+                    )
+                break
+
+        except GenerationCancelledError:
+            cancelled = True
+            logger.info("Assistant generation cancelled by user.")
+            if round_content_parts:
+                final_content_parts.append("".join(round_content_parts))
+            finished_at = time.perf_counter()
+            total_seconds = max(0.0, finished_at - started_at)
+            first_token_seconds = (
+                max(0.0, first_token_at - started_at) if first_token_at is not None else None
+            )
+            stats = GenerationStats(
+                used_thinking=bool(thinking_parts),
+                first_token_seconds=first_token_seconds,
+                total_seconds=total_seconds,
+                output_tokens=content_chunks or None,
+            )
+            partial = "".join(final_content_parts)
+            if partial and (
+                not self._context.active_conversation.messages
+                or self._context.active_conversation.messages[-1].role != "assistant"
+            ):
+                self._context.append_message(
+                    ChatMessage(
+                        role="assistant",
+                        content=partial,
+                        stats=stats,
+                        thinking="".join(thinking_parts),
+                    )
+                )
+        finally:
+            with self._lock:
+                self._is_generating = False
+
+        return GenerationResult(
+            content="".join(final_content_parts),
+            thinking="".join(thinking_parts),
+            tool_calls=all_tool_calls,
+            tool_results=all_tool_results,
+            cancelled=cancelled,
+            model=model_name,
+            saved_memories=saved_memories,
+            recalled_memories=recalled_memories,
+            stats=stats,
+        )

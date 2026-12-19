@@ -1,0 +1,166 @@
+"""Conversation state, context windowing, and local conversation persistence."""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Protocol
+
+from pydantic import BaseModel, Field
+
+from ai.schemas import ChatMessage
+from config.settings import get_default_data_dir
+
+logger = logging.getLogger(__name__)
+
+
+class Conversation(BaseModel):
+    """Represents a single chat session with Bardo."""
+
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    title: str = ""
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    messages: list[ChatMessage] = Field(default_factory=list)
+
+    def add_message(self, message: ChatMessage) -> None:
+        self.messages.append(message)
+        self.updated_at = datetime.now(timezone.utc)
+        if not self.title and message.role == "user" and message.content.strip():
+            snippet = " ".join(message.content.strip().split())
+            self.title = snippet[:44] + ("..." if len(snippet) > 44 else "")
+
+    def clear(self) -> None:
+        self.messages.clear()
+        self.title = ""
+        self.updated_at = datetime.now(timezone.utc)
+
+
+class ConversationRepository(Protocol):
+    """Storage protocol allowing SQLite/SQLAlchemy replacement in v0.2."""
+
+    def load_all(self) -> list[Conversation]: ...
+    def save_all(self, conversations: list[Conversation]) -> None: ...
+
+
+class JsonConversationRepository:
+    """Lightweight JSON-backed conversation store used for v0.1."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (get_default_data_dir() / "conversations.json")
+
+    def load_all(self) -> list[Conversation]:
+        if not self.path.exists():
+            return []
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(raw, list):
+                return []
+            conversations = [Conversation.model_validate(item) for item in raw]
+            conversations.sort(key=lambda conv: conv.updated_at, reverse=True)
+            return conversations
+        except Exception as exc:
+            logger.warning("Failed to load conversation history from %s: %s", self.path, exc)
+            return []
+
+    def save_all(self, conversations: list[Conversation]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = [conv.model_dump(mode="json") for conv in conversations]
+        self.path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+
+class ContextManager:
+    """Manages active and historical conversations plus model context window slicing."""
+
+    def __init__(
+        self,
+        repository: ConversationRepository | None = None,
+        max_context_messages: int = 30,
+    ) -> None:
+        self._repository = repository
+        self._max_context_messages = max(2, max_context_messages)
+        self._conversations: list[Conversation] = []
+        self._active_id: str | None = None
+
+        if self._repository is not None:
+            self._conversations = self._repository.load_all()
+
+        if self._conversations:
+            self._active_id = self._conversations[0].id
+        else:
+            self.create_conversation(persist=False)
+
+    @property
+    def max_context_messages(self) -> int:
+        return self._max_context_messages
+
+    def set_max_context_messages(self, count: int) -> None:
+        self._max_context_messages = max(2, count)
+
+    @property
+    def conversations(self) -> list[Conversation]:
+        return sorted(self._conversations, key=lambda c: c.updated_at, reverse=True)
+
+    @property
+    def active_conversation(self) -> Conversation:
+        for conv in self._conversations:
+            if conv.id == self._active_id:
+                return conv
+        return self.create_conversation(persist=False)
+
+    def create_conversation(self, persist: bool = True) -> Conversation:
+        conv = Conversation()
+        self._conversations.insert(0, conv)
+        self._active_id = conv.id
+        if persist:
+            self.save()
+        return conv
+
+    def select_conversation(self, conversation_id: str) -> Conversation:
+        for conv in self._conversations:
+            if conv.id == conversation_id:
+                self._active_id = conv.id
+                return conv
+        raise KeyError(f"Conversation '{conversation_id}' not found.")
+
+    def delete_conversation(self, conversation_id: str) -> Conversation:
+        self._conversations = [c for c in self._conversations if c.id != conversation_id]
+        if not self._conversations:
+            active = self.create_conversation(persist=False)
+        elif self._active_id == conversation_id:
+            active = self.conversations[0]
+            self._active_id = active.id
+        else:
+            active = self.active_conversation
+        self.save()
+        return active
+
+    def clear_active_conversation(self) -> None:
+        self.active_conversation.clear()
+        self.save()
+
+    def append_message(self, message: ChatMessage) -> None:
+        self.active_conversation.add_message(message)
+        self.save()
+
+    def build_model_messages(self, system_prompt: str) -> list[ChatMessage]:
+        """Return system prompt plus the most recent conversation messages within window."""
+        history = self.active_conversation.messages[-self._max_context_messages :]
+        return [ChatMessage(role="system", content=system_prompt), *history]
+
+    def save(self) -> None:
+        if self._repository is None:
+            return
+        # Persist only conversations that have messages (keep workspace clean),
+        # or always persist current list if empty so deletions are reflected.
+        to_persist = [conv for conv in self._conversations if conv.messages]
+        try:
+            self._repository.save_all(to_persist)
+        except Exception as exc:
+            logger.exception("Failed saving conversations: %s", exc)

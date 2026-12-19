@@ -1,0 +1,239 @@
+"""Top-level non-UI application orchestrator for Bardo."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+
+from ai.model_manager import ModelManager
+from ai.ollama_client import OllamaClient
+from ai.prompts import PromptBuilder
+from ai.schemas import ChatOptions, HealthStatus
+from config.settings import (
+    AppSettings,
+    SettingsStore,
+    get_default_data_dir,
+    resolve_database_path,
+)
+from core.assistant import BardoAssistant
+from core.context import ConversationRepository
+from core.events import ActivityLog
+from core.permissions import PermissionManager
+from core.states import BardoState
+from localization.i18n import TranslationManager
+from memory.conversation_store import SQLiteConversationRepository
+from memory.database import DatabaseManager
+from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemorySource
+from memory.short_term import ShortTermMemory
+from monitoring.system_monitor import SystemMonitor
+from tools.registry import ToolRegistry, create_default_tool_registry
+
+logger = logging.getLogger(__name__)
+
+StateListener = Callable[[BardoState], None]
+
+
+class BardoOrchestrator:
+    """Wires together settings, localization, AI engine, SQLite memory, tools, and operational state."""
+
+    def __init__(
+        self,
+        settings_store: SettingsStore | None = None,
+        conversation_repo: ConversationRepository | None = None,
+        client: OllamaClient | None = None,
+        db_manager: DatabaseManager | None = None,
+        db_path: Path | str | None = None,
+        system_monitor: SystemMonitor | None = None,
+    ) -> None:
+        self.settings_store = settings_store or SettingsStore()
+        self.settings: AppSettings = self.settings_store.load()
+
+        self.i18n = TranslationManager(initial_language=self.settings.language)
+        self.activity_log = ActivityLog()
+
+        effective_db_path = (
+            db_path if db_path is not None else resolve_database_path(self.settings.database_path)
+        )
+        self.db = db_manager or DatabaseManager(db_path=effective_db_path)
+
+        if conversation_repo is not None:
+            repo: ConversationRepository = conversation_repo
+        else:
+            sqlite_repo = SQLiteConversationRepository(self.db)
+            if db_manager is None and db_path is None:
+                legacy_json = get_default_data_dir() / "conversations.json"
+                sqlite_repo.migrate_from_json(legacy_json)
+            repo = sqlite_repo
+
+        self.short_term = ShortTermMemory(
+            repository=repo,
+            max_context_messages=self.settings.max_context_messages,
+        )
+        self.context = self.short_term
+        self.long_term = LongTermMemory(self.db)
+
+        self.system_monitor = system_monitor or SystemMonitor()
+        self.permissions = PermissionManager(
+            db=self.db,
+            authorized_directories=self.settings.authorized_directories,
+            allowed_applications=self.settings.allowed_applications,
+            disabled_tools=self.settings.disabled_tools,
+            tools_enabled=self.settings.enable_tools,
+        )
+        self.tool_registry: ToolRegistry = create_default_tool_registry(
+            permissions=self.permissions,
+            system_monitor=self.system_monitor,
+        )
+
+        self.client = client or OllamaClient(
+            base_url=self.settings.ollama_base_url,
+            connect_timeout=self.settings.connect_timeout_seconds,
+            request_timeout=self.settings.request_timeout_seconds,
+        )
+        self.model_manager = ModelManager(
+            client=self.client,
+            active_model=self.settings.default_model,
+        )
+        self.prompt_builder = PromptBuilder()
+        self.assistant = BardoAssistant(
+            client=self.client,
+            model_manager=self.model_manager,
+            context_manager=self.short_term,
+            prompt_builder=self.prompt_builder,
+            long_term_memory=self.long_term,
+            tool_registry=self.tool_registry,
+            enable_long_term_memory=self.settings.enable_long_term_memory,
+            max_recalled_memories=self.settings.max_recalled_memories,
+        )
+
+        self._state: BardoState = BardoState.IDLE
+        self._state_listeners: list[StateListener] = []
+        self._last_health: HealthStatus | None = None
+
+        self.activity_log.record("home.activity.app_started", BardoState.IDLE)
+
+    @property
+    def state(self) -> BardoState:
+        return self._state
+
+    @property
+    def last_health(self) -> HealthStatus | None:
+        return self._last_health
+
+    def set_state(self, new_state: BardoState) -> None:
+        if new_state == self._state:
+            return
+        self._state = new_state
+        for listener in list(self._state_listeners):
+            try:
+                listener(new_state)
+            except Exception as exc:
+                logger.exception("Error in state listener: %s", exc)
+
+    def subscribe_state(self, listener: StateListener) -> None:
+        if listener not in self._state_listeners:
+            self._state_listeners.append(listener)
+
+    def unsubscribe_state(self, listener: StateListener) -> None:
+        if listener in self._state_listeners:
+            self._state_listeners.remove(listener)
+
+    def update_health(self, status: HealthStatus) -> None:
+        """Record a freshly fetched Ollama health snapshot."""
+        self._last_health = status
+        if status.available:
+            self.activity_log.record(
+                "home.activity.ollama_connected",
+                BardoState.SUCCESS,
+                count=len(status.models),
+            )
+        else:
+            self.activity_log.record(
+                "home.activity.ollama_offline",
+                BardoState.ERROR,
+                url=status.base_url,
+            )
+
+    def save_memory_item(
+        self,
+        content: str,
+        category: MemoryCategory = "explicit",
+        importance: int = 4,
+        source: MemorySource = "manual_ui",
+        tags: list[str] | None = None,
+    ) -> MemoryItem:
+        """Persist a long-term memory item and log the activity."""
+        item = self.long_term.add_memory(
+            content=content,
+            category=category,
+            importance=importance,
+            source=source,
+            tags=tags,
+        )
+        preview = item.content[:60] + ("..." if len(item.content) > 60 else "")
+        self.activity_log.record("home.activity.memory_saved", BardoState.SUCCESS, text=preview)
+        return item
+
+    def delete_memory_item(self, memory_id: str) -> bool:
+        """Delete a single long-term memory item and record the action."""
+        deleted = self.long_term.delete_memory(memory_id)
+        if deleted:
+            self.activity_log.record("home.activity.memory_deleted", BardoState.IDLE)
+        return deleted
+
+    def persist_permissions(self) -> None:
+        """Synchronize PermissionManager changes back into persistent AppSettings."""
+        self.settings = self.settings.model_copy(
+            update={
+                "enable_tools": self.permissions.tools_enabled,
+                "authorized_directories": [str(p) for p in self.permissions.authorized_directories],
+                "allowed_applications": dict(self.permissions.allowed_applications),
+                "disabled_tools": sorted(self.permissions.disabled_tools),
+            }
+        )
+        self.settings_store.save(self.settings)
+        self.activity_log.record("home.activity.permissions_updated", BardoState.SUCCESS)
+
+    def current_chat_options(self) -> ChatOptions:
+        return ChatOptions(
+            temperature=self.settings.temperature,
+            think=self.model_manager.resolve_think(self.settings.think_enabled),
+        )
+
+    def set_think_enabled(self, enabled: bool) -> None:
+        """Persist the chat's "Pensar" toggle without re-applying every other setting."""
+        if self.settings.think_enabled == enabled:
+            return
+        self.settings = self.settings.model_copy(update={"think_enabled": enabled})
+        self.settings_store.save(self.settings)
+
+    def apply_settings(self, new_settings: AppSettings) -> None:
+        """Validate, persist, and propagate updated application settings."""
+        self.settings = new_settings
+        self.settings_store.save(new_settings)
+
+        self.i18n.set_language(new_settings.language)
+        self.client.configure(
+            base_url=new_settings.ollama_base_url,
+            connect_timeout=new_settings.connect_timeout_seconds,
+            request_timeout=new_settings.request_timeout_seconds,
+        )
+        self.model_manager.set_active_model(new_settings.default_model)
+        self.short_term.set_max_context_messages(new_settings.max_context_messages)
+        self.assistant.configure_memory(
+            enabled=new_settings.enable_long_term_memory,
+            max_recalled=new_settings.max_recalled_memories,
+        )
+        self.permissions.set_tools_enabled(new_settings.enable_tools)
+        self.permissions.set_authorized_directories(new_settings.authorized_directories)
+        self.permissions.set_allowed_applications(new_settings.allowed_applications)
+        self.permissions.set_disabled_tools(new_settings.disabled_tools)
+        self.activity_log.record("home.activity.settings_saved", BardoState.SUCCESS)
+
+    def shutdown(self) -> None:
+        """Cleanly release client connections, persist state, and close SQLite."""
+        self.assistant.stop_generation()
+        self.short_term.save()
+        self.client.close()
+        self.db.close()

@@ -1,0 +1,191 @@
+"""SQLAlchemy 2.0 + SQLite schema and database session management for Bardo.
+
+Designed with dedicated embedding metadata columns to support future semantic search
+without breaking schema compatibility.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+from config.settings import get_default_data_dir
+
+logger = logging.getLogger(__name__)
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    """Declarative base for all Bardo SQLite tables."""
+
+
+class ConversationRecord(Base):
+    """Persistent chat conversation header."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True, nullable=False
+    )
+
+    messages: Mapped[list[MessageRecord]] = relationship(
+        "MessageRecord",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="MessageRecord.id.asc()",
+    )
+
+
+class MessageRecord(Base):
+    """Individual message belonging to a persistent conversation."""
+
+    __tablename__ = "messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    conversation: Mapped[ConversationRecord] = relationship(
+        "ConversationRecord",
+        back_populates="messages",
+    )
+
+
+class LongTermMemoryRecord(Base):
+    """Explicitly saved facts, preferences, and persistent knowledge about the user.
+
+    Includes nullable embedding columns to support semantic search in future releases.
+    """
+
+    __tablename__ = "long_term_memories"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), default="explicit", index=True, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_content: Mapped[str] = mapped_column(Text, index=True, nullable=False)
+    source: Mapped[str] = mapped_column(String(64), default="explicit_user", nullable=False)
+    importance: Mapped[int] = mapped_column(Integer, default=4, index=True, nullable=False)
+    tags_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    source_conversation_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("conversations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    embedding_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True, nullable=False
+    )
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    access_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class ToolAuditRecord(Base):
+    """Persistent audit log entry for every tool execution, denial, or block."""
+
+    __tablename__ = "tool_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tool_name: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    arguments_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    conversation_id: Mapped[str | None] = mapped_column(
+        String(64),
+        index=True,
+        nullable=True,
+    )
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, index=True, nullable=False
+    )
+
+
+class DatabaseManager:
+    """Manages SQLite engine lifecycle, schema initialization, and transactional sessions."""
+
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        if db_path is None:
+            resolved = get_default_data_dir() / "bardo.db"
+            self._db_path: Path | None = resolved
+            url = f"sqlite:///{resolved.as_posix()}"
+        elif str(db_path) == ":memory:":
+            self._db_path = None
+            url = "sqlite:///:memory:"
+        else:
+            resolved = Path(db_path)
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            self._db_path = resolved
+            url = f"sqlite:///{resolved.as_posix()}"
+
+        self._engine: Engine = create_engine(
+            url,
+            future=True,
+            connect_args={"check_same_thread": False},
+        )
+        event.listen(self._engine, "connect", self._configure_sqlite_connection)
+        self._session_factory = sessionmaker(
+            bind=self._engine,
+            expire_on_commit=False,
+            class_=Session,
+        )
+        self.initialize()
+
+    @staticmethod
+    def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.execute("PRAGMA journal_mode=WAL;")
+        finally:
+            cursor.close()
+
+    @property
+    def db_path(self) -> Path | None:
+        return self._db_path
+
+    def initialize(self) -> None:
+        """Create all tables if they do not exist yet."""
+        Base.metadata.create_all(self._engine)
+        logger.info("SQLite memory database initialized (%s)", self._db_path or ":memory:")
+
+    @contextmanager
+    def session(self) -> Iterator[Session]:
+        """Yield a transactional SQLAlchemy session with automatic commit/rollback."""
+        db_session = self._session_factory()
+        try:
+            yield db_session
+            db_session.commit()
+        except Exception:
+            db_session.rollback()
+            raise
+        finally:
+            db_session.close()
+
+    def close(self) -> None:
+        """Dispose database engine and release file handles."""
+        self._engine.dispose()
