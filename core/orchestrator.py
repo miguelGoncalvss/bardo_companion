@@ -196,9 +196,12 @@ class BardoOrchestrator:
         self.activity_log.record("home.activity.permissions_updated", BardoState.SUCCESS)
 
     def current_chat_options(self) -> ChatOptions:
+        keep_alive = self.settings.keep_alive_minutes
         return ChatOptions(
             temperature=self.settings.temperature,
+            num_ctx=self.settings.context_window,
             think=self.model_manager.resolve_think(self.settings.think_enabled),
+            keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
         )
 
     def set_think_enabled(self, enabled: bool) -> None:

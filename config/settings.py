@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import sys
 from pathlib import Path
 from typing import Literal
 
@@ -12,7 +14,30 @@ from pydantic import BaseModel, Field, field_validator
 logger = logging.getLogger(__name__)
 
 SupportedLanguage = Literal["pt_BR", "en_US"]
-DEFAULT_DATABASE_PATH = r"D:\BARDODNB\bardo.db"
+# Where earlier versions kept the database on this author's machine. Still honoured
+# when it exists so upgrading never "loses" an existing database.
+LEGACY_DATABASE_PATH = r"D:\BARDODNB\bardo.db"
+
+
+def get_user_data_dir() -> Path:
+    """Per-user application data folder (%APPDATA%\\Bardo, ~/Library/..., ~/.local/share/...)."""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "Bardo"
+
+
+def default_database_path() -> str:
+    """Default database file: the legacy location if it already exists, else the user data dir."""
+    if Path(LEGACY_DATABASE_PATH).exists():
+        return LEGACY_DATABASE_PATH
+    return str(get_user_data_dir() / "bardo.db")
+
+
+DEFAULT_DATABASE_PATH = default_database_path()
 
 
 def get_project_root() -> Path:
@@ -76,6 +101,10 @@ class AppSettings(BaseModel):
     allowed_applications: dict[str, str] = Field(default_factory=get_default_allowed_applications)
     disabled_tools: list[str] = Field(default_factory=list)
     auto_scroll: bool = Field(default=True)
+    # Tokens of context Ollama keeps per request (its own default is only 4096).
+    context_window: int = Field(default=8192, ge=2048, le=131072)
+    # Keep the model loaded in memory between messages (0 = Ollama default of 5 min).
+    keep_alive_minutes: int = Field(default=30, ge=0, le=1440)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

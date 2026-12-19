@@ -24,6 +24,7 @@ class ModelManager:
         self._active_model = active_model.strip() or self.DEFAULT_MODEL
         self._installed_models: list[ModelInfo] = []
         self._thinking_support: dict[str, ThinkingSupport] = {}
+        self._gpu_fraction: float | None = None
 
     @property
     def active_model(self) -> str:
@@ -55,6 +56,7 @@ class ModelManager:
         if status.available:
             self._installed_models = list(status.models)
             self._refresh_thinking_support(self._active_model)
+            self.refresh_residency()
         else:
             self._installed_models = []
         return status
@@ -66,6 +68,26 @@ class ModelManager:
         except Exception as exc:  # noqa: BLE001 - model missing, old Ollama, network blip
             logger.info("Could not read thinking support for '%s': %s", model_name, exc)
             self._thinking_support.pop(model_name, None)
+
+    def refresh_residency(self) -> float | None:
+        """Read how much of the active model sits in VRAM (None when it is not loaded)."""
+        try:
+            running = self._client.list_running()
+        except Exception as exc:  # noqa: BLE001 - informational only
+            logger.debug("Could not read loaded models: %s", exc)
+            return self._gpu_fraction
+        target = self._active_model.lower()
+        self._gpu_fraction = None
+        for name, (size, size_vram) in running.items():
+            lowered = name.lower()
+            if (lowered == target or lowered == f"{target}:latest") and size > 0:
+                self._gpu_fraction = max(0.0, min(1.0, size_vram / size))
+        return self._gpu_fraction
+
+    @property
+    def gpu_fraction(self) -> float | None:
+        """Share of the active model held in GPU memory (from the last refresh)."""
+        return self._gpu_fraction
 
     def thinking_support(self, model_name: str | None = None) -> ThinkingSupport | None:
         """Cached thinking support for the model (None until a health check has read it)."""

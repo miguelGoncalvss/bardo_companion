@@ -74,6 +74,8 @@ class ChatOptions(BaseModel):
     # Top-level `think` flag for /api/chat (not part of the "options" object).
     # None = let the model use its default.
     think: bool | None = None
+    # Top-level `keep_alive` (e.g. "30m"); None = Ollama default.
+    keep_alive: str | None = None
 
     def to_ollama_payload(self) -> dict[str, Any]:
         options: dict[str, Any] = {"temperature": self.temperature}

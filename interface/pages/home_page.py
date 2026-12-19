@@ -180,9 +180,13 @@ class HomePage(QWidget):
         model_installed = self._orchestrator.model_manager.is_model_installed(model_name)
         self._model_card.set_value(model_name)
         if model_installed:
-            self._model_card.set_detail(
-                self._i18n.t("home.card.models_installed", count=len(status.models))
-            )
+            detail = self._i18n.t("home.card.models_installed", count=len(status.models))
+            fraction = self._orchestrator.model_manager.gpu_fraction
+            if fraction is not None:
+                gpu_pct = round(fraction * 100)
+                key = "home.card.model_on_gpu" if gpu_pct >= 99 else "home.card.model_split"
+                detail = self._i18n.t(key, gpu=gpu_pct, cpu=100 - gpu_pct)
+            self._model_card.set_detail(detail)
             self._alert_banner.setVisible(False)
         else:
             self._model_card.set_detail(

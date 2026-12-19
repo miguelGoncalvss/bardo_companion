@@ -143,6 +143,21 @@ class SettingsPage(QWidget):
         self._timeout_spin = QSpinBox(inf_card)
         self._timeout_spin.setRange(5, 600)
         inf_form.addRow(self._timeout_label, self._timeout_spin)
+
+        self._window_label = QLabel(inf_card)
+        self._window_combo = QComboBox(inf_card)
+        for tokens in (4096, 8192, 16384, 32768):
+            self._window_combo.addItem(f"{tokens:,}".replace(",", "."), userData=tokens)
+        inf_form.addRow(self._window_label, self._window_combo)
+        self._window_hint = QLabel(inf_card)
+        self._window_hint.setObjectName("SectionHint")
+        self._window_hint.setWordWrap(True)
+        inf_form.addRow("", self._window_hint)
+
+        self._keep_label = QLabel(inf_card)
+        self._keep_spin = QSpinBox(inf_card)
+        self._keep_spin.setRange(0, 1440)
+        inf_form.addRow(self._keep_label, self._keep_spin)
         layout.addWidget(inf_card)
 
         # Action row
@@ -170,12 +185,13 @@ class SettingsPage(QWidget):
 
         layout.addStretch(1)
 
-        for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin):
+        for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
         self._forms = [general_form, ai_form, inf_form]
         self._field_labels = [
             self._lang_label, self._url_label, self._model_label, self._temp_label,
             self._ctx_label, self._recalled_label, self._db_path_label, self._timeout_label,
+            self._window_label, self._keep_label,
         ]
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
@@ -233,6 +249,12 @@ class SettingsPage(QWidget):
         self._recalled_spin.setValue(settings.max_recalled_memories)
         self._db_path_input.setText(settings.database_path)
         self._timeout_spin.setValue(int(settings.request_timeout_seconds))
+        index = self._window_combo.findData(settings.context_window)
+        if index < 0:
+            self._window_combo.addItem(str(settings.context_window), userData=settings.context_window)
+            index = self._window_combo.count() - 1
+        self._window_combo.setCurrentIndex(index)
+        self._keep_spin.setValue(settings.keep_alive_minutes)
 
     def _populate_models(self, model_names: list[str], selected: str) -> None:
         current_text = selected.strip() or self._model_combo.currentText().strip()
@@ -297,6 +319,8 @@ class SettingsPage(QWidget):
                 max_recalled_memories=int(self._recalled_spin.value()),
                 database_path=self._db_path_input.text().strip(),
                 request_timeout_seconds=float(self._timeout_spin.value()),
+                context_window=int(self._window_combo.currentData()),
+                keep_alive_minutes=int(self._keep_spin.value()),
                 auto_scroll=self._auto_scroll_check.isChecked(),
                 ),
             })
@@ -340,6 +364,10 @@ class SettingsPage(QWidget):
         self._recalled_label.setText(self._i18n.t("settings.recalled_memories"))
         self._db_path_label.setText(self._i18n.t("settings.database_path"))
         self._timeout_label.setText(self._i18n.t("settings.timeout"))
+        self._window_label.setText(self._i18n.t("settings.context_window"))
+        self._window_hint.setText(self._i18n.t("settings.context_window_hint"))
+        self._keep_label.setText(self._i18n.t("settings.keep_alive"))
+        self._keep_spin.setSuffix(self._i18n.t("settings.minutes_suffix"))
 
         self._save_btn.setText(self._i18n.t("settings.save"))
         self._reset_btn.setText(self._i18n.t("settings.reset"))

@@ -20,7 +20,7 @@ from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
 from interface.components.mascot import mascot_icon
 from interface.styles.theme import build_stylesheet
-from interface.workers import HealthCheckWorker
+from interface.workers import HealthCheckWorker, ModelResidencyWorker
 from monitoring.system_monitor import SystemMonitor
 
 logger = logging.getLogger(__name__)
@@ -83,6 +83,8 @@ class MainWindow(QMainWindow):
         self._chat_page.retry_connection_requested.connect(self.trigger_health_check)
         self._chat_page.memory_updated.connect(self._memory_page.refresh_memories)
         self._chat_page.mood_changed.connect(self._sidebar.set_mood)
+        self._chat_page.memory_updated.connect(self._refresh_model_residency)  # emitted after each reply
+        self._residency_worker: ModelResidencyWorker | None = None
         self._chat_page.tools_updated.connect(self._tools_page.refresh_view)
         self._settings_page.refresh_connection_requested.connect(self.trigger_health_check)
         self._settings_page.settings_applied.connect(self._on_settings_applied)
@@ -174,6 +176,16 @@ class MainWindow(QMainWindow):
         self._home_page.update_health(status)
         self._settings_page.update_health(status)
         self._chat_page.sync_thinking_support()
+
+    def _refresh_model_residency(self) -> None:
+        if self._residency_worker is not None and self._residency_worker.isRunning():
+            return
+        worker = ModelResidencyWorker(self._orchestrator.model_manager, parent=self)
+        worker.completed.connect(lambda _fraction: self._home_page.update_health(self._orchestrator.last_health))
+        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(lambda: setattr(self, "_residency_worker", None))
+        self._residency_worker = worker
+        worker.start()
 
     def _on_health_worker_done(self) -> None:
         if self._health_worker is not None:

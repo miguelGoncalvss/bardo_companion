@@ -40,6 +40,19 @@ class HealthCheckWorker(QThread):
         self.completed.emit(status)
 
 
+class ModelResidencyWorker(QThread):
+    """Reads /api/ps off the UI thread to learn how much of the model is on the GPU."""
+
+    completed = Signal(object)  # float | None
+
+    def __init__(self, model_manager: ModelManager, parent=None) -> None:
+        super().__init__(parent)
+        self._model_manager = model_manager
+
+    def run(self) -> None:
+        self.completed.emit(self._model_manager.refresh_residency())
+
+
 class ChatStreamWorker(QThread):
     """Streams an assistant turn (including controlled tool calls) in a background thread."""
 

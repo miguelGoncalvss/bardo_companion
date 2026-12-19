@@ -119,6 +119,18 @@ class OllamaClient:
             except Exception as exc:
                 logger.debug("Error closing active Ollama stream during cancellation: %s", exc)
 
+    def list_running(self) -> dict[str, tuple[int, int]]:
+        """Loaded models from /api/ps as {name: (total_bytes, bytes_in_vram)}."""
+        response = self._client.get("/api/ps", timeout=httpx.Timeout(self._connect_timeout + 2.0))
+        if response.status_code >= 400:
+            raise OllamaResponseError(f"Ollama /api/ps failed ({response.status_code})")
+        running: dict[str, tuple[int, int]] = {}
+        for item in response.json().get("models") or []:
+            name = str(item.get("name") or item.get("model") or "")
+            if name:
+                running[name] = (int(item.get("size") or 0), int(item.get("size_vram") or 0))
+        return running
+
     def get_thinking_support(self, model: str) -> ThinkingSupport:
         """Ask Ollama whether ``model`` can reason and whether reasoning can be toggled.
 
@@ -268,6 +280,8 @@ class OllamaClient:
             payload["options"] = options.to_ollama_payload()
             if options.think is not None:
                 payload["think"] = options.think
+            if options.keep_alive is not None:
+                payload["keep_alive"] = options.keep_alive
         if tools:
             payload["tools"] = tools
 
