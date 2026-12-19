@@ -128,6 +128,34 @@ class ChatPage(QWidget):
         self._memory_notice.setVisible(False)
         chat_col.addWidget(self._memory_notice)
 
+        # "Quer que eu lembre disso?" — offered after a reply when the user shared a preference.
+        self._suggestion_bar = QFrame(self)
+        self._suggestion_bar.setObjectName("SuggestionBar")
+        suggestion_layout = QHBoxLayout(self._suggestion_bar)
+        suggestion_layout.setContentsMargins(14, 8, 8, 8)
+        suggestion_layout.setSpacing(8)
+        suggestion_icon = QLabel(self._suggestion_bar)
+        suggestion_icon.setPixmap(icon_pixmap("memory", PALETTE["accent_text"], 16))
+        suggestion_layout.addWidget(suggestion_icon)
+        self._suggestion_text = QLabel(self._suggestion_bar)
+        self._suggestion_text.setObjectName("BodyText")
+        self._suggestion_text.setWordWrap(True)
+        suggestion_layout.addWidget(self._suggestion_text, stretch=1)
+        self._suggestion_accept = QPushButton(self._suggestion_bar)
+        self._suggestion_accept.setObjectName("PrimaryButton")
+        self._suggestion_accept.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._suggestion_accept.clicked.connect(self._accept_suggestion)
+        suggestion_layout.addWidget(self._suggestion_accept)
+        self._suggestion_dismiss = QPushButton(self._suggestion_bar)
+        self._suggestion_dismiss.setObjectName("GhostButton")
+        self._suggestion_dismiss.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._suggestion_dismiss.clicked.connect(self._dismiss_suggestion)
+        suggestion_layout.addWidget(self._suggestion_dismiss)
+        self._suggestion_bar.setVisible(False)
+        self._pending_suggestion: tuple[str, str] | None = None
+        self._dismissed_suggestions: set[str] = set()
+        chat_col.addWidget(self._suggestion_bar)
+
         self._composer = Composer(self)
         self._composer.submit_requested.connect(self._on_send_clicked)
         self._composer.stop_requested.connect(self.stop_generation)
@@ -275,6 +303,35 @@ class ChatPage(QWidget):
         btn.setIcon(make_icon("think", color, 15))
         btn.setText(self._i18n.t("chat.think.label"))
         btn.setToolTip(tooltip)
+
+    # ----- memory suggestions ------------------------------------------------------------
+
+    def _offer_suggestion(self, suggestion: tuple[str, str] | None) -> None:
+        if not suggestion or suggestion[0].lower() in self._dismissed_suggestions:
+            return
+        self._pending_suggestion = suggestion
+        self._suggestion_text.setText(self._i18n.t("chat.suggest_memory", text=suggestion[0]))
+        self._suggestion_bar.setVisible(True)
+
+    def _accept_suggestion(self) -> None:
+        if self._pending_suggestion is None:
+            return
+        content, category = self._pending_suggestion
+        self._orchestrator.save_memory_item(
+            content=content, category=category, importance=4, source="assistant_note"  # type: ignore[arg-type]
+        )
+        self._show_notice(self._i18n.t("chat.memory_saved_notice", text=content[:65]), "success")
+        self.memory_updated.emit()
+        self._hide_suggestion()
+
+    def _dismiss_suggestion(self) -> None:
+        if self._pending_suggestion is not None:
+            self._dismissed_suggestions.add(self._pending_suggestion[0].lower())
+        self._hide_suggestion()
+
+    def _hide_suggestion(self) -> None:
+        self._pending_suggestion = None
+        self._suggestion_bar.setVisible(False)
 
     # ----- voice -------------------------------------------------------------------------
 
@@ -516,6 +573,7 @@ class ChatPage(QWidget):
             text = self._i18n.t("chat.describe_image")
 
         self._idle_reset_timer.stop()
+        self._hide_suggestion()
         self._error_banner.setVisible(False)
         self._memory_notice.setVisible(False)
         # Clearing must not flash the mascot back to "ready" before it starts thinking.
@@ -644,6 +702,8 @@ class ChatPage(QWidget):
         self.memory_updated.emit()
         self._start_summary_if_needed()
         self.reply_completed.emit(result.content or "")
+        if not result.cancelled:
+            self._offer_suggestion(getattr(result, "suggested_memory", None))
         if (
             bubble is not None
             and not result.cancelled
@@ -897,6 +957,10 @@ class ChatPage(QWidget):
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
+        self._suggestion_accept.setText(t("chat.suggest_accept"))
+        self._suggestion_dismiss.setText(t("chat.suggest_dismiss"))
+        if self._pending_suggestion is not None:
+            self._suggestion_text.setText(t("chat.suggest_memory", text=self._pending_suggestion[0]))
         self._mic_btn.setToolTip(t("voice.mic_tooltip"))
         self._refresh_attach_button()
         self._history_toggle.setToolTip(t("chat.toggle_history"))

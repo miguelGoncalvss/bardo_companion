@@ -203,3 +203,16 @@ def test_resolve_database_path_accepts_directory_or_file() -> None:
     assert resolve_database_path(r"D:\BARDODNB") == Path(r"D:\BARDODNB\bardo.db")
     assert resolve_database_path(r"D:\BARDODNB\bardo.db") == Path(r"D:\BARDODNB\bardo.db")
     assert AppSettings().database_path == r"D:\BARDODNB\bardo.db"
+
+
+def test_suggest_memory_offers_personal_facts_once(tmp_path: Path) -> None:
+    ltm = LongTermMemory(DatabaseManager(db_path=tmp_path / "s.db"))
+    assert ltm.suggest_memory("Prefiro respostas em tópicos. Pode me ajudar com SQL?") == (
+        "Prefiro respostas em tópicos",
+        "preference",
+    )
+    assert ltm.suggest_memory("Tenho alergia a camarão.") == ("Tenho alergia a camarão", "fact")
+    assert ltm.suggest_memory("Você gosta de Python?") is None  # a question, not a fact
+    assert ltm.suggest_memory("Lembre que eu odeio café") is None  # explicit: saved elsewhere
+    ltm.add_memory("Tenho alergia a camarão", category="fact")
+    assert ltm.suggest_memory("tenho alergia a camarão") is None  # already stored

@@ -18,7 +18,7 @@ from core.context import ContextManager
 from core.permissions import ConfirmationCallback
 from core.token_budget import TokenEstimator
 from knowledge.embedder import Embedder
-from memory.long_term import LongTermMemory, MemoryItem
+from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem
 from tools.registry import ToolRegistry, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,8 @@ class GenerationResult:
     recalled_memories: list[MemoryItem] = field(default_factory=list)
     stats: GenerationStats | None = None
     sources: list[Source] = field(default_factory=list)
+    # A personal preference/fact from the user's message Bardo offers to remember.
+    suggested_memory: tuple[str, MemoryCategory] | None = None
 
 
 def sources_from_tools(results: list[ToolResult]) -> list[Source]:
@@ -197,7 +199,12 @@ class BardoAssistant:
         recalled_memories: list[MemoryItem] = []
         extra_instructions: list[str] = []
 
+        suggested_memory: tuple[str, MemoryCategory] | None = None
         if self._long_term is not None and self._enable_long_term_memory:
+            try:
+                suggested_memory = self._long_term.suggest_memory(cleaned)
+            except Exception as exc:
+                logger.warning("Memory suggestion failed: %s", exc)
             explicit = self._long_term.detect_explicit_memory_request(cleaned)
             if explicit is not None:
                 mem_content, mem_category = explicit
@@ -447,4 +454,5 @@ class BardoAssistant:
             saved_memories=saved_memories,
             recalled_memories=recalled_memories,
             stats=stats,
+            suggested_memory=suggested_memory,
         )

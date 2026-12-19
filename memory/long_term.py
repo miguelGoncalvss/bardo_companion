@@ -77,6 +77,21 @@ _PREFERENCE_HINTS = re.compile(
     re.IGNORECASE,
 )
 
+# Personal statements worth offering to remember (not explicit "remember that…" requests).
+_SUGGEST_PREFERENCE = re.compile(
+    r"\b(prefiro|gosto\s+(?:muito\s+)?de|n[aã]o\s+gosto\s+de|odeio|adoro|"
+    r"meu\s+\w+\s+favorit[oa]|minha\s+\w+\s+favorit[oa]|"
+    r"i\s+prefer|i\s+(?:really\s+)?like|i\s+love|i\s+hate|i\s+don'?t\s+like|my\s+favou?rite)\b",
+    re.IGNORECASE,
+)
+_SUGGEST_FACT = re.compile(
+    r"\b(meu\s+nome\s+[eé]|me\s+chamo|(?:eu\s+)?moro\s+(?:em|no|na)|trabalho\s+(?:com|como|na|no)|"
+    r"sou\s+(?:al[eé]rgic[oa]|desenvolvedor[a]?|programador[a]?|estudante|professor[a]?|vegetarian[oa]|vegan[oa])|"
+    r"tenho\s+alergia|meu\s+anivers[aá]rio|"
+    r"my\s+name\s+is|i\s+live\s+in|i\s+work\s+(?:as|at|with)|i'?m\s+allergic|my\s+birthday)\b",
+    re.IGNORECASE,
+)
+
 _STOPWORDS = {
     # PT
     "a", "o", "os", "as", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas",
@@ -350,6 +365,35 @@ class LongTermMemory:
                     "preference" if _PREFERENCE_HINTS.search(extracted) else "explicit"
                 )
                 return extracted, category
+        return None
+
+    def suggest_memory(self, user_text: str) -> tuple[str, MemoryCategory] | None:
+        """A personal preference/fact in an ordinary message, worth offering to remember.
+
+        Returns (sentence, category) or None: questions, explicit "remember that…"
+        requests (saved automatically elsewhere) and already stored facts are skipped.
+        """
+        text = " ".join(user_text.split())
+        if not text or self.detect_explicit_memory_request(text) is not None:
+            return None
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+            candidate = sentence.strip().strip(" \"'“”")
+            if len(candidate) < 8 or candidate.endswith("?") or len(candidate) > 220:
+                continue
+            category: MemoryCategory | None = None
+            if _SUGGEST_PREFERENCE.search(candidate):
+                category = "preference"
+            elif _SUGGEST_FACT.search(candidate):
+                category = "fact"
+            if category is None:
+                continue
+            normalized = _normalize_text(candidate.rstrip(".!"))
+            with self._db.session() as session:
+                exists = session.scalar(
+                    select(LongTermMemoryRecord.id).where(LongTermMemoryRecord.normalized_content == normalized)
+                )
+            if exists is None:
+                return candidate.rstrip(".!"), category
         return None
 
     @staticmethod
