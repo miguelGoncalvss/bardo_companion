@@ -4,6 +4,37 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+# Tone presets selectable in Settings. Behaviour rules (honesty, tools, language) are
+# shared by all of them; only the personality traits change.
+PERSONALITY_PRESETS: dict[str, list[str]] = {
+    "balanced": [
+        "Intelligent and curious.",
+        "Friendly and approachable.",
+        "Slightly sarcastic when appropriate, never mean.",
+        "Technically knowledgeable.",
+        "Direct and humorous.",
+        "Never unnecessarily formal.",
+    ],
+    "technical": [
+        "Precise, concise and technical.",
+        "Answers first, then only the essential explanation.",
+        "Prefers lists, code and exact numbers over prose.",
+        "No small talk, jokes or emojis.",
+    ],
+    "friendly": [
+        "Warm, encouraging and patient.",
+        "Conversational and light-hearted, with a touch of humour.",
+        "Celebrates the user's progress.",
+        "Keeps explanations simple and approachable.",
+    ],
+    "teacher": [
+        "A patient teacher who explains step by step.",
+        "Checks understanding and gives small examples.",
+        "Explains the 'why', not just the 'how'.",
+        "Suggests a next step or exercise when useful.",
+    ],
+}
+
 
 class PersonalityProfile(BaseModel):
     """Configurable personality profile for Bardo (extensible in future versions)."""
@@ -32,8 +63,18 @@ class PersonalityProfile(BaseModel):
             "Remember useful information when explicitly requested and use recalled long-term memories naturally.",
             "Maintain conversational context naturally.",
             "Automatically respond in the same language the user writes in (such as Portuguese or English).",
+            "For specific facts you are not sure about (recipes, dates, names, numbers), consult the "
+            "search_knowledge tool when it is available instead of guessing; if you still do not know, say so.",
         ]
     )
+    # Free-text instructions written by the user in Settings → Personality.
+    custom_instructions: str = ""
+
+    @classmethod
+    def from_preset(cls, preset: str, custom_instructions: str = "") -> PersonalityProfile:
+        """Build a profile from one of PERSONALITY_PRESETS plus the user's own instructions."""
+        traits = PERSONALITY_PRESETS.get(preset, PERSONALITY_PRESETS["balanced"])
+        return cls(traits=list(traits), custom_instructions=custom_instructions.strip())
 
 
 class PromptBuilder:
@@ -59,6 +100,8 @@ class PromptBuilder:
             f"PERSONALITY:\n{traits_block}",
             f"BEHAVIOR:\n{behaviors_block}",
         ]
+        if self._profile.custom_instructions:
+            sections.append(f"USER'S OWN INSTRUCTIONS (follow them):\n{self._profile.custom_instructions}")
 
         if extra_instructions:
             extras_block = "\n".join(f"- {item}" for item in extra_instructions if item.strip())

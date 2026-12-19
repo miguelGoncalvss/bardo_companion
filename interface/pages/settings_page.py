@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QSpinBox,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.model_manager import ModelManager
+from ai.prompts import PERSONALITY_PRESETS
 from ai.schemas import HealthStatus
 from config.settings import AppSettings
 from core.orchestrator import BardoOrchestrator
@@ -66,6 +68,27 @@ class SettingsPage(QWidget):
         self._auto_scroll_check = QCheckBox(general_card)
         general_form.addRow("", self._auto_scroll_check)
         layout.addWidget(general_card)
+
+        # Personality section
+        self._sec_personality = section_title(self, layout)
+        personality_card = QFrame(self)
+        personality_card.setObjectName("Card")
+        personality_form = self._make_form(personality_card)
+        self._preset_label = QLabel(personality_card)
+        self._preset_combo = QComboBox(personality_card)
+        for preset in PERSONALITY_PRESETS:
+            self._preset_combo.addItem(preset, userData=preset)
+        self._preset_combo.currentIndexChanged.connect(self._update_preset_hint)
+        personality_form.addRow(self._preset_label, self._preset_combo)
+        self._preset_hint = QLabel(personality_card)
+        self._preset_hint.setObjectName("SectionHint")
+        self._preset_hint.setWordWrap(True)
+        personality_form.addRow("", self._preset_hint)
+        self._instructions_label = QLabel(personality_card)
+        self._instructions_edit = QPlainTextEdit(personality_card)
+        self._instructions_edit.setFixedHeight(84)
+        personality_form.addRow(self._instructions_label, self._instructions_edit)
+        layout.addWidget(personality_card)
 
         # AI Engine section
         self._sec_ai = section_title(self, layout)
@@ -186,11 +209,11 @@ class SettingsPage(QWidget):
 
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
-        self._forms = [general_form, ai_form, inf_form]
+        self._forms = [general_form, personality_form, ai_form, inf_form]
         self._field_labels = [
             self._lang_label, self._url_label, self._model_label, self._temp_label,
             self._ctx_label, self._recalled_label, self._db_path_label, self._timeout_label,
-            self._window_label, self._keep_label,
+            self._window_label, self._keep_label, self._preset_label, self._instructions_label,
         ]
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
@@ -202,6 +225,10 @@ class SettingsPage(QWidget):
 
         self.load_from_orchestrator()
         self.retranslate()
+
+    def _update_preset_hint(self) -> None:
+        preset = self._preset_combo.currentData() or "balanced"
+        self._preset_hint.setText(self._i18n.t(f"settings.personality.{preset}_hint"))
 
     # Below this page width labels move above their fields.
     STACK_FORMS_BELOW = 720
@@ -237,6 +264,9 @@ class SettingsPage(QWidget):
             self._lang_combo.setCurrentIndex(lang_idx)
 
         self._auto_scroll_check.setChecked(settings.auto_scroll)
+        preset_index = self._preset_combo.findData(settings.personality_preset)
+        self._preset_combo.setCurrentIndex(max(0, preset_index))
+        self._instructions_edit.setPlainText(settings.personality_instructions)
         self._url_input.setText(settings.ollama_base_url)
         self._populate_models(
             self._orchestrator.model_manager.installed_model_names,
@@ -321,6 +351,8 @@ class SettingsPage(QWidget):
                 context_window=int(self._window_combo.currentData()),
                 keep_alive_minutes=int(self._keep_spin.value()),
                 auto_scroll=self._auto_scroll_check.isChecked(),
+                personality_preset=self._preset_combo.currentData() or "balanced",
+                personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                 ),
             })
         except Exception as exc:
@@ -345,6 +377,14 @@ class SettingsPage(QWidget):
         self._title.setText(self._i18n.t("settings.title"))
         self._subtitle.setText(self._i18n.t("settings.subtitle"))
         self._sec_general.setText(self._i18n.t("settings.section.general"))
+        self._sec_personality.setText(self._i18n.t("settings.section.personality"))
+        self._preset_label.setText(self._i18n.t("settings.personality.preset"))
+        self._instructions_label.setText(self._i18n.t("settings.personality.instructions"))
+        self._instructions_edit.setPlaceholderText(self._i18n.t("settings.personality.instructions_placeholder"))
+        for index in range(self._preset_combo.count()):
+            preset = self._preset_combo.itemData(index)
+            self._preset_combo.setItemText(index, self._i18n.t(f"settings.personality.{preset}"))
+        self._update_preset_hint()
         self._sec_ai.setText(self._i18n.t("settings.section.ai"))
         self._sec_inference.setText(self._i18n.t("settings.section.inference"))
 

@@ -112,6 +112,9 @@ class AppSettings(BaseModel):
     knowledge_directories: list[str] = Field(default_factory=list)
     # The only tool that sends data off the machine; stays off until switched on.
     web_search_enabled: bool = Field(default=False)
+    # Tone preset (see ai/prompts.PERSONALITY_PRESETS) and the user's own instructions.
+    personality_preset: str = Field(default="balanced")
+    personality_instructions: str = Field(default="", max_length=1500)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

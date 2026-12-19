@@ -200,3 +200,15 @@ def test_assistant_stats_fall_back_to_chunk_count(tmp_path: Path) -> None:
     assert result.stats is not None
     assert result.stats.output_tokens == 3
     assert result.stats.prompt_tokens is None
+
+
+def test_personality_presets_and_custom_instructions_shape_the_prompt() -> None:
+    from ai.prompts import PERSONALITY_PRESETS, PersonalityProfile
+
+    technical = PromptBuilder(PersonalityProfile.from_preset("technical", "Me chame de Miguel.")).build_system_prompt()
+    assert "Precise, concise and technical." in technical
+    assert "slightly sarcastic" not in technical.lower()
+    assert "Me chame de Miguel." in technical
+    assert "search_knowledge" in technical  # shared behaviour survives every preset
+    unknown = PromptBuilder(PersonalityProfile.from_preset("does-not-exist")).build_system_prompt()
+    assert PERSONALITY_PRESETS["balanced"][0] in unknown

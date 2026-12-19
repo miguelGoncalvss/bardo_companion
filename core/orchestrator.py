@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ai.model_manager import ModelManager
 from ai.ollama_client import OllamaClient
-from ai.prompts import PromptBuilder
+from ai.prompts import PersonalityProfile, PromptBuilder
 from ai.schemas import ChatOptions, HealthStatus
 from config.settings import (
     AppSettings,
@@ -102,7 +102,9 @@ class BardoOrchestrator:
             client=self.client,
             active_model=self.settings.default_model,
         )
-        self.prompt_builder = PromptBuilder()
+        self.prompt_builder = PromptBuilder(
+            PersonalityProfile.from_preset(self.settings.personality_preset, self.settings.personality_instructions)
+        )
         self.assistant = BardoAssistant(
             client=self.client,
             model_manager=self.model_manager,
@@ -287,6 +289,9 @@ class BardoOrchestrator:
         self.permissions.set_authorized_directories(new_settings.authorized_directories)
         self.permissions.set_allowed_applications(new_settings.allowed_applications)
         self.permissions.set_disabled_tools(self._effective_disabled_tools(new_settings))
+        self.prompt_builder.set_profile(
+            PersonalityProfile.from_preset(new_settings.personality_preset, new_settings.personality_instructions)
+        )
         self._configure_embedder()
         self.activity_log.record("home.activity.settings_saved", BardoState.SUCCESS)
 
