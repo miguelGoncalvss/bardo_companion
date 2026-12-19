@@ -16,6 +16,7 @@ from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
+from interface.pages.knowledge_page import KnowledgePage
 from interface.pages.memory_page import MemoryPage
 from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
@@ -32,8 +33,9 @@ class MainWindow(QMainWindow):
     PAGE_HOME = 0
     PAGE_CHAT = 1
     PAGE_MEMORY = 2
-    PAGE_TOOLS = 3
-    PAGE_SETTINGS = 4
+    PAGE_KNOWLEDGE = 3
+    PAGE_TOOLS = 4
+    PAGE_SETTINGS = 5
 
     def __init__(
         self,
@@ -67,12 +69,14 @@ class MainWindow(QMainWindow):
         self._home_page = HomePage(self._orchestrator, parent=self._stack)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
         self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
+        self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
         self._tools_page = ToolsPage(self._orchestrator, parent=self._stack)
         self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
 
         self._stack.addWidget(self._home_page)
         self._stack.addWidget(self._chat_page)
         self._stack.addWidget(self._memory_page)
+        self._stack.addWidget(self._knowledge_page)
         self._stack.addWidget(self._tools_page)
         self._stack.addWidget(self._settings_page)
         root_layout.addWidget(self._stack, stretch=1)
@@ -112,6 +116,8 @@ class MainWindow(QMainWindow):
         self._sidebar.set_active_index(index)
         if index == self.PAGE_MEMORY:
             self._memory_page.refresh_memories()
+        elif index == self.PAGE_KNOWLEDGE:
+            self._knowledge_page.refresh()
         elif index == self.PAGE_TOOLS:
             self._tools_page.refresh_view()
 
@@ -143,6 +149,7 @@ class MainWindow(QMainWindow):
         self._home_page.retranslate()
         self._chat_page.retranslate()
         self._memory_page.retranslate()
+        self._knowledge_page.retranslate()
         self._tools_page.retranslate()
         self._settings_page.retranslate()
 
@@ -194,6 +201,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._monitor_timer.stop()
+        # Indexing writes to the database: stop it before the database is closed.
+        self._knowledge_page.shutdown_worker(5000)
         # Close client and cancel active streams first so blocked sockets unblock promptly.
         self._orchestrator.shutdown()
         self._chat_page.shutdown_worker(3000)

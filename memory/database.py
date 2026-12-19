@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, create_engine, event
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
@@ -131,6 +131,57 @@ class ToolAuditRecord(Base):
     timestamp: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, index=True, nullable=False
     )
+
+
+class KnowledgeDocumentRecord(Base):
+    """A file indexed into the local knowledge base (v0.5)."""
+
+    __tablename__ = "kb_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    path: Mapped[str] = mapped_column(Text, unique=True, index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mtime: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    chunks: Mapped[list[KnowledgeChunkRecord]] = relationship(
+        "KnowledgeChunkRecord",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="KnowledgeChunkRecord.ordinal.asc()",
+    )
+
+
+class KnowledgeChunkRecord(Base):
+    """One searchable passage of an indexed document, with its embedding."""
+
+    __tablename__ = "kb_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("kb_documents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    # float32 vector bytes (array('f').tobytes()); None until embedded.
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+    document: Mapped[KnowledgeDocumentRecord] = relationship("KnowledgeDocumentRecord", back_populates="chunks")
+
+
+class MessageEmbeddingRecord(Base):
+    """Embedding of a stored chat message, for searching past conversations."""
+
+    __tablename__ = "message_embeddings"
+
+    message_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
 class DatabaseManager:

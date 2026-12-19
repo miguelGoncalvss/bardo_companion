@@ -63,7 +63,7 @@ def test_main_window_launches_switches_pages_and_languages(tmp_path: Path) -> No
     assert orchestrator.long_term.count_memories() == 1
 
     # Exercise all 5 navigation pages
-    for idx in range(5):
+    for idx in range(window._stack.count()):
         window._switch_page(idx)
         assert window._stack.currentIndex() == idx
 

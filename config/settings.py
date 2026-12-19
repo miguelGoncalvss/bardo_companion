@@ -108,6 +108,10 @@ class AppSettings(BaseModel):
     # Local embedding model (runs on the CPU) for meaning-based memory and document search.
     embedding_model: str = Field(default="nomic-embed-text")
     semantic_search: bool = Field(default=True)
+    # Folders indexed into the local knowledge base (their files are read and embedded).
+    knowledge_directories: list[str] = Field(default_factory=list)
+    # The only tool that sends data off the machine; stays off until switched on.
+    web_search_enabled: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

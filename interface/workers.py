@@ -40,6 +40,30 @@ class HealthCheckWorker(QThread):
         self.completed.emit(status)
 
 
+class KnowledgeIndexWorker(QThread):
+    """Indexes the knowledge folders off the UI thread, with progress and cancellation."""
+
+    progress = Signal(int, int, str)  # done, total, file name
+    completed = Signal(object)  # IndexReport
+    failed = Signal(str)
+
+    def __init__(self, index_function, parent=None) -> None:
+        super().__init__(parent)
+        self._index = index_function
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        try:
+            report = self._index(progress=self.progress.emit, cancel=self._cancel)
+            self.completed.emit(report)
+        except Exception as exc:
+            logger.exception("Knowledge indexing failed: %s", exc)
+            self.failed.emit(str(exc))
+
+
 class SummaryWorker(QThread):
     """Refreshes the conversation summary in the background after a reply."""
 

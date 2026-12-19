@@ -27,6 +27,7 @@ _PERM_TONE: dict[PermissionLevel, str] = {
     PermissionLevel.SAFE_READ: "success",
     PermissionLevel.FS_READ: "info",
     PermissionLevel.SENSITIVE_ACTION: "warning",
+    PermissionLevel.NETWORK: "danger",
 }
 
 _AUDIT_TONE: dict[str, str] = {

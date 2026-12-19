@@ -22,6 +22,7 @@ from core.events import ActivityLog
 from core.permissions import PermissionManager
 from core.states import BardoState
 from knowledge.embedder import Embedder
+from knowledge.knowledge_base import IndexReport, KnowledgeBase
 from localization.i18n import TranslationManager
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
@@ -31,6 +32,8 @@ from monitoring.system_monitor import SystemMonitor
 from tools.registry import ToolRegistry, create_default_tool_registry
 
 logger = logging.getLogger(__name__)
+
+WEB_SEARCH_TOOL = "web_search"
 
 StateListener = Callable[[BardoState], None]
 
@@ -79,12 +82,14 @@ class BardoOrchestrator:
             db=self.db,
             authorized_directories=self.settings.authorized_directories,
             allowed_applications=self.settings.allowed_applications,
-            disabled_tools=self.settings.disabled_tools,
+            disabled_tools=self._effective_disabled_tools(self.settings),
             tools_enabled=self.settings.enable_tools,
         )
+        self.knowledge = KnowledgeBase(self.db)
         self.tool_registry: ToolRegistry = create_default_tool_registry(
             permissions=self.permissions,
             system_monitor=self.system_monitor,
+            knowledge_base=self.knowledge,
         )
 
         self.client = client or OllamaClient(
@@ -193,7 +198,8 @@ class BardoOrchestrator:
                 "enable_tools": self.permissions.tools_enabled,
                 "authorized_directories": [str(p) for p in self.permissions.authorized_directories],
                 "allowed_applications": dict(self.permissions.allowed_applications),
-                "disabled_tools": sorted(self.permissions.disabled_tools),
+                "disabled_tools": sorted(self.permissions.disabled_tools - {WEB_SEARCH_TOOL}),
+                "web_search_enabled": WEB_SEARCH_TOOL not in self.permissions.disabled_tools,
             }
         )
         self.settings_store.save(self.settings)
@@ -230,6 +236,33 @@ class BardoOrchestrator:
         else:
             self.embedder = None
         self.assistant.set_embedder(self.embedder)
+        self.knowledge.set_embedder(self.embedder)
+
+    @staticmethod
+    def _effective_disabled_tools(settings: AppSettings) -> list[str]:
+        """Web search is off unless explicitly enabled, whatever disabled_tools says."""
+        disabled = set(settings.disabled_tools)
+        if not settings.web_search_enabled:
+            disabled.add(WEB_SEARCH_TOOL)
+        return sorted(disabled)
+
+    # ----- knowledge base ----------------------------------------------------
+
+    def set_knowledge_directories(self, directories: list[str]) -> None:
+        cleaned = sorted({str(Path(d).expanduser()) for d in directories if d.strip()})
+        self.settings = self.settings.model_copy(update={"knowledge_directories": cleaned})
+        self.settings_store.save(self.settings)
+
+    def index_knowledge(self, progress=None, cancel=None) -> IndexReport:
+        """(Re)index the knowledge folders; safe to call from a worker thread."""
+        report = self.knowledge.index(self.settings.knowledge_directories, progress=progress, cancel=cancel)
+        self.activity_log.record(
+            "home.activity.knowledge_indexed",
+            BardoState.SUCCESS if not report.failed else BardoState.ERROR,
+            indexed=report.indexed,
+            removed=report.removed,
+        )
+        return report
 
     def apply_settings(self, new_settings: AppSettings) -> None:
         """Validate, persist, and propagate updated application settings."""
@@ -251,7 +284,7 @@ class BardoOrchestrator:
         self.permissions.set_tools_enabled(new_settings.enable_tools)
         self.permissions.set_authorized_directories(new_settings.authorized_directories)
         self.permissions.set_allowed_applications(new_settings.allowed_applications)
-        self.permissions.set_disabled_tools(new_settings.disabled_tools)
+        self.permissions.set_disabled_tools(self._effective_disabled_tools(new_settings))
         self._configure_embedder()
         self.activity_log.record("home.activity.settings_saved", BardoState.SUCCESS)
 

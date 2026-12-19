@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -17,6 +17,9 @@ from core.permissions import (
     ToolConfirmationRequest,
 )
 from monitoring.system_monitor import SystemMonitor
+
+if TYPE_CHECKING:
+    from knowledge.knowledge_base import KnowledgeBase
 
 logger = logging.getLogger(__name__)
 
@@ -268,8 +271,9 @@ class ToolRegistry:
 def create_default_tool_registry(
     permissions: PermissionManager,
     system_monitor: SystemMonitor | None = None,
+    knowledge_base: KnowledgeBase | None = None,
 ) -> ToolRegistry:
-    """Build and populate the default Bardo v0.3 tool registry."""
+    """Build and populate the default Bardo tool registry."""
     from tools.app_launcher import OpenApplicationTool
     from tools.file_search import FileSearchTool
     from tools.storage_analyzer import StorageAnalyzerTool
@@ -280,4 +284,14 @@ def create_default_tool_registry(
     registry.register(FileSearchTool())
     registry.register(OpenApplicationTool())
     registry.register(StorageAnalyzerTool())
+    if knowledge_base is not None:
+        from tools.knowledge_search import ConversationSearchTool, KnowledgeSearchTool
+
+        registry.register(KnowledgeSearchTool(knowledge_base))
+        registry.register(ConversationSearchTool(knowledge_base))
+    from tools.process_list import ProcessListTool
+    from tools.web_search import WebSearchTool
+
+    registry.register(ProcessListTool())
+    registry.register(WebSearchTool())
     return registry

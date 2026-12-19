@@ -56,6 +56,8 @@ class PermissionLevel(str, Enum):
     SAFE_READ = "safe_read"
     FS_READ = "fs_read"
     SENSITIVE_ACTION = "sensitive_action"
+    # Sends data off the machine (e.g. a web search query). Off by default.
+    NETWORK = "network"
 
 
 @dataclass(frozen=True)
