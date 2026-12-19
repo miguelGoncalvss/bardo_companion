@@ -11,7 +11,7 @@ from core.states import BardoState
 from interface.components.icons import icon_size, make_icon
 from interface.components.mascot import mascot_pixmap
 from interface.components.status_indicator import StatusIndicator
-from interface.styles.theme import PALETTE, repolish
+from interface.styles.theme import PALETTE, px, repolish
 from localization.i18n import TranslationManager
 
 
@@ -74,7 +74,7 @@ class Sidebar(QFrame):
             btn.setObjectName("NavButton")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setIconSize(icon_size(18))
-            btn.setFixedHeight(36)
+            btn.setFixedHeight(px(36))
             btn.clicked.connect(lambda _checked=False, page_idx=idx: self._on_nav_clicked(page_idx))
             layout.addWidget(btn)
             self._buttons.append(btn)

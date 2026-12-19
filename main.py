@@ -14,6 +14,7 @@ from config.settings import APP_VERSION, SettingsStore, get_default_data_dir, is
 from core.backup import apply_pending_restore
 from core.orchestrator import BardoOrchestrator
 from interface.main_window import MainWindow
+from interface.styles.theme import apply_appearance
 
 
 def configure_logging() -> None:
@@ -56,10 +57,15 @@ def main() -> int:
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
+    # Theme and text size must be chosen before any widget exists.
+    appearance = SettingsStore().load()
+    apply_appearance(appearance.theme, appearance.ui_scale)
     app = QApplication(sys.argv)
     app.setApplicationName("Bardo")
     app.setApplicationVersion(APP_VERSION)
-    app.setFont(QFont("Segoe UI", 10))
+    font = QFont("Segoe UI")
+    font.setPointSizeF(10 * appearance.ui_scale)
+    app.setFont(font)
 
     # A restore chosen in Settings is applied now, before the database is opened.
     store = SettingsStore()

@@ -55,7 +55,7 @@ from interface.components.layout import divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
-from interface.styles.theme import PALETTE, repolish, set_tone
+from interface.styles.theme import PALETTE, px, repolish, scale_css, set_tone
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
 from memory.long_term import MemoryCategory
@@ -222,7 +222,7 @@ class ChatPage(QWidget):
         self._composer_hint = QLabel(self)
         self._composer_hint.setObjectName("MutedText")
         self._composer_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._composer_hint.setStyleSheet("font-size: 11px;")
+        self._composer_hint.setStyleSheet(scale_css("font-size: 11px;"))
         chat_col.addWidget(self._composer_hint)
 
         root_layout.addLayout(chat_col, stretch=1)
@@ -239,7 +239,7 @@ class ChatPage(QWidget):
         self._history_toggle = QPushButton(self)
         self._history_toggle.setObjectName("IconButton")
         self._history_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._history_toggle.setFixedSize(30, 30)
+        self._history_toggle.setFixedSize(px(30), px(30))
         self._history_toggle.setIcon(make_icon("sidebar", PALETTE["text_secondary"], 17))
         self._history_toggle.setIconSize(icon_size(17))
         self._history_toggle.clicked.connect(self._toggle_history)
@@ -247,7 +247,7 @@ class ChatPage(QWidget):
 
         self._title_label = QLabel(self)
         self._title_label.setObjectName("SectionTitle")
-        self._title_label.setStyleSheet("font-size: 15px; padding-top: 0px;")
+        self._title_label.setStyleSheet(scale_css("font-size: 15px; padding-top: 0px;"))
         bar.addWidget(self._title_label)
         self._model_badge = QLabel(self)
         self._model_badge.setObjectName("Badge")
@@ -463,7 +463,7 @@ class ChatPage(QWidget):
         self._mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._mic_btn.setIcon(make_icon("mic", PALETTE["text_secondary"], 17))
         self._mic_btn.setIconSize(icon_size(17))
-        self._mic_btn.setFixedSize(30, 30)
+        self._mic_btn.setFixedSize(px(30), px(30))
         self._mic_btn.pressed.connect(self._on_mic_pressed)
         self._mic_btn.released.connect(self._on_mic_released)
         self._mic_btn.setVisible(self._recorder is not None)

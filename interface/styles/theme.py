@@ -7,13 +7,14 @@ A calm, neutral dark theme with a single accent colour. Components pick styles v
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtWidgets import QWidget
 
 _ASSETS = (Path(__file__).resolve().parent / "assets").as_posix()
 
-PALETTE = {
+DARK_PALETTE = {
     # Surfaces (darkest → lightest)
     "bg_app": "#0E1015",
     "bg_sidebar": "#0A0C10",
@@ -44,6 +45,10 @@ PALETTE = {
     "violet": "#A78BFA",
 }
 
+# The active palette. Modules import this dict object; apply_appearance() swaps its
+# contents in place at start-up, so everything built afterwards uses the chosen theme.
+PALETTE: dict[str, str] = dict(DARK_PALETTE)
+
 # Semantic colours used by painted widgets (status orb, activity dots, progress).
 STATE_COLORS = {
     "idle": PALETTE["accent"],
@@ -55,6 +60,48 @@ STATE_COLORS = {
 
 FONT_FAMILY = '"Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", sans-serif'
 MONO_FAMILY = '"Cascadia Code", "JetBrains Mono", Consolas, monospace'
+
+
+# ----- appearance: theme + text size --------------------------------------------------
+
+UI_SCALE = 1.0
+CURRENT_THEME = "dark"
+UI_SCALES = (0.9, 1.0, 1.1, 1.25)
+
+
+def _palettes() -> dict[str, dict[str, str]]:
+    return {"dark": DARK_PALETTE, "light": globals().get("LIGHT_PALETTE", DARK_PALETTE)}
+
+
+def apply_appearance(theme: str = "dark", scale: float = 1.0) -> None:
+    """Choose theme and text size. Call before any widget is created (applies at start-up)."""
+    global UI_SCALE, CURRENT_THEME
+    CURRENT_THEME = theme if theme in _palettes() else "dark"
+    UI_SCALE = min(UI_SCALES, key=lambda value: abs(value - scale))
+    PALETTE.clear()
+    PALETTE.update(_palettes()[CURRENT_THEME])
+    STATE_COLORS.update(
+        idle=PALETTE["accent"],
+        thinking=PALETTE["violet"],
+        executing=PALETTE["warning"],
+        success=PALETTE["success"],
+        error=PALETTE["danger"],
+    )
+
+
+def px(value: float) -> int:
+    """A size in pixels scaled with the text size (for fixed heights next to text)."""
+    return round(value * UI_SCALE)
+
+
+_FONT_SIZE = re.compile(r"font-size:\s*([\d.]+)px")
+
+
+def scale_css(css: str) -> str:
+    """Scale every ``font-size: Npx`` in a stylesheet by the chosen text size."""
+    if UI_SCALE == 1.0:
+        return css
+    return _FONT_SIZE.sub(lambda m: f"font-size: {float(m.group(1)) * UI_SCALE:.1f}px", css)
 
 
 def repolish(widget: QWidget) -> None:
@@ -75,7 +122,7 @@ def build_stylesheet() -> str:
     """Return the global Qt stylesheet."""
     p = PALETTE
     a = _ASSETS
-    return f"""
+    return scale_css(f"""
     /* ---------- Base ---------- */
     QMainWindow, QWidget#RootWindow {{
         background-color: {p['bg_app']};
@@ -720,4 +767,4 @@ def build_stylesheet() -> str:
         height: 0px;
     }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
-    """
+    """)

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from core.states import BardoState
 from interface.components.mascot import MascotWidget
-from interface.styles.theme import PALETTE, STATE_COLORS
+from interface.styles.theme import PALETTE, STATE_COLORS, scale_css
 from localization.i18n import TranslationManager
 
 _STATE_COLORS: dict[BardoState, str] = {
@@ -134,7 +134,7 @@ class StatusIndicator(QWidget):
         text_box.addWidget(self._title_label)
 
         self._desc_label = QLabel(self)
-        self._desc_label.setStyleSheet(f"font-size: 11.5px; color: {PALETTE['text_muted']};")
+        self._desc_label.setStyleSheet(scale_css(f"font-size: 11.5px; color: {PALETTE['text_muted']};"))
         self._desc_label.setVisible(show_description)
         text_box.addWidget(self._desc_label)
 
@@ -158,7 +158,7 @@ class StatusIndicator(QWidget):
         if self._mood is None:
             self._orb.set_state(state)
         self._title_label.setStyleSheet(
-            f"font-size: 12.5px; font-weight: 600; color: {PALETTE['text_primary']};"
+            scale_css(f"font-size: 12.5px; font-weight: 600; color: {PALETTE['text_primary']};")
         )
         self._restart_sleep_timer()
         self.retranslate()

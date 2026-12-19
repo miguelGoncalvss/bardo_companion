@@ -15,7 +15,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
 
-from interface.styles.theme import PALETTE
+from interface.styles.theme import PALETTE, scale_css
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class MarkdownRenderer:
             return ""
 
         body_html = self._md.render(markdown_text)
-        return (
+        return scale_css(
             "<html><head><style>"
             f"body {{ color: {_P['text_primary']}; font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif; "
             "font-size: 13.5px; margin: 0; padding: 0; }"

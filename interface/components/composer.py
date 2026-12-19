@@ -10,7 +10,7 @@ from interface.attachments import is_image_file
 from interface.components.file_chip import FileChip
 from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
-from interface.styles.theme import PALETTE, repolish
+from interface.styles.theme import PALETTE, px, repolish
 
 
 class ChatInputEdit(QPlainTextEdit):
@@ -23,7 +23,7 @@ class ChatInputEdit(QPlainTextEdit):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("ComposerInput")
-        self.setFixedHeight(48)
+        self.setFixedHeight(px(48))
         self.setTabChangesFocus(True)
 
     def focusInEvent(self, event) -> None:
@@ -97,7 +97,7 @@ class Composer(QFrame):
         self.think_button.setCheckable(True)
         self.think_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.think_button.setIconSize(icon_size(15))
-        self.think_button.setFixedHeight(28)
+        self.think_button.setFixedHeight(px(28))
         bar.addWidget(self.think_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         self.attach_button = QPushButton(self)
@@ -105,7 +105,7 @@ class Composer(QFrame):
         self.attach_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.attach_button.setIcon(make_icon("image", PALETTE["text_secondary"], 17))
         self.attach_button.setIconSize(icon_size(17))
-        self.attach_button.setFixedSize(30, 30)
+        self.attach_button.setFixedSize(px(30), px(30))
         self.attach_button.clicked.connect(self.attach_requested.emit)
         bar.addWidget(self.attach_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
@@ -117,7 +117,7 @@ class Composer(QFrame):
         self.send_button = QPushButton(self)
         self.send_button.setObjectName("SendButton")
         self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.send_button.setFixedSize(36, 36)
+        self.send_button.setFixedSize(px(36), px(36))
         self.send_button.setIcon(make_icon("send", "#FFFFFF", 18, 2.0))
         self.send_button.setIconSize(icon_size(18))
         self.send_button.clicked.connect(self.submit_requested.emit)
@@ -126,7 +126,7 @@ class Composer(QFrame):
         self.stop_button = QPushButton(self)
         self.stop_button.setObjectName("StopButton")
         self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_button.setFixedSize(36, 36)
+        self.stop_button.setFixedSize(px(36), px(36))
         self.stop_button.setIcon(make_icon("stop", PALETTE["text_primary"], 18))
         self.stop_button.setIconSize(icon_size(18))
         self.stop_button.setVisible(False)

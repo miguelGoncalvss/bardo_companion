@@ -144,6 +144,9 @@ class AppSettings(BaseModel):
     auto_speak_replies: bool = Field(default=False)
     # Folder where save_note writes Markdown notes (also part of the knowledge base).
     notes_directory: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "Bardo Notas"))
+    # Appearance (applied at start-up): "dark" | "light", and text size 0.9–1.25.
+    theme: str = Field(default="dark")
+    ui_scale: float = Field(default=1.0, ge=0.8, le=1.5)
     # The first-run assistant is shown once, only if Ollama or a model is missing.
     first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).

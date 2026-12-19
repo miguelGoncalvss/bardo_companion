@@ -23,7 +23,7 @@ from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import PageHeader, ResponsiveGrid, divider, scroll_page, section_title
 from interface.components.metric_card import MetricCard
 from interface.components.status_indicator import state_color
-from interface.styles.theme import PALETTE, repolish
+from interface.styles.theme import PALETTE, px, repolish
 from monitoring.alerts import Alert
 from monitoring.gpu_monitor import GpuSnapshot
 from monitoring.system_monitor import SystemSnapshot
@@ -128,7 +128,7 @@ class HomePage(QWidget):
         self._quick_btn = QPushButton(quick_card)
         self._quick_btn.setObjectName("SendButton")
         self._quick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._quick_btn.setFixedSize(34, 34)
+        self._quick_btn.setFixedSize(px(34), px(34))
         self._quick_btn.setIcon(make_icon("send", "#FFFFFF", 18, 2.0))
         self._quick_btn.setIconSize(icon_size(18))
         self._quick_btn.clicked.connect(self._submit_quick_command)

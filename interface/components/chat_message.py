@@ -25,7 +25,7 @@ from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
-from interface.styles.theme import PALETTE
+from interface.styles.theme import PALETTE, px
 
 
 class _AutoHeightTextBrowser(QTextBrowser):
@@ -71,7 +71,7 @@ def _action_button(icon: str, parent: QWidget, size: int = 26) -> QPushButton:
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setIcon(make_icon(icon, PALETTE["text_muted"], 15))
     button.setIconSize(icon_size(15))
-    button.setFixedSize(size, size)
+    button.setFixedSize(px(size), px(size))
     return button
 
 

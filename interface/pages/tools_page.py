@@ -21,7 +21,7 @@ from core.orchestrator import BardoOrchestrator
 from core.permissions import PermissionLevel, ToolAuditEntry
 from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
-from interface.styles.theme import PALETTE, set_tone
+from interface.styles.theme import PALETTE, scale_css, set_tone
 
 _PERM_TONE: dict[PermissionLevel, str] = {
     PermissionLevel.SAFE_READ: "success",
@@ -67,7 +67,9 @@ class ToolsPage(QWidget):
         shield_icon.setPixmap(icon_pixmap("shield", PALETTE["success_text"], 18))
         sec_head.addWidget(shield_icon)
         self._sec_title = QLabel(sec_card)
-        self._sec_title.setStyleSheet(f"font-size: 13.5px; font-weight: 600; color: {PALETTE['success_text']};")
+        self._sec_title.setStyleSheet(
+            scale_css(f"font-size: 13.5px; font-weight: 600; color: {PALETTE['success_text']};")
+        )
         sec_head.addWidget(self._sec_title, stretch=1)
         sec_layout.addLayout(sec_head)
 
@@ -97,8 +99,10 @@ class ToolsPage(QWidget):
             info_box.setSpacing(3)
             name_lbl = QLabel(tool.name, t_card)
             name_lbl.setStyleSheet(
-                f"font-family: Consolas, 'Cascadia Code', monospace; "
-                f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
+                scale_css(
+                    f"font-family: Consolas, 'Cascadia Code', monospace; "
+                    f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
+                )
             )
             desc_lbl = QLabel(t_card)
             desc_lbl.setObjectName("MutedText")
@@ -114,16 +118,12 @@ class ToolsPage(QWidget):
 
             enabled_chk = QCheckBox(t_card)
             enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
-            enabled_chk.toggled.connect(
-                lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked)
-            )
+            enabled_chk.toggled.connect(lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked))
             row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
 
             t_vbox.addLayout(row_layout)
             layout.addWidget(t_card)
-            self._tool_controls.append(
-                (tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level)
-            )
+            self._tool_controls.append((tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level))
 
         # Authorized directories section
         self._sec_dirs = section_title(self, layout)
@@ -281,7 +281,7 @@ class ToolsPage(QWidget):
             r_layout.setContentsMargins(4, 2, 4, 2)
             lbl = QLabel(dir_str, row)
             lbl.setStyleSheet(
-                f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_primary']};"
+                scale_css(f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_primary']};")
             )
             r_layout.addWidget(lbl, stretch=1)
             btn = QPushButton(remove_txt, row)
@@ -299,11 +299,14 @@ class ToolsPage(QWidget):
             r_layout.setContentsMargins(4, 2, 4, 2)
             alias_lbl = QLabel(alias, row)
             alias_lbl.setStyleSheet(
-                f"font-family: Consolas, monospace; font-size: 12.5px; font-weight: 600; color: {PALETTE['accent']};"
+                scale_css(
+                    f"font-family: Consolas, monospace; font-size: 12.5px; font-weight: 600; "
+                    f"color: {PALETTE['accent']};"
+                )
             )
             exe_lbl = QLabel(f"→  {exe}", row)
             exe_lbl.setStyleSheet(
-                f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_secondary']};"
+                scale_css(f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_secondary']};")
             )
             r_layout.addWidget(alias_lbl)
             r_layout.addWidget(exe_lbl, stretch=1)
@@ -336,14 +339,17 @@ class ToolsPage(QWidget):
             top = QHBoxLayout()
             tname = QLabel(entry.tool_name, item_w)
             tname.setStyleSheet(
-                f"font-family: Consolas, monospace; font-weight: 600; color: {PALETTE['accent']}; font-size: 12.5px;"
+                scale_css(
+                    f"font-family: Consolas, monospace; font-weight: 600; color: {PALETTE['accent']}; "
+                    "font-size: 12.5px;"
+                )
             )
             top.addWidget(tname)
 
             args_str = json.dumps(entry.arguments, ensure_ascii=False)
             args_lbl = QLabel(args_str[:90] + ("..." if len(args_str) > 90 else ""), item_w)
             args_lbl.setStyleSheet(
-                f"color: {PALETTE['text_muted']}; font-family: Consolas, monospace; font-size: 11px;"
+                scale_css(f"color: {PALETTE['text_muted']}; font-family: Consolas, monospace; font-size: 11px;")
             )
             top.addWidget(args_lbl, stretch=1)
 
@@ -355,7 +361,7 @@ class ToolsPage(QWidget):
 
             summary_lbl = QLabel(entry.summary, item_w)
             summary_lbl.setWordWrap(True)
-            summary_lbl.setStyleSheet(f"color: {PALETTE['text_primary']}; font-size: 12px;")
+            summary_lbl.setStyleSheet(scale_css(f"color: {PALETTE['text_primary']}; font-size: 12px;"))
             i_layout.addWidget(summary_lbl)
 
             local_dt = entry.timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")

@@ -39,7 +39,7 @@ from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import PageHeader, card, scroll_page, section_title
 from interface.log_viewer import LogViewerDialog
-from interface.styles.theme import PALETTE, set_tone
+from interface.styles.theme import PALETTE, UI_SCALES, px, set_tone
 from interface.workers import VoiceDownloadWorker
 from voice.stt import MODEL_SIZES, stt_available
 from voice.tts import TextToSpeech, tts_available
@@ -57,7 +57,7 @@ class SettingsPage(QWidget):
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
 
-        layout = scroll_page(self, max_width=780)
+        layout = scroll_page(self, max_width=px(780))
 
         self._header = PageHeader(self)
         self._title = self._header.title
@@ -90,6 +90,27 @@ class SettingsPage(QWidget):
         general_form.addRow("", self._notify_check)
         layout.addWidget(general_card)
 
+        # Appearance section (applies on restart: colours and sizes are baked into widgets)
+        self._sec_appearance = section_title(self, layout)
+        appearance_card = QFrame(self)
+        appearance_card.setObjectName("Card")
+        appearance_form = self._make_form(appearance_card)
+        self._theme_label = QLabel(appearance_card)
+        self._theme_combo = QComboBox(appearance_card)
+        for theme in ("dark", "light"):
+            self._theme_combo.addItem(theme, userData=theme)
+        appearance_form.addRow(self._theme_label, self._theme_combo)
+        self._scale_label = QLabel(appearance_card)
+        self._scale_combo = QComboBox(appearance_card)
+        for scale in UI_SCALES:
+            self._scale_combo.addItem(f"{round(scale * 100)}%", userData=scale)
+        appearance_form.addRow(self._scale_label, self._scale_combo)
+        self._appearance_hint = QLabel(appearance_card)
+        self._appearance_hint.setObjectName("SectionHint")
+        self._appearance_hint.setWordWrap(True)
+        appearance_form.addRow("", self._appearance_hint)
+        layout.addWidget(appearance_card)
+
         # Personality section
         self._sec_personality = section_title(self, layout)
         personality_card = QFrame(self)
@@ -107,7 +128,7 @@ class SettingsPage(QWidget):
         personality_form.addRow("", self._preset_hint)
         self._instructions_label = QLabel(personality_card)
         self._instructions_edit = QPlainTextEdit(personality_card)
-        self._instructions_edit.setFixedHeight(84)
+        self._instructions_edit.setFixedHeight(px(84))
         personality_form.addRow(self._instructions_label, self._instructions_edit)
         layout.addWidget(personality_card)
 
@@ -293,7 +314,7 @@ class SettingsPage(QWidget):
 
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
-        self._forms = [general_form, personality_form, voice_form, ai_form, inf_form]
+        self._forms = [general_form, appearance_form, personality_form, voice_form, ai_form, inf_form]
         self._field_labels = [
             self._lang_label,
             self._url_label,
@@ -309,12 +330,21 @@ class SettingsPage(QWidget):
             self._instructions_label,
             self._stt_label,
             self._voice_label,
+            self._theme_label,
+            self._scale_label,
         ]
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
             label.setObjectName("FieldLabel")
-            label.setMinimumWidth(240)
-        for hint in (self._lang_hint, self._conn_feedback, self._preset_hint, self._voice_hint, self._voice_status):
+            label.setMinimumWidth(px(240))
+        for hint in (
+            self._lang_hint,
+            self._conn_feedback,
+            self._preset_hint,
+            self._appearance_hint,
+            self._voice_hint,
+            self._voice_status,
+        ):
             hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._lang_combo.setMinimumWidth(260)
 
@@ -431,7 +461,7 @@ class SettingsPage(QWidget):
             form.setRowWrapPolicy(policy)
             form.setVerticalSpacing(10 if stacked else 14)
         for label in self._field_labels:
-            label.setMinimumWidth(0 if stacked else 240)
+            label.setMinimumWidth(0 if stacked else px(240))
 
     @staticmethod
     def _make_form(card_widget: QFrame) -> QFormLayout:
@@ -455,6 +485,9 @@ class SettingsPage(QWidget):
         self._auto_speak_check.setChecked(settings.auto_speak_replies)
         self._auto_send_check.setChecked(settings.auto_send_dictation)
         self._hotkey_check.setChecked(settings.global_hotkey_enabled)
+        self._theme_combo.setCurrentIndex(max(0, self._theme_combo.findData(settings.theme)))
+        scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
+        self._scale_combo.setCurrentIndex(scale_index)
         self._notify_check.setChecked(settings.notify_on_reply)
         preset_index = self._preset_combo.findData(settings.personality_preset)
         self._preset_combo.setCurrentIndex(max(0, preset_index))
@@ -544,6 +577,8 @@ class SettingsPage(QWidget):
                         auto_speak_replies=self._auto_speak_check.isChecked(),
                         auto_send_dictation=self._auto_send_check.isChecked(),
                         global_hotkey_enabled=self._hotkey_check.isChecked(),
+                        theme=self._theme_combo.currentData() or "dark",
+                        ui_scale=float(self._scale_combo.currentData() or 1.0),
                         notify_on_reply=self._notify_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
                         personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
@@ -555,10 +590,22 @@ class SettingsPage(QWidget):
             self._save_feedback.setText(str(exc))
             return
 
+        old = self._orchestrator.settings
+        appearance_changed = (old.theme, old.ui_scale) != (new_settings.theme, new_settings.ui_scale)
         self._orchestrator.apply_settings(new_settings)
         set_tone(self._save_feedback, "success")
         self._save_feedback.setText(self._i18n.t("settings.saved_feedback"))
         self.settings_applied.emit()
+        if appearance_changed:
+            reply = QMessageBox.question(
+                self,
+                self._i18n.t("settings.appearance_restart_title"),
+                self._i18n.t("settings.appearance_restart_body"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self.restart_requested.emit()
 
     def _reset_defaults(self) -> None:
         defaults = AppSettings()
@@ -573,6 +620,12 @@ class SettingsPage(QWidget):
         self._subtitle.setText(self._i18n.t("settings.subtitle"))
         self._sec_general.setText(self._i18n.t("settings.section.general"))
         self._sec_personality.setText(self._i18n.t("settings.section.personality"))
+        self._sec_appearance.setText(self._i18n.t("settings.section.appearance"))
+        self._theme_label.setText(self._i18n.t("settings.theme"))
+        self._scale_label.setText(self._i18n.t("settings.ui_scale"))
+        self._appearance_hint.setText(self._i18n.t("settings.appearance_hint"))
+        for index, theme in enumerate(("dark", "light")):
+            self._theme_combo.setItemText(index, self._i18n.t(f"settings.theme.{theme}"))
         self._sec_voice.setText(self._i18n.t("settings.section.voice"))
         self._sec_data.setText(self._i18n.t("data.section"))
         self._backup_btn.setText(self._i18n.t("data.backup"))

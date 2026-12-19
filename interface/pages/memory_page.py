@@ -27,7 +27,7 @@ from interface.components.layout import (
     section_title,
 )
 from interface.components.metric_card import MetricCard
-from interface.styles.theme import PALETTE, set_tone
+from interface.styles.theme import PALETTE, scale_css, set_tone
 from memory.long_term import MemoryCategory, MemoryItem
 
 
@@ -230,15 +230,11 @@ class MemoryPage(QWidget):
 
         pct = min(100.0, (active_msgs / max(1, max_msgs)) * 100.0)
         self._st_card.set_value(f"{active_msgs} / {max_msgs}", pct)
-        self._st_card.set_detail(
-            self._i18n.t("memory.stat.short_term_detail", max_msgs=max_msgs)
-        )
+        self._st_card.set_detail(self._i18n.t("memory.stat.short_term_detail", max_msgs=max_msgs))
 
         self._conv_card.set_value(str(saved_convs))
         db_label = self._orchestrator.db.db_path.name if self._orchestrator.db.db_path else db_name
-        self._conv_card.set_detail(
-            self._i18n.t("memory.stat.conversations_detail", db=db_label)
-        )
+        self._conv_card.set_detail(self._i18n.t("memory.stat.conversations_detail", db=db_label))
         self._conv_card.setToolTip(db_name)
 
         selected_cat: MemoryCategory | None = self._filter_cat_combo.currentData()
@@ -295,7 +291,7 @@ class MemoryPage(QWidget):
         content_lbl.setWordWrap(True)
         content_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_lbl.setObjectName("ActivityText")
-        content_lbl.setStyleSheet("font-size: 13.5px;")
+        content_lbl.setStyleSheet(scale_css("font-size: 13.5px;"))
         left.addWidget(content_lbl)
 
         meta = QHBoxLayout()
