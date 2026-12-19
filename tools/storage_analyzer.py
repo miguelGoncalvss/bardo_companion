@@ -146,7 +146,8 @@ class StorageAnalyzerTool(BaseTool):
 
         summary = (
             f"Analyzed {root} ({files_scanned} files, {round(total_scanned_bytes / BYTES_PER_MB, 1)} MB scanned) · "
-            f"Partition {round(disk.used / BYTES_PER_GB, 1)}/{round(disk.total / BYTES_PER_GB, 1)} GB ({disk.percent}%)."
+            f"Partition {round(disk.used / BYTES_PER_GB, 1)}/{round(disk.total / BYTES_PER_GB, 1)} GB "
+            f"({disk.percent}%)."
         )
         return ToolResult(
             tool_name=self.name,

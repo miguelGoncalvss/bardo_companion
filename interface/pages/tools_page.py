@@ -253,7 +253,7 @@ class ToolsPage(QWidget):
     def _clear_layout(target_layout: QVBoxLayout) -> None:
         while target_layout.count():
             child = target_layout.takeAt(0)
-            widget = child.widget()
+            widget = child.widget() if child is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
@@ -325,7 +325,8 @@ class ToolsPage(QWidget):
         for entry in entries:
             item_w = QFrame()
             item_w.setStyleSheet(
-                f"background-color: {PALETTE['surface_raised']}; border: 1px solid {PALETTE['border']}; border-radius: 10px;"
+                f"background-color: {PALETTE['surface_raised']}; "
+                f"border: 1px solid {PALETTE['border']}; border-radius: 10px;"
             )
             i_layout = QVBoxLayout(item_w)
             i_layout.setContentsMargins(12, 8, 12, 8)

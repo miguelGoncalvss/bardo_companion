@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -298,7 +298,7 @@ class PermissionManager:
             args = {}
         ts = rec.timestamp
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.replace(tzinfo=UTC)
         return ToolAuditEntry(
             id=rec.id,
             tool_name=rec.tool_name,
@@ -308,5 +308,5 @@ class PermissionManager:
             summary=rec.summary,
             conversation_id=rec.conversation_id,
             duration_ms=rec.duration_ms,
-            timestamp=ts.astimezone(timezone.utc),
+            timestamp=ts.astimezone(UTC),
         )

@@ -12,7 +12,7 @@ import logging
 import re
 import unicodedata
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -82,9 +82,9 @@ _STOPWORDS = {
     "voce", "ele", "ela", "meu", "minha", "seu", "sua", "isso", "isto", "esse", "essa",
     "como", "qual", "quais", "sobre", "mais", "muito", "esta", "este", "sao", "ser", "ter",
     # EN
-    "the", "a", "an", "and", "or", "to", "of", "in", "on", "for", "with", "at", "by",
+    "the", "an", "and", "or", "to", "of", "in", "on", "for", "with", "at", "by",
     "from", "is", "are", "was", "were", "be", "been", "my", "your", "me", "you", "it",
-    "this", "that", "what", "how", "about", "can", "do", "does", "have", "has",
+    "this", "that", "what", "how", "about", "can", "does", "have", "has",
 }
 
 
@@ -104,8 +104,8 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 class MemoryItem(BaseModel):
@@ -310,7 +310,8 @@ class LongTermMemory:
         if not memories:
             return ""
         lines = [
-            "Stored long-term user memories (use naturally when helpful, do not mention storage internals unless asked):"
+            "Stored long-term user memories (use naturally when helpful, "
+            "do not mention storage internals unless asked):"
         ]
         for mem in memories:
             lines.append(f"- [{mem.category}] {mem.content}")

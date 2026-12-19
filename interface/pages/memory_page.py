@@ -30,6 +30,7 @@ from interface.components.metric_card import MetricCard
 from interface.styles.theme import PALETTE, set_tone
 from memory.long_term import MemoryCategory, MemoryItem
 
+
 class MemoryPage(QWidget):
     """Allows users to inspect, add, filter, and delete persistent SQLite memories."""
 
@@ -251,7 +252,7 @@ class MemoryPage(QWidget):
     def _render_memory_cards(self, items: list[MemoryItem], total_memories: int) -> None:
         while self._list_layout.count():
             child = self._list_layout.takeAt(0)
-            widget = child.widget()
+            widget = child.widget() if child is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()

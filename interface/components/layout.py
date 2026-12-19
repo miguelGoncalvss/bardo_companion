@@ -94,7 +94,10 @@ def divider(parent: QWidget | None = None) -> QFrame:
     return line
 
 
-def card(parent: QWidget | None = None, margins: tuple[int, int, int, int] = (18, 16, 18, 16)) -> tuple[QFrame, QVBoxLayout]:
+def card(
+    parent: QWidget | None = None,
+    margins: tuple[int, int, int, int] = (18, 16, 18, 16),
+) -> tuple[QFrame, QVBoxLayout]:
     frame = QFrame(parent)
     frame.setObjectName("Card")
     lay = QVBoxLayout(frame)
@@ -140,7 +143,7 @@ class ResponsiveGrid(QWidget):
             limit = min(limit, self._max_cols)
         return max(1, min(fit, limit))
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._relayout()
 

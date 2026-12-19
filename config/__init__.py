@@ -9,8 +9,8 @@ from config.settings import (
 )
 
 __all__ = [
-    "AppSettings",
     "DEFAULT_DATABASE_PATH",
+    "AppSettings",
     "SettingsStore",
     "get_project_root",
     "resolve_database_path",

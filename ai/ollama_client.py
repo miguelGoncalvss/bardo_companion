@@ -381,7 +381,7 @@ class OllamaClient:
         if not isinstance(data, dict):
             raise OllamaResponseError("Expected JSON object chunk from Ollama.")
 
-        if "error" in data and data["error"]:
+        if data.get("error"):
             error_msg = str(data["error"])
             if "not found" in error_msg.lower():
                 raise OllamaModelError(error_msg)

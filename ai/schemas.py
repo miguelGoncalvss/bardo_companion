@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -46,7 +46,7 @@ class ChatMessage(BaseModel):
 
     role: MessageRole
     content: str = ""
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_name: str | None = None
     # Local-only metadata; never sent to Ollama (see to_ollama_payload).

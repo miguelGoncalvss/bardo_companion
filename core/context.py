@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel, Field
 
 from ai.schemas import ChatMessage
-from core.token_budget import TokenEstimator, select_window
 from config.settings import get_default_data_dir
+from core.token_budget import TokenEstimator, select_window
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +23,8 @@ class Conversation(BaseModel):
 
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
     title: str = ""
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     messages: list[ChatMessage] = Field(default_factory=list)
     # Rolling summary of the oldest messages once they no longer fit the context
     # window; ``summary_upto`` = how many leading messages the summary covers.
@@ -38,7 +38,7 @@ class Conversation(BaseModel):
     def add_message(self, message: ChatMessage) -> None:
         self.messages.append(message)
         self.message_count = len(self.messages)
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
         if not self.title and message.role == "user" and message.content.strip():
             snippet = " ".join(message.content.strip().split())
             self.title = snippet[:44] + ("..." if len(snippet) > 44 else "")
@@ -49,7 +49,7 @@ class Conversation(BaseModel):
         self.title = ""
         self.summary = ""
         self.summary_upto = 0
-        self.updated_at = datetime.now(timezone.utc)
+        self.updated_at = datetime.now(UTC)
 
 
 class ConversationRepository(Protocol):

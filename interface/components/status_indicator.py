@@ -52,7 +52,7 @@ class StatusOrb(QWidget):
         self._phase = (self._phase + speed) % (math.tau * 100)
         self.update()
 
-    def paintEvent(self, _event) -> None:  # noqa: N802
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
@@ -167,8 +167,10 @@ class StatusIndicator(QWidget):
             return
         self._mood = mood
         self._mood_detail = detail
-        animation = {"tool": "executing"}.get(mood or "", mood)
-        self._orb.set_state(animation if mood else self._state)
+        if mood:
+            self._orb.set_state({"tool": "executing"}.get(mood, mood))
+        else:
+            self._orb.set_state(self._state)
         if mood != "sleeping":
             self._restart_sleep_timer()
         self.retranslate()

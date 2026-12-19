@@ -16,7 +16,7 @@ ProcessLauncher = Callable[[list[str]], int | None]
 
 
 def _default_launcher(cmd: list[str]) -> int | None:
-    proc = subprocess.Popen(  # noqa: S603 - validated allowlisted binary, shell=False
+    proc = subprocess.Popen(
         cmd,
         shell=False,
         stdout=subprocess.DEVNULL,

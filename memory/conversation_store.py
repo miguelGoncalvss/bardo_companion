@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import delete, func, select
@@ -19,8 +19,8 @@ logger = logging.getLogger(__name__)
 
 def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _stats_json(msg: ChatMessage) -> str | None:
@@ -60,8 +60,10 @@ class SQLiteConversationRepository:
 
             # Upsert incoming conversations
             for conv in conversations:
-                rec = existing_by_id.get(conv.id)
-                if rec is None:
+                existing = existing_by_id.get(conv.id)
+                if existing is not None:
+                    rec = existing
+                else:
                     rec = ConversationRecord(
                         id=conv.id,
                         title=conv.title,
@@ -71,7 +73,7 @@ class SQLiteConversationRepository:
                         updated_at=_ensure_utc(conv.updated_at),
                     )
                     session.add(rec)
-                else:
+                if existing is not None:
                     rec.title = conv.title
                     rec.summary = conv.summary or None
                     rec.summary_upto = conv.summary_upto

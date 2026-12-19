@@ -15,8 +15,8 @@ from ai.ollama_client import GenerationCancelledError, OllamaClient, OllamaRespo
 from ai.prompts import PromptBuilder
 from ai.schemas import ChatMessage, ChatOptions, GenerationStats, StreamChunk, ToolCall
 from core.context import ContextManager
-from core.token_budget import TokenEstimator
 from core.permissions import ConfirmationCallback
+from core.token_budget import TokenEstimator
 from memory.long_term import LongTermMemory, MemoryItem
 from tools.registry import ToolRegistry, ToolResult
 
@@ -250,7 +250,7 @@ class BardoAssistant:
                 )
                 round_prompt_eval: int | None = None
 
-                round_content_parts: list[str] = []
+                round_content_parts = []
                 round_tool_calls: list[ToolCall] = []
 
                 try:

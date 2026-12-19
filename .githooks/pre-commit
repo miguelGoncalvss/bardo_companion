@@ -1,0 +1,8 @@
+#!/bin/sh
+# Bardo pre-commit: lint, type-check and test before every commit.
+# Enable once per clone with:  git config core.hooksPath .githooks
+set -e
+PACKAGES=$(for d in ai config core memory monitoring tools localization interface knowledge voice; do if [ -d "$d" ]; then echo "$d"; fi; done)
+echo "[pre-commit] ruff";   python -m ruff check .
+echo "[pre-commit] mypy";   python -m mypy $PACKAGES main.py
+echo "[pre-commit] pytest"; python -m pytest -q

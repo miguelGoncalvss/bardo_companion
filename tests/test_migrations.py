@@ -39,7 +39,7 @@ def test_old_database_is_migrated_with_backup_and_data_kept(tmp_path: Path) -> N
     db = DatabaseManager(db_path=db_file)
 
     assert db.schema_version == LATEST_VERSION
-    with db._engine.connect() as conn:  # noqa: SLF001 - inspecting schema in a test
+    with db._engine.connect() as conn:
         assert {"stats_json", "thinking", "images_json"} <= column_names(conn, "messages")
     assert (tmp_path / "bardo.backup-v0.db").exists()
 

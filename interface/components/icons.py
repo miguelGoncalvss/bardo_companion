@@ -28,7 +28,10 @@ _ICONS: dict[str, str] = {
     "send": '<path d="M12 19V5M6 11l6-6 6 6"/>',
     "stop": '<rect x="7" y="7" width="10" height="10" rx="2" fill="{color}"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
-    "trash": '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12M9.5 7V4.5h5V7"/>',
+    "trash": (
+        '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4'
+        'a1.5 1.5 0 0 0 1.5-1.4l.8-12M9.5 7V4.5h5V7"/>'
+    ),
     "refresh": '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
     "shield": '<path d="M12 3.5 19 6v5.5c0 4.2-3 7.9-7 9-4-1.1-7-4.8-7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
     "search": '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
@@ -51,14 +54,14 @@ def _svg_markup(name: str, color: str, stroke_width: float) -> bytes:
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
         f'stroke="{color}" stroke-width="{stroke_width}" stroke-linecap="round" '
         f'stroke-linejoin="round">{body}</svg>'
-    ).encode("utf-8")
+    ).encode()
 
 
 @lru_cache(maxsize=256)
 def icon_pixmap(name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> QPixmap:
     """Render a named icon into a device-pixel-ratio aware pixmap."""
     app = QGuiApplication.instance()
-    dpr = app.devicePixelRatio() if app is not None else 1.0
+    dpr = app.devicePixelRatio() if isinstance(app, QGuiApplication) else 1.0
     pixmap = QPixmap(int(size * dpr), int(size * dpr))
     pixmap.fill(Qt.GlobalColor.transparent)
     renderer = QSvgRenderer(QByteArray(_svg_markup(name, color, stroke_width)))

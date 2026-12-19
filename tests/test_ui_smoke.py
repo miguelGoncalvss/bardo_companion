@@ -12,15 +12,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 PySide6 = pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from ai.ollama_client import OllamaClient  # noqa: E402
-from config.settings import SettingsStore  # noqa: E402
-from core.context import JsonConversationRepository  # noqa: E402
-from core.orchestrator import BardoOrchestrator  # noqa: E402
-from core.states import BardoState  # noqa: E402
-from interface.components.markdown_renderer import MarkdownRenderer  # noqa: E402
-from interface.main_window import MainWindow  # noqa: E402
+from ai.ollama_client import OllamaClient
+from config.settings import SettingsStore
+from core.orchestrator import BardoOrchestrator
+from core.states import BardoState
+from interface.components.markdown_renderer import MarkdownRenderer
+from interface.main_window import MainWindow
 
 
 def _get_qapp() -> QApplication:

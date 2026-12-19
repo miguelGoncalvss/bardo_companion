@@ -27,7 +27,7 @@ _FRAME_MS = {"idle": 420, "thinking": 380, "executing": 260, "success": 600, "er
 
 def _dpr() -> float:
     app = QGuiApplication.instance()
-    return app.devicePixelRatio() if app is not None else 1.0
+    return app.devicePixelRatio() if isinstance(app, QGuiApplication) else 1.0
 
 
 @lru_cache(maxsize=128)
@@ -115,7 +115,7 @@ class MascotWidget(QWidget):
             rows = rows[HEAD_ROWS[0]:HEAD_ROWS[1]]
         return rows
 
-    def paintEvent(self, _event) -> None:  # noqa: N802
+    def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         rows = self._current_rows()

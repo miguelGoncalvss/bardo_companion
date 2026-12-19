@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ai.schemas import GenerationStats
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
@@ -35,7 +36,7 @@ class _AutoHeightTextBrowser(QTextBrowser):
         self.document().setDocumentMargin(0)
         self.document().contentsChanged.connect(self.update_height)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.update_height()
 
@@ -89,7 +90,7 @@ class ChatMessageWidget(QWidget):
         self._bubble: QFrame | None = None
         self._stats_label: QLabel | None = None
         self.thinking: ThinkingBlock | None = None
-        self.stats = None  # GenerationStats shown under assistant replies, if any
+        self.stats: GenerationStats | None = None  # shown under assistant replies, if any
         ts = (timestamp or datetime.now()).astimezone()
 
         outer = QHBoxLayout(self)
@@ -165,7 +166,7 @@ class ChatMessageWidget(QWidget):
 
         self._flush_render()
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_user_bubble()
 
@@ -177,7 +178,10 @@ class ChatMessageWidget(QWidget):
         doc = self._browser.document()
         doc.setTextWidth(-1)
         ideal = doc.idealWidth()
-        margins = self._bubble.layout().contentsMargins()
+        bubble_layout = self._bubble.layout()
+        if bubble_layout is None:
+            return
+        margins = bubble_layout.contentsMargins()
         target = int(min(max_width, ideal + margins.left() + margins.right() + 6))
         self._bubble.setFixedWidth(max(60, target))
         self._browser.update_height()

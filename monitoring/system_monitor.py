@@ -39,7 +39,7 @@ class SystemMonitor:
         if disk_path:
             self._disk_path = disk_path
         elif os.name == "nt":
-            self._disk_path = os.environ.get("SystemDrive", "C:") + "\\"
+            self._disk_path = os.environ.get("SYSTEMDRIVE", "C:") + "\\"
         else:
             self._disk_path = "/"
 

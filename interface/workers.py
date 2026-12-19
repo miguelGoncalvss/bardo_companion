@@ -50,7 +50,7 @@ class SummaryWorker(QThread):
     def run(self) -> None:
         try:
             self._summarize()
-        except Exception as exc:  # noqa: BLE001 - a missing summary must never break the chat
+        except Exception as exc:
             logger.warning("Conversation summary failed: %s", exc)
 
 

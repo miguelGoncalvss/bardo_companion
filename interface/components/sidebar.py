@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -18,7 +20,7 @@ class Sidebar(QFrame):
 
     page_selected = Signal(int)
 
-    NAV_ITEMS: list[tuple[str, str]] = [
+    NAV_ITEMS: ClassVar[list[tuple[str, str]]] = [
         ("home", "nav.home"),
         ("chat", "nav.chat"),
         ("memory", "nav.memory"),

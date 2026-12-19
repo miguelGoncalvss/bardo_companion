@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field, field_validator
@@ -124,7 +124,7 @@ class FileSearchTool(BaseTool):
                         try:
                             st = full_path.stat()
                             size_bytes = st.st_size
-                            modified = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat()
+                            modified = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat()
                         except OSError:
                             size_bytes = 0
                             modified = ""

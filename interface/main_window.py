@@ -12,13 +12,13 @@ from ai.schemas import HealthStatus
 from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
+from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.memory_page import MemoryPage
 from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
-from interface.components.mascot import mascot_icon
 from interface.styles.theme import build_stylesheet
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
 from monitoring.system_monitor import SystemMonitor
@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
     # Below this window width the sidebar collapses to an icon rail.
     COMPACT_SIDEBAR_BELOW = 1100
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._sidebar.set_compact(self.width() < self.COMPACT_SIDEBAR_BELOW)
 
@@ -192,7 +192,7 @@ class MainWindow(QMainWindow):
             self._health_worker.deleteLater()
             self._health_worker = None
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+    def closeEvent(self, event: QCloseEvent) -> None:
         self._monitor_timer.stop()
         # Close client and cancel active streams first so blocked sockets unblock promptly.
         self._orchestrator.shutdown()

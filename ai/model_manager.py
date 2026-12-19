@@ -65,7 +65,7 @@ class ModelManager:
         """Cache what the model allows for `think` (runs on the health-check worker thread)."""
         try:
             self._thinking_support[model_name] = self._client.get_thinking_support(model_name)
-        except Exception as exc:  # noqa: BLE001 - model missing, old Ollama, network blip
+        except Exception as exc:
             logger.info("Could not read thinking support for '%s': %s", model_name, exc)
             self._thinking_support.pop(model_name, None)
 
@@ -73,7 +73,7 @@ class ModelManager:
         """Read how much of the active model sits in VRAM (None when it is not loaded)."""
         try:
             running = self._client.list_running()
-        except Exception as exc:  # noqa: BLE001 - informational only
+        except Exception as exc:
             logger.debug("Could not read loaded models: %s", exc)
             return self._gpu_fraction
         target = self._active_model.lower()
@@ -117,6 +117,6 @@ class ModelManager:
 
         for model in self._installed_models:
             name_lower = model.name.lower()
-            if name_lower == target_lower or name_lower == target_with_latest:
+            if name_lower in (target_lower, target_with_latest):
                 return True
         return False

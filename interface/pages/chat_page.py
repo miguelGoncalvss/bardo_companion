@@ -53,20 +53,21 @@ class _ChatInputEdit(QPlainTextEdit):
         self.setFixedHeight(48)
         self.setTabChangesFocus(True)
 
-    def focusInEvent(self, event) -> None:  # noqa: N802
+    def focusInEvent(self, event) -> None:
         super().focusInEvent(event)
         self.focus_changed.emit(True)
 
-    def focusOutEvent(self, event) -> None:  # noqa: N802
+    def focusOutEvent(self, event) -> None:
         super().focusOutEvent(event)
         self.focus_changed.emit(False)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
-                event.accept()
-                self.submit_requested.emit()
-                return
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
+            event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        ):
+            event.accept()
+            self.submit_requested.emit()
+            return
         super().keyPressEvent(event)
 
 
@@ -317,7 +318,7 @@ class ChatPage(QWidget):
     # Below this page width the conversation list hides unless the user opens it.
     HISTORY_AUTO_HIDE_BELOW = 760
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         auto_visible = self.width() >= self.HISTORY_AUTO_HIDE_BELOW
         if auto_visible != self._history_auto_visible:
@@ -590,19 +591,19 @@ class ChatPage(QWidget):
         self._stop_live_stats()
         stats = getattr(result, "stats", None)  # absent if the core does not report stats
         if bubble is not None and stats is not None:
-            result.stats.cpu_avg_percent = self._cpu_sampler.average
-            result.stats.cpu_peak_percent = self._cpu_sampler.peak
+            stats.cpu_avg_percent = self._cpu_sampler.average
+            stats.cpu_peak_percent = self._cpu_sampler.peak
             if self._gpu_sampler.available:
-                result.stats.gpu_avg_percent = self._gpu_sampler.average
-                result.stats.gpu_peak_percent = self._gpu_sampler.peak
-                result.stats.gpu_name = self._gpu_sampler.name
-                result.stats.vram_peak_mb = self._gpu_sampler.vram_peak_mb
-                result.stats.vram_total_mb = self._gpu_sampler.vram_total_mb
-            self._apply_stats(bubble, result.stats)
+                stats.gpu_avg_percent = self._gpu_sampler.average
+                stats.gpu_peak_percent = self._gpu_sampler.peak
+                stats.gpu_name = self._gpu_sampler.name
+                stats.vram_peak_mb = self._gpu_sampler.vram_peak_mb
+                stats.vram_total_mb = self._gpu_sampler.vram_total_mb
+            self._apply_stats(bubble, stats)
             # The stored reply shares this stats object; persist the hardware figures too.
             context = self._orchestrator.context
             for message in reversed(context.active_conversation.messages):
-                if message.stats is result.stats:
+                if message.stats is stats:
                     context.update_message(message)
                     break
         if bubble is not None and bubble.thinking is not None:
@@ -892,7 +893,7 @@ class ChatPage(QWidget):
         self._message_widgets.clear()
         while self._messages_layout.count() > 1:
             item = self._messages_layout.takeAt(0)
-            widget = item.widget()
+            widget = item.widget() if item is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()

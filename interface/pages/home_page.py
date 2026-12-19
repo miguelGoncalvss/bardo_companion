@@ -237,7 +237,7 @@ class HomePage(QWidget):
         items = entries if entries is not None else self._orchestrator.activity_log.entries
         while self._activity_layout.count():
             child = self._activity_layout.takeAt(0)
-            widget = child.widget()
+            widget = child.widget() if child is not None else None
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()

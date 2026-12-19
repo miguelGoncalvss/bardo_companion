@@ -24,7 +24,7 @@ class _ReasoningView(QTextBrowser):
         self.document().setDocumentMargin(0)
         self.document().contentsChanged.connect(self.update_height)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.update_height()
 

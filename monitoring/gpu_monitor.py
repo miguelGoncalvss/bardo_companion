@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 try:  # pragma: no cover - depends on the machine
     import pynvml as _nvml
-except Exception:  # noqa: BLE001 - any import problem simply disables GPU sampling
+except Exception:
     _nvml = None
 
 _init_lock = threading.Lock()
@@ -32,7 +32,7 @@ def _ensure_nvml() -> bool:
         try:
             _nvml.nvmlInit()
             _initialized = True
-        except Exception as exc:  # noqa: BLE001 - no driver / no NVIDIA GPU
+        except Exception as exc:
             logger.info("GPU monitoring unavailable (NVML init failed): %s", exc)
             return False
     return True
@@ -55,7 +55,7 @@ class GpuUsageSampler:
                     self.vram_total_mb = sum(
                         _nvml.nvmlDeviceGetMemoryInfo(h).total for h in self._handles
                     ) / 2**20
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.info("Could not enumerate NVIDIA GPUs: %s", exc)
                 self._handles = []
         self._samples: list[float] = []
@@ -76,7 +76,7 @@ class GpuUsageSampler:
         try:
             util = max(float(_nvml.nvmlDeviceGetUtilizationRates(h).gpu) for h in self._handles)
             vram_mb = sum(_nvml.nvmlDeviceGetMemoryInfo(h).used for h in self._handles) / 2**20
-        except Exception as exc:  # noqa: BLE001 - e.g. driver reset mid-session
+        except Exception as exc:
             logger.debug("GPU sample failed: %s", exc)
             return None
         self._samples.append(util)

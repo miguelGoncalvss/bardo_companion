@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
+from typing import ClassVar
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ class TranslationManager:
     """Loads JSON locale dictionaries and notifies listeners on language changes."""
 
     DEFAULT_LANGUAGE = "pt_BR"
-    SUPPORTED_LANGUAGES: dict[str, str] = {
+    SUPPORTED_LANGUAGES: ClassVar[dict[str, str]] = {
         "pt_BR": "Português (Brasil)",
         "en_US": "English (US)",
     }

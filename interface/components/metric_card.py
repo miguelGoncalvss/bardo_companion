@@ -50,7 +50,7 @@ class MetricCard(QFrame):
     def set_value(self, value_text: str, progress_percent: float | None = None) -> None:
         self._value_label.setText(value_text)
         if progress_percent is not None:
-            clamped = max(0, min(100, int(round(progress_percent))))
+            clamped = max(0, min(100, round(progress_percent)))
             self._progress.setValue(clamped)
             if clamped >= self.CRITICAL_AT:
                 level = "critical"

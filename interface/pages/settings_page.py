@@ -15,17 +15,16 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
-    QVBoxLayout,
     QWidget,
 )
 
 from ai.model_manager import ModelManager
 from ai.schemas import HealthStatus
+from config.settings import AppSettings
+from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import PageHeader, scroll_page, section_title
 from interface.styles.theme import PALETTE, set_tone
-from config.settings import AppSettings
-from core.orchestrator import BardoOrchestrator
 
 
 class SettingsPage(QWidget):
@@ -207,7 +206,7 @@ class SettingsPage(QWidget):
     # Below this page width labels move above their fields.
     STACK_FORMS_BELOW = 720
 
-    def resizeEvent(self, event) -> None:  # noqa: N802
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         stacked = self.width() < self.STACK_FORMS_BELOW
         if stacked == self._stacked_forms:
