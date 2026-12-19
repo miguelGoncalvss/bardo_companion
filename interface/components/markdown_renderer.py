@@ -26,8 +26,11 @@ _CODE_BG = "#0B0D12"
 _PYGMENTS_FORMATTER = HtmlFormatter(noclasses=True, nowrap=True, style="one-dark")
 
 
-def _highlight_code(code: str, lang: str, _attrs: str) -> str:
-    """Render fenced code blocks with inline-styled Pygments highlighting for QTextBrowser."""
+def _highlight_code(code: str, lang: str, index: int | None = None, copy_label: str = "") -> str:
+    """Render a fenced code block with inline-styled Pygments highlighting for QTextBrowser.
+
+    With ``index`` the header gets a ``bardo-copy:<index>`` link the message widget handles.
+    """
     language = lang.strip()
     language_label = html.escape(language.lower() or "code")
     try:
@@ -41,13 +44,29 @@ def _highlight_code(code: str, lang: str, _attrs: str) -> str:
         logger.debug("Falling back to plain code rendering: %s", exc)
         highlighted = html.escape(code.rstrip("\n"))
 
+    header_style = (
+        f"padding:6px 12px; background-color:{_P['surface_raised']}; "
+        f"border-bottom:1px solid {_P['border']}; font-size:11px; font-family:{_MONO};"
+    )
+    copy_link = ""
+    if index is not None and copy_label:
+        copy_link = (
+            f'<a href="bardo-copy:{index}" style="color:{_P["accent_text"]}; text-decoration:none;">'
+            f"{html.escape(copy_label)}</a>"
+        )
+    # One header cell holding a borderless inner table (label left, copy link right): a
+    # second outer cell would show the renderer's generic td border as a divider.
+    plain = "border:0px; padding:0px;"
+    header = (
+        f'<table width="100%" cellspacing="0" cellpadding="0" style="border:0px; margin:0px;"><tr>'
+        f'<td style="{plain} color:{_P["text_muted"]};">{language_label}</td>'
+        f'<td align="right" style="{plain}">{copy_link}</td></tr></table>'
+    )
     return (
         f'<table width="100%" cellspacing="0" cellpadding="0" '
         f'style="margin-top:6px; margin-bottom:10px; border-collapse:collapse; '
         f'border:1px solid {_P["border"]}; background-color:{_CODE_BG};">'
-        f'<tr><td style="padding:6px 12px; background-color:{_P["surface_raised"]}; '
-        f'border-bottom:1px solid {_P["border"]}; color:{_P["text_muted"]}; '
-        f'font-size:11px; font-family:{_MONO};">{language_label}</td></tr>'
+        f'<tr><td style="{header_style}">{header}</td></tr>'
         f'<tr><td style="padding:10px 12px;">'
         f'<pre style="margin:0px; white-space:pre-wrap; font-family:{_MONO}; '
         f'font-size:12.5px; color:#D4D8E0;">{highlighted}</pre>'
@@ -58,19 +77,28 @@ def _highlight_code(code: str, lang: str, _attrs: str) -> str:
 class MarkdownRenderer:
     """Converts Markdown strings into rich HTML styled for Bardo's dark UI."""
 
-    def __init__(self) -> None:
+    def __init__(self, copy_label: str = "") -> None:
+        # Label of the per-block copy link; empty hides it. The raw code of each block from
+        # the latest render() is kept in ``code_blocks`` so a click copies it exactly.
+        self.copy_label = copy_label
+        self.code_blocks: list[str] = []
         self._md = MarkdownIt(
             "commonmark",
             {
                 "html": False,
                 "breaks": True,
                 "linkify": False,
-                "highlight": _highlight_code,
+                "highlight": self._highlight,
             },
         ).enable("table")
 
+    def _highlight(self, code: str, lang: str, _attrs: str) -> str:
+        self.code_blocks.append(code.rstrip("\n"))
+        return _highlight_code(code, lang, len(self.code_blocks) - 1, self.copy_label)
+
     def render(self, markdown_text: str) -> str:
         """Render Markdown text into a self-contained HTML snippet."""
+        self.code_blocks = []
         if not markdown_text:
             return ""
 

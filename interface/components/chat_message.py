@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QTextCursor
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -32,7 +32,9 @@ class _AutoHeightTextBrowser(QTextBrowser):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("MessageContent")
-        self.setOpenExternalLinks(True)
+        # Links are handled by the message (copy-code links, external URLs).
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -61,6 +63,16 @@ class _AutoHeightTextBrowser(QTextBrowser):
         self.setFixedHeight(max(20, doc_height))
 
 
+def _action_button(icon: str, parent: QWidget, size: int = 26) -> QPushButton:
+    button = QPushButton(parent)
+    button.setObjectName("IconButton")
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setIcon(make_icon(icon, PALETTE["text_muted"], 15))
+    button.setIconSize(icon_size(15))
+    button.setFixedSize(size, size)
+    return button
+
+
 class ChatMessageWidget(QWidget):
     """Renders a single user or assistant message.
 
@@ -68,6 +80,8 @@ class ChatMessageWidget(QWidget):
     out as full-width prose under an avatar + name row, which reads better for long
     answers and code.
     """
+
+    copied = Signal()  # a code block or the whole reply went to the clipboard
 
     def __init__(
         self,
@@ -96,6 +110,11 @@ class ChatMessageWidget(QWidget):
         self._stats_label: QLabel | None = None
         self.thinking: ThinkingBlock | None = None
         self.speak_button: QPushButton | None = None
+        self.copy_button: QPushButton | None = None
+        self.regenerate_button: QPushButton | None = None
+        self.edit_button: QPushButton | None = None
+        self.images = list(images or [])
+        self.code_blocks: list[str] = []
         self._sources_host: QWidget | None = None
         self.stats: GenerationStats | None = None  # shown under assistant replies, if any
         ts = (timestamp or datetime.now()).astimezone()
@@ -117,6 +136,7 @@ class ChatMessageWidget(QWidget):
             bubble_layout.setContentsMargins(14, 10, 14, 10)
             bubble_layout.setSpacing(0)
             self._browser = _AutoHeightTextBrowser(bubble)
+            self._browser.anchorClicked.connect(self._on_link)
             bubble_layout.addWidget(self._browser)
 
             column = QVBoxLayout()
@@ -133,6 +153,8 @@ class ChatMessageWidget(QWidget):
             meta.addStretch(1)
             # Role label is redundant beside the user's own bubble; keep it for retranslation only.
             self._role_label.setVisible(False)
+            self.edit_button = _action_button("edit", self, size=22)
+            meta.addWidget(self.edit_button)
             meta.addWidget(time_label)
             column.addLayout(meta)
 
@@ -154,12 +176,13 @@ class ChatMessageWidget(QWidget):
             header.addWidget(self._role_label)
             header.addWidget(time_label)
             header.addStretch(1)
-            self.speak_button = QPushButton(self)
-            self.speak_button.setObjectName("IconButton")
-            self.speak_button.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.speak_button.setIcon(make_icon("volume", PALETTE["text_muted"], 15))
-            self.speak_button.setIconSize(icon_size(15))
-            self.speak_button.setFixedSize(26, 26)
+            self.copy_button = _action_button("copy", self)
+            self.copy_button.clicked.connect(self._copy_reply)
+            header.addWidget(self.copy_button)
+            self.regenerate_button = _action_button("refresh", self)
+            self.regenerate_button.setVisible(False)  # only on the latest reply
+            header.addWidget(self.regenerate_button)
+            self.speak_button = _action_button("volume", self)
             self.speak_button.setVisible(False)
             header.addWidget(self.speak_button)
             column.addLayout(header)
@@ -174,6 +197,7 @@ class ChatMessageWidget(QWidget):
             body = QHBoxLayout()
             body.setContentsMargins(30, 0, 0, 0)
             self._browser = _AutoHeightTextBrowser(self)
+            self._browser.anchorClicked.connect(self._on_link)
             body.addWidget(self._browser)
             column.addLayout(body)
 
@@ -271,6 +295,21 @@ class ChatMessageWidget(QWidget):
         if not self._render_timer.isActive():
             self._render_timer.start()
 
+    def _on_link(self, url: QUrl) -> None:
+        if url.scheme() == "bardo-copy":
+            try:
+                code = self.code_blocks[int(url.path())]
+            except (ValueError, IndexError):
+                return
+            QGuiApplication.clipboard().setText(code)
+            self.copied.emit()
+            return
+        QDesktopServices.openUrl(url)
+
+    def _copy_reply(self) -> None:
+        QGuiApplication.clipboard().setText(self._raw_content)
+        self.copied.emit()
+
     def set_text(self, full_text: str) -> None:
         self._raw_content = full_text
         self._render_timer.stop()
@@ -283,6 +322,7 @@ class ChatMessageWidget(QWidget):
     def _flush_render(self) -> None:
         self._render_dirty = False
         rendered_html = self._renderer.render(self._raw_content)
+        self.code_blocks = list(self._renderer.code_blocks)
         self._browser.setHtml(rendered_html)
         # Assistant replies may start with reasoning only; keep the body hidden until text arrives.
         if self._role != "user":

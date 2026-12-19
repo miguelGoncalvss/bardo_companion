@@ -51,6 +51,12 @@ _ICONS: dict[str, str] = {
     "close": '<path d="M6 6l12 12M18 6 6 18"/>',
     "mic": '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
     "volume": '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+    "copy": (
+        '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/>'
+        '<path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>'
+    ),
+    "edit": '<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="m13 7 4 4"/>',
+    "pin": '<path d="M9 4.5h6l-1 5 3.5 3.5h-11L10 9.5z"/><path d="M12 13v6.5"/>',
     "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',

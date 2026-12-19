@@ -12,6 +12,7 @@ import json
 import threading
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -304,6 +306,68 @@ class ChatPage(QWidget):
         btn.setText(self._i18n.t("chat.think.label"))
         btn.setToolTip(tooltip)
 
+    # ----- message actions: copy, regenerate, edit and resend ---------------------------------
+
+    def _on_copied(self) -> None:
+        QToolTip.showText(QCursor.pos(), self._i18n.t("chat.copied"), self)
+
+    def _refresh_message_actions(self, generating: bool | None = None) -> None:
+        busy = self._is_generating() if generating is None else generating
+        last_assistant = next((b for b in reversed(self._message_widgets) if b.role != "user"), None)
+        for bubble in self._message_widgets:
+            if bubble.regenerate_button is not None:
+                bubble.regenerate_button.setVisible(bubble is last_assistant and not busy)
+            if bubble.edit_button is not None:
+                bubble.edit_button.setEnabled(not busy)
+
+    def _user_message_indices(self) -> list[int]:
+        messages = self._orchestrator.context.active_conversation.messages
+        return [i for i, m in enumerate(messages) if m.role == "user"]
+
+    def _regenerate(self) -> None:
+        """Ask the last question again (drops the previous answer)."""
+        if self._is_generating():
+            return
+        indices = self._user_message_indices()
+        if not indices:
+            return
+        message = self._orchestrator.context.active_conversation.messages[indices[-1]]
+        text, images = message.content, list(message.images)
+        self._orchestrator.context.truncate_from(indices[-1])
+        self._render_active_conversation()
+        self._start_turn(text, images)
+
+    def _edit_message(self, bubble: ChatMessageWidget) -> None:
+        """Put a sent message back in the composer and drop it and everything after it."""
+        if self._is_generating():
+            return
+        user_bubbles = [b for b in self._message_widgets if b.role == "user"]
+        indices = self._user_message_indices()
+        if bubble not in user_bubbles or len(indices) != len(user_bubbles):
+            return
+        index = indices[user_bubbles.index(bubble)]
+        messages = self._orchestrator.context.active_conversation.messages
+        later_turns = sum(1 for m in messages[index + 1 :] if m.role == "user")
+        if later_turns:
+            reply = QMessageBox.question(
+                self,
+                self._i18n.t("chat.edit_confirm_title"),
+                self._i18n.t("chat.edit_confirm_body", count=later_turns),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        message = messages[index]
+        self._orchestrator.context.truncate_from(index)
+        self._refresh_history_list()
+        self._render_active_conversation()
+        self._input_edit.setPlainText(message.content)
+        self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
+        for path in message.images:
+            self._composer.add_attachment(path)
+        self._input_edit.setFocus()
+
     # ----- memory suggestions ------------------------------------------------------------
 
     def _offer_suggestion(self, suggestion: tuple[str, str] | None) -> None:
@@ -571,7 +635,10 @@ class ChatPage(QWidget):
             return
         if not text:
             text = self._i18n.t("chat.describe_image")
+        self._start_turn(text, images)
 
+    def _start_turn(self, text: str, images: list[str]) -> None:
+        """Show the user's message and stream Bardo's reply to it."""
         self._idle_reset_timer.stop()
         self._hide_suggestion()
         self._error_banner.setVisible(False)
@@ -814,6 +881,7 @@ class ChatPage(QWidget):
 
     def _set_generating_ui(self, generating: bool) -> None:
         self._composer.set_generating(generating)
+        self._refresh_message_actions(generating)
         self._history_panel.set_busy(generating)
         self._clear_btn.setEnabled(not generating)
         # Progress lives in the reply's own stats line.
@@ -877,6 +945,16 @@ class ChatPage(QWidget):
             parent=self._messages_container,
         )
         self._setup_thinking_labels(bubble)
+        bubble.copied.connect(self._on_copied)
+        t = self._i18n.t
+        if bubble.copy_button is not None:
+            bubble.copy_button.setToolTip(t("chat.copy_reply"))
+        if bubble.regenerate_button is not None:
+            bubble.regenerate_button.setToolTip(t("chat.regenerate"))
+            bubble.regenerate_button.clicked.connect(self._regenerate)
+        if bubble.edit_button is not None:
+            bubble.edit_button.setToolTip(t("chat.edit_message"))
+            bubble.edit_button.clicked.connect(lambda _c=False, b=bubble: self._edit_message(b))
         if bubble.speak_button is not None and self._tts is not None:
             bubble.speak_button.setVisible(True)
             bubble.speak_button.setToolTip(self._i18n.t("voice.speak_tooltip"))
@@ -936,6 +1014,7 @@ class ChatPage(QWidget):
                 bubble.set_sources(msg.sources, self._i18n.t("chat.sources"))
             self._insert_bubble(bubble)
 
+        self._refresh_message_actions()
         QTimer.singleShot(25, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
@@ -957,6 +1036,7 @@ class ChatPage(QWidget):
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
+        self._renderer.copy_label = t("chat.copy_code")
         self._suggestion_accept.setText(t("chat.suggest_accept"))
         self._suggestion_dismiss.setText(t("chat.suggest_dismiss"))
         if self._pending_suggestion is not None:

@@ -58,3 +58,20 @@ def test_clear_and_delete_remove_rows(tmp_path: Path) -> None:
     assert [c.id for c in reopened.conversations] == [keep_id]
     reopened.delete_conversation(keep_id)
     assert SQLiteConversationRepository(DatabaseManager(db_path=db_file)).count_conversations() == 0
+
+
+def test_truncate_from_removes_the_tail_in_memory_and_on_disk(tmp_path: Path) -> None:
+    db_file = tmp_path / "b.db"
+    context = _context(db_file)
+    for i, role in enumerate(["user", "assistant", "user", "assistant"]):
+        context.append_message(ChatMessage(role=role, content=f"m{i}"))
+    context.set_summary(context.active_conversation.id, "- resumo", upto=3)
+
+    removed = context.truncate_from(2)
+    assert [m.content for m in removed] == ["m2", "m3"]
+    assert context.active_conversation.summary == ""  # it covered a removed message
+    reopened = _context(db_file)
+    assert [m.content for m in reopened.active_conversation.messages] == ["m0", "m1"]
+
+    reopened.truncate_from(0)  # nothing left: the conversation disappears
+    assert SQLiteConversationRepository(DatabaseManager(db_path=db_file)).count_conversations() == 0

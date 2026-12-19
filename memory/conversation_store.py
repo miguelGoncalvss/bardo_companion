@@ -173,6 +173,15 @@ class SQLiteConversationRepository:
             session.execute(delete(MessageRecord).where(MessageRecord.conversation_id == conversation_id))
             session.execute(delete(ConversationRecord).where(ConversationRecord.id == conversation_id))
 
+    def delete_messages(self, conv: Conversation, record_ids: list[int]) -> None:
+        """Remove stored messages (regenerate / edit) and refresh the conversation row."""
+        with self._db.session() as session:
+            if record_ids:
+                session.execute(delete(MessageRecord).where(MessageRecord.id.in_(record_ids)))
+            rec = session.get(ConversationRecord, conv.id)
+            if rec is not None:
+                self._apply_meta(rec, conv)
+
     # Clearing empties the conversation; empty conversations are not kept.
     clear_conversation = delete_conversation
 

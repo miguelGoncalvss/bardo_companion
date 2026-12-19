@@ -116,7 +116,7 @@ class ContextManager:
 
     _INCREMENTAL_API = (
         "load_index", "load_messages", "append_message", "update_message",
-        "update_conversation", "delete_conversation", "clear_conversation",
+        "update_conversation", "delete_conversation", "clear_conversation", "delete_messages",
     )
 
     @property
@@ -201,6 +201,33 @@ class ContextManager:
             self._store("append_message", conv, message)
         else:
             self.save()
+
+    def truncate_from(self, index: int) -> list[ChatMessage]:
+        """Drop message ``index`` and everything after it (regenerate / edit and resend).
+
+        Returns the removed messages. A summary that covered removed messages is reset.
+        """
+        conv = self.active_conversation
+        index = max(0, index)
+        removed = conv.messages[index:]
+        if not removed:
+            return []
+        conv.messages = conv.messages[:index]
+        conv.message_count = len(conv.messages)
+        conv.updated_at = datetime.now(UTC)
+        if conv.summary_upto > index:
+            conv.summary, conv.summary_upto = "", 0
+        if not conv.messages:
+            conv.title = ""
+        if self._incremental:
+            if conv.messages:
+                ids = [m.record_id for m in removed if m.record_id is not None]
+                self._store("delete_messages", conv, ids)
+            else:
+                self._store("delete_conversation", conv.id)  # empty conversations are not kept
+        else:
+            self.save()
+        return removed
 
     def update_message(self, message: ChatMessage) -> None:
         """Persist changes to an already stored message (e.g. stats filled in later)."""
