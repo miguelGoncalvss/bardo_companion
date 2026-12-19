@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from ai.schemas import ChatMessage, ToolCall
+from ai.schemas import ChatMessage, GenerationStats, ToolCall
 from core.context import Conversation
 from memory.database import ConversationRecord, DatabaseManager, MessageRecord
 
@@ -21,6 +21,10 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _stats_json(msg: ChatMessage) -> str | None:
+    return msg.stats.model_dump_json(exclude_none=True) if msg.stats is not None else None
 
 
 class SQLiteConversationRepository:
@@ -72,7 +76,10 @@ class SQLiteConversationRepository:
 
                 # Sync messages cleanly when count or contents changed
                 if len(rec.messages) != len(conv.messages) or any(
-                    r.content != m.content or r.role != m.role
+                    r.content != m.content
+                    or r.role != m.role
+                    or r.stats_json != _stats_json(m)
+                    or (r.thinking or "") != m.thinking
                     for r, m in zip(rec.messages, conv.messages, strict=False)
                 ):
                     rec.messages.clear()
@@ -121,6 +128,8 @@ class SQLiteConversationRepository:
             tool_calls_json=tool_calls_json,
             tool_name=msg.tool_name,
             timestamp=_ensure_utc(msg.timestamp),
+            stats_json=_stats_json(msg),
+            thinking=msg.thinking or None,
         )
 
     @staticmethod
@@ -134,6 +143,12 @@ class SQLiteConversationRepository:
                     tool_calls = [ToolCall.model_validate(tc) for tc in raw_calls]
                 except Exception as exc:
                     logger.warning("Ignoring malformed tool_calls_json in message %s: %s", m.id, exc)
+            stats: GenerationStats | None = None
+            if m.stats_json:
+                try:
+                    stats = GenerationStats.model_validate_json(m.stats_json)
+                except Exception as exc:
+                    logger.warning("Ignoring malformed stats_json in message %s: %s", m.id, exc)
             messages.append(
                 ChatMessage(
                     role=m.role,  # type: ignore[arg-type]
@@ -141,6 +156,8 @@ class SQLiteConversationRepository:
                     timestamp=_ensure_utc(m.timestamp),
                     tool_calls=tool_calls,
                     tool_name=m.tool_name,
+                    stats=stats,
+                    thinking=m.thinking or "",
                 )
             )
         return Conversation(

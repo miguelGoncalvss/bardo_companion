@@ -1,25 +1,33 @@
-"""Persistent SQLite memory engine for Bardo (short-term & long-term memory)."""
+"""Persistent SQLite memory engine for Bardo (short-term & long-term memory).
 
-from memory.conversation_store import SQLiteConversationRepository
-from memory.database import (
-    ConversationRecord,
-    DatabaseManager,
-    LongTermMemoryRecord,
-    MessageRecord,
-    ToolAuditRecord,
-)
-from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem
-from memory.short_term import ShortTermMemory
+Names are re-exported lazily (PEP 562) so importing this package never triggers a
+cascade of submodule imports — that cascade caused a circular import between
+``core`` and ``memory``.
+"""
 
-__all__ = [
-    "ConversationRecord",
-    "DatabaseManager",
-    "LongTermMemory",
-    "LongTermMemoryRecord",
-    "MemoryCategory",
-    "MemoryItem",
-    "MessageRecord",
-    "SQLiteConversationRepository",
-    "ShortTermMemory",
-    "ToolAuditRecord",
-]
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+_EXPORTS: dict[str, str] = {
+    "ConversationRecord": "memory.database",
+    "DatabaseManager": "memory.database",
+    "LongTermMemory": "memory.long_term",
+    "LongTermMemoryRecord": "memory.database",
+    "MemoryCategory": "memory.long_term",
+    "MemoryItem": "memory.long_term",
+    "MessageRecord": "memory.database",
+    "SQLiteConversationRepository": "memory.conversation_store",
+    "ShortTermMemory": "memory.short_term",
+    "ToolAuditRecord": "memory.database",
+}
+
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(importlib.import_module(module), name)

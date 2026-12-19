@@ -18,6 +18,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 
 from config.settings import get_default_data_dir
 
+from memory.migrations import apply_migrations  # noqa: E402
+
 logger = logging.getLogger(__name__)
 
 
@@ -65,6 +67,10 @@ class MessageRecord(Base):
     content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Added by migration v1/v2 (see memory/migrations.py).
+    stats_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    thinking: Mapped[str | None] = mapped_column(Text, nullable=True)
+    images_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     conversation: Mapped[ConversationRecord] = relationship(
@@ -169,8 +175,13 @@ class DatabaseManager:
         return self._db_path
 
     def initialize(self) -> None:
-        """Create all tables if they do not exist yet."""
+        """Create missing tables, then migrate older schemas (adds new columns)."""
+        with self._engine.connect() as conn:
+            had_tables = bool(
+                conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            )
         Base.metadata.create_all(self._engine)
+        self.schema_version = apply_migrations(self._engine, self._db_path, fresh=not had_tables)
         logger.info("SQLite memory database initialized (%s)", self._db_path or ":memory:")
 
     @contextmanager
