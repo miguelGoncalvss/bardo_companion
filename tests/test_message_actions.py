@@ -81,3 +81,21 @@ def test_copy_regenerate_and_edit(tmp_path: Path) -> None:
     _wait(page)
     assert [m.content for m in context.active_conversation.messages] == ["pergunta A corrigida", "resposta nova"]
     window.close()
+
+
+def test_keyboard_shortcuts(tmp_path: Path) -> None:
+    from PySide6.QtGui import QKeySequence
+
+    _get_qapp()
+    window = _window(tmp_path, [])
+    keys = {s.key().toString() for s in window._shortcuts}
+    assert {"Ctrl+N", "Ctrl+L", "Ctrl+K", "Ctrl+R", "Ctrl+,", "F1", "Ctrl+1", "Ctrl+6"} <= keys
+    by_key = {s.key().toString(): s for s in window._shortcuts}
+
+    by_key["Ctrl+3"].activated.emit()
+    assert window._stack.currentIndex() == 2
+    by_key["Ctrl+K"].activated.emit()
+    assert window._stack.currentIndex() == window.PAGE_CHAT
+    assert window._chat_page._history_panel.isVisibleTo(window._chat_page)
+    assert window._stop_shortcut.key() == QKeySequence("Esc")
+    window.close()

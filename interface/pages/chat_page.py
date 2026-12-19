@@ -590,6 +590,29 @@ class ChatPage(QWidget):
             return
         self._set_mood("listening" if self._composer.text().strip() else None)
 
+    # ----- keyboard shortcuts (wired by the main window) ----------------------------
+
+    def new_conversation(self) -> None:
+        if not self._is_generating():
+            self._create_new_conversation()
+        self.focus_composer()
+
+    def focus_composer(self) -> None:
+        self._input_edit.setFocus()
+
+    def focus_history_search(self) -> None:
+        self._history_forced = True
+        self._apply_history_visibility()
+        self._history_panel.search.setFocus()
+        self._history_panel.search.selectAll()
+
+    def regenerate_last(self) -> None:
+        self._regenerate()
+
+    @property
+    def is_generating(self) -> bool:
+        return self._is_generating()
+
     # ----- public API --------------------------------------------------------------
 
     def send_prompt(self, text: str) -> bool:

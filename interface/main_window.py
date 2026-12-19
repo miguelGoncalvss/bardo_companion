@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from functools import partial
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QStackedWidget, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
+from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 from ai.schemas import HealthStatus
 from core.events import ActivityEntry
@@ -123,6 +125,8 @@ class MainWindow(QMainWindow):
         self._hotkey: GlobalHotkey | None = None
         self._apply_hotkey_setting()
 
+        self._install_shortcuts()
+
         # Real-time local hardware telemetry timer (independent of AI engine)
         self._monitor_timer = QTimer(self)
         self._monitor_timer.setInterval(2000)
@@ -137,6 +141,66 @@ class MainWindow(QMainWindow):
 
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
+
+    # ----- keyboard shortcuts ---------------------------------------------------------
+
+    SHORTCUT_HELP: tuple[tuple[str, str], ...] = (
+        ("Ctrl+N", "new_chat"),
+        ("Ctrl+L", "focus_input"),
+        ("Ctrl+K", "search_chats"),
+        ("Ctrl+R", "regenerate"),
+        ("Esc", "stop"),
+        ("Ctrl+1 … Ctrl+6", "pages"),
+        ("Ctrl+,", "settings"),
+        ("Ctrl+Alt+B", "quick"),
+        ("F1", "help"),
+    )
+
+    def _install_shortcuts(self) -> None:
+        chat = self._chat_page
+
+        def on_chat(action: Callable[[], None]) -> Callable[[], None]:
+            def run() -> None:
+                self._switch_page(self.PAGE_CHAT)
+                action()
+
+            return run
+
+        bindings: list[tuple[str, Callable[[], None]]] = [
+            ("Ctrl+N", on_chat(chat.new_conversation)),
+            ("Ctrl+L", on_chat(chat.focus_composer)),
+            ("Ctrl+K", on_chat(chat.focus_history_search)),
+            ("Ctrl+R", on_chat(chat.regenerate_last)),
+            ("Ctrl+,", lambda: self._switch_page(self.PAGE_SETTINGS)),
+            ("F1", self.show_shortcuts),
+        ]
+        for index in range(self._stack.count()):
+            bindings.append((f"Ctrl+{index + 1}", partial(self._switch_page, index)))
+        self._shortcuts = []
+        for keys, handler in bindings:
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            shortcut.activated.connect(handler)
+            self._shortcuts.append(shortcut)
+        # Esc only while a reply is streaming, so it never steals Esc from dialogs/fields.
+        self._stop_shortcut = QShortcut(QKeySequence("Esc"), self)
+        self._stop_shortcut.activated.connect(self._on_escape)
+
+    def _on_escape(self) -> None:
+        if self._chat_page.is_generating:
+            self._chat_page.stop_generation()
+
+    def show_shortcuts(self) -> None:
+        t = self._orchestrator.i18n.t
+        rows = "".join(
+            f"<tr><td style='padding:3px 18px 3px 0'><b>{keys}</b></td><td>{t(f'shortcuts.{key}')}</td></tr>"
+            for keys, key in self.SHORTCUT_HELP
+        )
+        box = QMessageBox(self)
+        box.setWindowTitle(t("shortcuts.title"))
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(f"<table>{rows}</table>")
+        box.exec()
 
     # ----- tray, notifications, quick-ask -------------------------------------
 
