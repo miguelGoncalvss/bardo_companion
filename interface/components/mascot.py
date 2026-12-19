@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -22,7 +22,17 @@ _STATE_TO_ANIMATION = {
     BardoState.SUCCESS: "success",
     BardoState.ERROR: "error",
 }
-_FRAME_MS = {"idle": 420, "thinking": 380, "executing": 260, "success": 600, "error": 600}
+_FRAME_MS = {
+    "jump": 150,
+    "wave": 300,
+    "memory": 450,
+    "searching": 380,
+    "idle": 420,
+    "thinking": 380,
+    "executing": 260,
+    "success": 600,
+    "error": 600,
+}
 
 
 def _dpr() -> float:
@@ -55,7 +65,7 @@ def mascot_pixmap(
     """Return a crisp pixmap no taller than ``height`` logical pixels."""
     rows = list(frame or sprites.IDLE)
     if head_only:
-        rows = rows[HEAD_ROWS[0]:HEAD_ROWS[1]]
+        rows = rows[HEAD_ROWS[0] : HEAD_ROWS[1]]
     dpr = _dpr()
     scale = max(1, int(height * dpr // len(rows)))
     pixmap = QPixmap(_render(tuple(rows), scale))
@@ -67,14 +77,20 @@ def mascot_icon() -> QIcon:
     """Window/taskbar icon: the mascot's head at a few sizes."""
     icon = QIcon()
     for size in (16, 32, 48, 64, 128, 256):
-        rows = sprites.IDLE[HEAD_ROWS[0]:HEAD_ROWS[1]]
+        rows = sprites.IDLE[HEAD_ROWS[0] : HEAD_ROWS[1]]
         scale = max(1, size // len(rows[0]))
         icon.addPixmap(_render(tuple(rows), scale))
     return icon
 
 
 class MascotWidget(QWidget):
-    """Animated mascot reflecting Bardo's state (idle bob + blink, thinking, playing…)."""
+    """Animated mascot reflecting Bardo's state (idle bob + blink, thinking, playing…).
+
+    ``flash`` shows a short reaction (wave, jump, heart…) and then returns to whatever
+    state it should be in; clicking the mascot makes it jump.
+    """
+
+    clicked = Signal()
 
     def __init__(self, height: int = 40, head_only: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -84,19 +100,51 @@ class MascotWidget(QWidget):
         width = math.ceil(sprites.WIDTH * self._scale_logical)
         # Extra headroom so the idle bob never clips.
         self._bob_px = max(1, round(self._scale_logical))
-        self.setFixedSize(width, math.ceil(self._rows * self._scale_logical) + self._bob_px)
+        # Headroom for the idle bob and the (taller) click jump.
+        self.setFixedSize(width, math.ceil(self._rows * self._scale_logical) + self._bob_px * 3)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         self._animation = "idle"
+        self._restore: str | None = None  # animation to return to after a flash
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.timeout.connect(self._end_flash)
         self._frame_index = 0
         self._tick = 0
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance)
         self._timer.start(_FRAME_MS["idle"])
 
     def set_state(self, state: BardoState | str) -> None:
         name = _STATE_TO_ANIMATION.get(state, state) if isinstance(state, BardoState) else state
-        if name not in sprites.FRAMES or name == self._animation:
+        if name not in sprites.FRAMES:
+            return
+        if self._restore is not None:  # a reaction is playing: switch when it ends
+            self._restore = name
+            return
+        self._switch(name)
+
+    def flash(self, animation: str, duration_ms: int = 1500) -> None:
+        """Play a short reaction, then go back to the current state."""
+        if animation not in sprites.FRAMES:
+            return
+        if self._restore is None:
+            self._restore = self._animation
+        self._switch(animation)
+        self._flash_timer.start(duration_ms)
+
+    def _end_flash(self) -> None:
+        target, self._restore = self._restore or "idle", None
+        self._switch(target)
+
+    def mousePressEvent(self, event) -> None:
+        self.flash("jump", 900)
+        self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def _switch(self, name: str) -> None:
+        if name == self._animation:
             return
         self._animation = name
         self._frame_index = 0
@@ -112,7 +160,7 @@ class MascotWidget(QWidget):
     def _current_rows(self) -> list[str]:
         rows = sprites.FRAMES[self._animation][self._frame_index]
         if self._head_only:
-            rows = rows[HEAD_ROWS[0]:HEAD_ROWS[1]]
+            rows = rows[HEAD_ROWS[0] : HEAD_ROWS[1]]
         return rows
 
     def paintEvent(self, _event) -> None:
@@ -128,6 +176,8 @@ class MascotWidget(QWidget):
         bob = 0
         if self._animation in ("idle", "executing") and (self._tick // 2) % 2 == 1:
             bob = self._bob_px
+        elif self._animation == "jump":
+            bob = self._bob_px * (3 if self._tick % 2 == 0 else 1)
         x = (self.width() - logical_w) / 2
         y = self.height() - logical_h - bob
         painter.drawPixmap(QRectF(x, y, logical_w, logical_h), pixmap, QRectF(pixmap.rect()))

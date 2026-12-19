@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -108,6 +109,11 @@ class StatusIndicator(QWidget):
         self._compact = False
         self._mood: str | None = None
         self._mood_detail = ""
+        # Short-lived moods (e.g. "Anotado!") fall back to the previous one by themselves.
+        self._mood_timer = QTimer(self)
+        self._mood_timer.setSingleShot(True)
+        self._mood_timer.timeout.connect(self._end_temporary_mood)
+        self._mood_before: tuple[str | None, str] = (None, "")
         self._sleep_timer = QTimer(self)
         self._sleep_timer.setSingleShot(True)
         self._sleep_timer.timeout.connect(self._fall_asleep)
@@ -165,6 +171,15 @@ class StatusIndicator(QWidget):
         """
         if mood == self._mood and detail == self._mood_detail:
             return
+        duration = self.TEMPORARY_MOODS.get(mood or "")
+        if duration:
+            if not self._mood_timer.isActive():
+                self._mood_before = (self._mood, self._mood_detail)
+            self._mood_timer.start(duration)
+        elif self._mood_timer.isActive():
+            # A real activity started: it replaces the temporary mood when that ends.
+            self._mood_before = (mood, detail)
+            return
         self._mood = mood
         self._mood_detail = detail
         if mood:
@@ -174,6 +189,19 @@ class StatusIndicator(QWidget):
         if mood != "sleeping":
             self._restart_sleep_timer()
         self.retranslate()
+
+    TEMPORARY_MOODS: ClassVar[dict[str, int]] = {"memory": 3000}
+
+    def _end_temporary_mood(self) -> None:
+        self._mood_timer.stop()
+        mood, detail = self._mood_before
+        self._mood_before = (None, "")
+        self._mood = None  # force the update below
+        self.set_mood(mood, detail)
+
+    def wave(self) -> None:
+        """Say hello (app start)."""
+        self._orb.flash("wave", 2600)
 
     def _restart_sleep_timer(self) -> None:
         self._sleep_timer.stop()

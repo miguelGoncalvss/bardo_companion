@@ -702,8 +702,10 @@ class ChatPage(QWidget):
 
     # ----- tools -------------------------------------------------------------------
 
+    SEARCH_TOOLS = ("search_knowledge", "search_conversations", "web_search")
+
     def _on_tool_started(self, tool_name: str, _args: object) -> None:
-        self._set_mood("tool", tool_name)
+        self._set_mood("searching" if tool_name in self.SEARCH_TOOLS else "tool", tool_name)
         self._orchestrator.set_state(BardoState.EXECUTING)
         self._stream_status.setText(self._i18n.t("chat.tool_executing", tool=tool_name))
         self._stream_status.setVisible(True)

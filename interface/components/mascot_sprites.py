@@ -27,6 +27,7 @@ PALETTE: dict[str, str] = {
     "r": "#F4E4C4",  # lute sound hole rim / strings
     "x": "#D64A60",  # error mark
     "q": "#AEBFFF",  # thought bubble / music note / sound waves / "z"
+    "k": "#EF6F8A",  # heart
     "G": "#4C63D2",  # glasses frame (beret blue: contrasts with skin and eyes)
 }
 
@@ -164,6 +165,48 @@ SLEEP_B = _patch(SLEEP_A, {
     3: "qqqq..oooFFfoo....",
 })
 
+# Waving hello: a little hand pops up beside the face.
+WAVE_A = _patch(HAPPY, {
+    9: ".S.oSSSSSSSSSSo...",
+    10: "SSSoSSeSSSSeSSo...",
+    11: ".SSoSeSeSSeSeSo...",
+})
+WAVE_B = _patch(HAPPY, {
+    8: "S..oSSSSSSSSSSo...",
+    9: "SS.oSSSSSSSSSSo...",
+    10: ".SSoSSeSSSSeSSo...",
+})
+# Saved something to memory: big smile and a heart.
+MEMORY_A = _patch(HAPPY, {
+    0: ".k.k.......FF.....",
+    1: "kkkkk.....FFFf....",
+    2: ".kkk.....FFFf.....",
+    3: "..k...oooFFfoo....",
+})
+MEMORY_B = _patch(HAPPY, {
+    0: "...........FF.....",
+    1: ".k.k......FFFf....",
+    2: "kkkkk....FFFf.....",
+    3: ".kkk..oooFFfoo....",
+})
+# Searching the knowledge base: eyes to the side, a magnifying glass.
+SEARCH_A = _patch(_BASE, {
+    0: ".GGG.......FF.....",
+    1: "G.w.G.....FFFf....",
+    2: "G...G....FFFf.....",
+    3: ".GGG..oooFFfoo....",
+    4: "G...ooHHHHHHHHo...",
+    10: "...oSSweSSweSSo...",
+    13: "...oSSSSSmSSSSo.n.",
+})
+SEARCH_B = _patch(SEARCH_A, {
+    0: "..GGG......FF.....",
+    1: ".G.w.G....FFFf....",
+    2: ".G...G...FFFf.....",
+    3: "..GGG.oooFFfoo....",
+    4: ".G..ooHHHHHHHHo...",
+})
+
 FRAMES: dict[str, list[list[str]]] = {
     "idle": [IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, BLINK],
     "thinking": [THINK_A, THINK_B],
@@ -174,6 +217,10 @@ FRAMES: dict[str, list[list[str]]] = {
     "writing": [TALK_A, TALK_B],
     "listening": [LISTEN_A, LISTEN_B],
     "sleeping": [SLEEP_A, SLEEP_B],
+    "wave": [WAVE_A, WAVE_B],
+    "memory": [MEMORY_A, MEMORY_B],
+    "searching": [SEARCH_A, SEARCH_B],
+    "jump": [HAPPY],
 }
 
 WIDTH = _ROW_LEN

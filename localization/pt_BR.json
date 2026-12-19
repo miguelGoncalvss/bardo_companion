@@ -58,6 +58,10 @@
   "mood.tool.desc": "Ação autorizada",
   "mood.sleeping.title": "Cochilando",
   "mood.sleeping.desc": "Sem atividade",
+  "mood.memory.title": "Anotado!",
+  "mood.memory.desc": "Guardei na memória",
+  "mood.searching.title": "Pesquisando",
+  "mood.searching.desc": "Consultando sua base",
 
   "connection.online": "Conectado",
   "connection.offline": "Indisponível",

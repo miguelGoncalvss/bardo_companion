@@ -166,3 +166,26 @@ def test_quick_window_streams_the_answer_and_skips_notification(tmp_path: Path) 
     assert notifications == []  # asked from the quick box: no desktop notification
     window.close()
     app.processEvents()
+
+
+def test_mascot_reactions_and_temporary_moods(tmp_path: Path) -> None:
+    from interface.components.mascot import MascotWidget
+    from interface.components.status_indicator import StatusIndicator
+    from localization.i18n import TranslationManager
+
+    app = _get_qapp()
+    mascot = MascotWidget(height=40)
+    mascot.flash("wave", 50)
+    assert mascot._animation == "wave"
+    mascot.set_state("thinking")  # arrives during the reaction…
+    assert mascot._animation == "wave"
+    mascot._end_flash()  # …and takes over when it ends
+    assert mascot._animation == "thinking"
+
+    indicator = StatusIndicator(TranslationManager("pt_BR"))
+    indicator.set_mood("memory")
+    assert indicator._title_label.text() == "Anotado!"
+    indicator.set_mood("writing")  # real activity waits for the temporary mood
+    indicator._end_temporary_mood()
+    assert indicator._title_label.text() == "Escrevendo"
+    app.processEvents()

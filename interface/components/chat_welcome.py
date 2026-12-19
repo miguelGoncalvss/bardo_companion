@@ -23,6 +23,7 @@ def build_welcome(parent: QWidget, title: str, body: str) -> QWidget:
     layout.addStretch(2)
 
     mascot = MascotWidget(height=100, parent=welcome)  # multiple of 20 rows = crisp pixels
+    mascot.flash("wave", 2600)  # say hello
     layout.addWidget(mascot, alignment=Qt.AlignmentFlag.AlignHCenter)
     layout.addSpacing(18)
 

@@ -132,6 +132,8 @@ class MainWindow(QMainWindow):
         self._poll_system_metrics()
         self._home_page.refresh_activity()
 
+        QTimer.singleShot(400, self._sidebar.wave)
+
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
 
@@ -215,8 +217,10 @@ class MainWindow(QMainWindow):
     def _on_language_changed(self, _language_code: str) -> None:
         self._retranslate_window()
 
-    def _on_activity_recorded(self, _entry: ActivityEntry) -> None:
+    def _on_activity_recorded(self, entry: ActivityEntry) -> None:
         self._home_page.refresh_activity()
+        if entry.message_key == "home.activity.memory_saved":
+            self._sidebar.set_mood("memory")  # heart + "Anotado!" for a moment
 
     def _on_settings_applied(self) -> None:
         self._chat_page.sync_settings()

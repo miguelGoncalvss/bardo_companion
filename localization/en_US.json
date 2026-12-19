@@ -58,6 +58,10 @@
   "mood.tool.desc": "Authorized action",
   "mood.sleeping.title": "Napping",
   "mood.sleeping.desc": "No activity",
+  "mood.memory.title": "Noted!",
+  "mood.memory.desc": "Saved to memory",
+  "mood.searching.title": "Searching",
+  "mood.searching.desc": "Looking it up",
 
   "connection.online": "Connected",
   "connection.offline": "Unavailable",
