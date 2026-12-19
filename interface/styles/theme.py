@@ -88,6 +88,10 @@ def build_stylesheet() -> str:
         background-color: transparent;
         font-family: {FONT_FAMILY};
     }}
+    /* Dialogs are top-level: give them the app background (after the generic rule). */
+    QDialog {{
+        background-color: {p['bg_app']};
+    }}
     QToolTip {{
         background-color: {p['surface_raised']};
         color: {p['text_primary']};

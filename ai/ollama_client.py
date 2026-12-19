@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -184,6 +184,35 @@ class OllamaClient:
         if len(vectors) != len(texts):
             raise OllamaResponseError(f"Expected {len(texts)} embeddings, got {len(vectors)}")
         return [[float(v) for v in vec] for vec in vectors]
+
+    def pull_model(
+        self,
+        model: str,
+        on_progress: Callable[[str, int, int], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        """Download ``model`` through /api/pull, reporting (status, completed, total) bytes."""
+        try:
+            with self._client.stream(
+                "POST", "/api/pull", json={"model": model, "stream": True}, timeout=httpx.Timeout(None, connect=10.0)
+            ) as response:
+                if response.status_code >= 400:
+                    raise OllamaResponseError(
+                        f"Ollama /api/pull failed ({response.status_code}): {self._extract_error_message(response)}"
+                    )
+                for line in response.iter_lines():
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise GenerationCancelledError("Model download cancelled.")
+                    if not line.strip():
+                        continue
+                    data = json.loads(line)
+                    if data.get("error"):
+                        raise OllamaResponseError(str(data["error"]))
+                    if on_progress is not None:
+                        status = str(data.get("status", ""))
+                        on_progress(status, int(data.get("completed") or 0), int(data.get("total") or 0))
+        except httpx.HTTPError as exc:
+            raise OllamaConnectionError(f"Could not reach Ollama: {exc}") from exc
 
     def list_running(self) -> dict[str, tuple[int, int]]:
         """Loaded models from /api/ps as {name: (total_bytes, bytes_in_vram)}."""

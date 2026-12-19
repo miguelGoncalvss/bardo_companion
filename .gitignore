@@ -36,3 +36,6 @@ Thumbs.db
 
 # Local manual backups (pre-git)
 .ui_backup_*/
+
+# Generated build artifacts
+packaging/bardo.ico

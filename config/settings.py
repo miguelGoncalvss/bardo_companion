@@ -20,7 +20,13 @@ LEGACY_DATABASE_PATH = r"D:\BARDODNB\bardo.db"
 
 
 def get_user_data_dir() -> Path:
-    """Per-user application data folder (%APPDATA%\\Bardo, ~/Library/..., ~/.local/share/...)."""
+    """Per-user application data folder (%APPDATA%\\Bardo, ~/Library/..., ~/.local/share/...).
+
+    ``BARDO_DATA_DIR`` overrides it (isolated profiles, packaging self-tests).
+    """
+    override = os.environ.get("BARDO_DATA_DIR")
+    if override:
+        return Path(override)
     if os.name == "nt":
         base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
@@ -32,7 +38,7 @@ def get_user_data_dir() -> Path:
 
 def default_database_path() -> str:
     """Default database file: the legacy location if it already exists, else the user data dir."""
-    if Path(LEGACY_DATABASE_PATH).exists():
+    if not os.environ.get("BARDO_DATA_DIR") and Path(LEGACY_DATABASE_PATH).exists():
         return LEGACY_DATABASE_PATH
     return str(get_user_data_dir() / "bardo.db")
 
@@ -45,9 +51,22 @@ def get_project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+APP_VERSION = "0.7.0"
+
+
+def is_frozen() -> bool:
+    """True when running from the PyInstaller executable."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def get_default_data_dir() -> Path:
-    """Return the default directory for local runtime data."""
-    data_dir = get_project_root() / "data"
+    """Directory for settings, logs and legacy data.
+
+    From source it is the project's data/ folder; inside the executable the install
+    folder may not be writable, so the per-user data folder is used instead.
+    """
+    use_user_dir = is_frozen() or bool(os.environ.get("BARDO_DATA_DIR"))
+    data_dir = get_user_data_dir() if use_user_dir else get_project_root() / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
 
@@ -123,6 +142,8 @@ class AppSettings(BaseModel):
     stt_model: str = Field(default="base")
     auto_send_dictation: bool = Field(default=False)
     auto_speak_replies: bool = Field(default=False)
+    # The first-run assistant is shown once, only if Ollama or a model is missing.
+    first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
 

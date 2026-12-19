@@ -14,6 +14,7 @@ from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
+from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
@@ -291,6 +292,19 @@ class MainWindow(QMainWindow):
         self._home_page.update_health(status)
         self._settings_page.update_health(status)
         self._chat_page.sync_thinking_support()
+        self._maybe_first_run()
+
+    def _maybe_first_run(self) -> None:
+        """Offer the first-run assistant once, and only when something is missing."""
+        if self._orchestrator.settings.first_run_done or getattr(self, "_first_run_open", False):
+            return
+        if not missing_requirements(self._orchestrator):
+            self._orchestrator.update_settings(first_run_done=True)  # already set up
+            return
+        self._first_run_open = True
+        dialog = FirstRunDialog(self._orchestrator, self)
+        dialog.finished.connect(lambda _code: self.trigger_health_check())
+        dialog.open()
 
     def _refresh_model_residency(self) -> None:
         if self._residency_worker is not None and self._residency_worker.isRunning():

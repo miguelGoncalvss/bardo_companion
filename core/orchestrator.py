@@ -226,6 +226,11 @@ class BardoOrchestrator:
         )
         return self.assistant.summarize_if_needed(options)
 
+    def update_settings(self, **changes) -> None:
+        """Persist simple flags without re-applying every setting (validated)."""
+        self.settings = AppSettings.model_validate({**self.settings.model_dump(), **changes})
+        self.settings_store.save(self.settings)
+
     def set_think_enabled(self, enabled: bool) -> None:
         """Persist the chat's "Pensar" toggle without re-applying every other setting."""
         if self.settings.think_enabled == enabled:
