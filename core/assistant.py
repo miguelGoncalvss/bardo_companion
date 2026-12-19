@@ -13,7 +13,7 @@ from typing import Any
 from ai.model_manager import ModelManager
 from ai.ollama_client import GenerationCancelledError, OllamaClient, OllamaResponseError
 from ai.prompts import PromptBuilder
-from ai.schemas import ChatMessage, ChatOptions, GenerationStats, StreamChunk, ToolCall
+from ai.schemas import ChatMessage, ChatOptions, GenerationStats, Source, StreamChunk, ToolCall
 from core.context import ContextManager
 from core.permissions import ConfirmationCallback
 from core.token_budget import TokenEstimator
@@ -39,6 +39,24 @@ class GenerationResult:
     saved_memories: list[MemoryItem] = field(default_factory=list)
     recalled_memories: list[MemoryItem] = field(default_factory=list)
     stats: GenerationStats | None = None
+    sources: list[Source] = field(default_factory=list)
+
+
+def sources_from_tools(results: list[ToolResult]) -> list[Source]:
+    """Files and pages behind a reply, deduplicated, in the order they were consulted."""
+    found: dict[str, Source] = {}
+    for result in results:
+        if not result.success:
+            continue
+        for item in result.data.get("results", []) or []:
+            if result.tool_name == "search_knowledge" and item.get("path"):
+                target, title = item["path"], item.get("source")
+            elif result.tool_name == "web_search" and item.get("url"):
+                target, title = item["url"], item.get("title")
+            else:
+                continue
+            found.setdefault(target, Source(title=str(title or target), target=target))
+    return list(found.values())[:8]
 
 
 class BardoAssistant:
@@ -379,6 +397,7 @@ class BardoAssistant:
                             tool_calls=round_tool_calls,
                             stats=stats,
                             thinking="".join(thinking_parts),
+                            sources=sources_from_tools(all_tool_results),
                         )
                     )
                 break
@@ -410,6 +429,7 @@ class BardoAssistant:
                         content=partial,
                         stats=stats,
                         thinking="".join(thinking_parts),
+                        sources=sources_from_tools(all_tool_results),
                     )
                 )
         finally:
@@ -421,6 +441,7 @@ class BardoAssistant:
             thinking="".join(thinking_parts),
             tool_calls=all_tool_calls,
             tool_results=all_tool_results,
+            sources=sources_from_tools(all_tool_results),
             cancelled=cancelled,
             model=model_name,
             saved_memories=saved_memories,

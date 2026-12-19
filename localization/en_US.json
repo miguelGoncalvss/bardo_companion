@@ -139,6 +139,7 @@
   "chat.welcome_body": "Your local intelligence powered by {model}. Ask questions, store memories ('Remember that...'), or use authorized tools like system diagnostics, file search, and storage analysis.",
   "chat.input_placeholder": "Message Bardo…",
   "chat.composer_hint": "Enter to send · Shift+Enter for new line",
+  "chat.sources": "Sources:",
   "chat.attach_title": "Choose images to send to Bardo",
   "chat.attach_tooltip": "Attach image (you can also drag it in or paste with Ctrl+V)",
   "chat.attach_no_vision": "{model} cannot see images. Use a vision model such as qwen3.5:4b.",

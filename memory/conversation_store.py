@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import selectinload
 
-from ai.schemas import ChatMessage, GenerationStats, ToolCall
+from ai.schemas import ChatMessage, GenerationStats, Source, ToolCall
 from core.context import Conversation
 from memory.database import ConversationRecord, DatabaseManager, MessageRecord
 
@@ -21,6 +21,18 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+# Message columns an in-place update may change.
+_EDITABLE_COLUMNS = (
+    "content",
+    "tool_calls_json",
+    "tool_name",
+    "stats_json",
+    "thinking",
+    "images_json",
+    "sources_json",
+)
 
 
 def _stats_json(msg: ChatMessage) -> str | None:
@@ -146,7 +158,7 @@ class SQLiteConversationRepository:
             if record is None:
                 return
             fresh = self._to_message_record(record.conversation_id, message)
-            for column in ("content", "tool_calls_json", "tool_name", "stats_json", "thinking", "images_json"):
+            for column in _EDITABLE_COLUMNS:
                 setattr(record, column, getattr(fresh, column))
 
     def update_conversation(self, conv: Conversation) -> None:
@@ -226,6 +238,7 @@ class SQLiteConversationRepository:
             stats_json=_stats_json(msg),
             thinking=msg.thinking or None,
             images_json=json.dumps(msg.images, ensure_ascii=False) if msg.images else None,
+            sources_json=json.dumps([s.model_dump() for s in msg.sources], ensure_ascii=False) if msg.sources else None,
         )
 
     @staticmethod
@@ -249,7 +262,14 @@ class SQLiteConversationRepository:
                 images = [str(p) for p in json.loads(m.images_json)]
             except Exception as exc:
                 logger.warning("Ignoring malformed images_json in message %s: %s", m.id, exc)
+        sources: list[Source] = []
+        if m.sources_json:
+            try:
+                sources = [Source.model_validate(item) for item in json.loads(m.sources_json)]
+            except Exception as exc:
+                logger.warning("Ignoring malformed sources_json in message %s: %s", m.id, exc)
         return ChatMessage(
+            sources=sources,
             role=m.role,  # type: ignore[arg-type]
             content=m.content,
             timestamp=_ensure_utc(m.timestamp),

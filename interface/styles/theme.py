@@ -563,6 +563,15 @@ def build_stylesheet() -> str:
     QPushButton#ThumbRemove:hover {{ background-color: {p['danger']}; }}
     QPushButton#IconButton[recording="true"] {{ background-color: {p['danger']}; }}
     QPushButton#IconButton[speaking="true"] {{ background-color: {p['accent_soft']}; }}
+    QPushButton#SourceChip {{
+        background-color: {p['surface_raised']};
+        border: 1px solid {p['border']};
+        border-radius: 10px;
+        padding: 2px 9px 2px 6px;
+        font-size: 11.5px;
+        color: {p['text_secondary']};
+    }}
+    QPushButton#SourceChip:hover {{ color: {p['text_primary']}; border-color: {p['border_strong']}; }}
     QFrame#QuickPanel {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};

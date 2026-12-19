@@ -43,6 +43,13 @@ class GenerationStats(BaseModel):
     vram_total_mb: float | None = None
 
 
+class Source(BaseModel):
+    """A file or web page a reply was based on (shown as a clickable chip)."""
+
+    title: str
+    target: str  # local file path or http(s) URL
+
+
 class ChatMessage(BaseModel):
     """Single message within a conversation."""
 
@@ -54,6 +61,8 @@ class ChatMessage(BaseModel):
     # Local-only metadata; never sent to Ollama (see to_ollama_payload).
     stats: GenerationStats | None = None
     thinking: str = ""  # the model's visible reasoning for this reply, if any
+    # Files / pages the reply was based on (from search_knowledge / web_search).
+    sources: list[Source] = Field(default_factory=list)
     # Local image file paths attached to this message (sent base64 to vision models).
     images: list[str] = Field(default_factory=list)
     # Database row id once persisted (lets the store update this message in place).

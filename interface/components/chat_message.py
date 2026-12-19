@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ai.schemas import GenerationStats
+from ai.schemas import GenerationStats, Source
 from interface.components.icons import icon_size, make_icon
 from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
@@ -96,6 +96,7 @@ class ChatMessageWidget(QWidget):
         self._stats_label: QLabel | None = None
         self.thinking: ThinkingBlock | None = None
         self.speak_button: QPushButton | None = None
+        self._sources_host: QWidget | None = None
         self.stats: GenerationStats | None = None  # shown under assistant replies, if any
         ts = (timestamp or datetime.now()).astimezone()
 
@@ -176,6 +177,14 @@ class ChatMessageWidget(QWidget):
             body.addWidget(self._browser)
             column.addLayout(body)
 
+            # Files / pages the answer was based on, as clickable chips.
+            self._sources_host = QWidget(self)
+            self._sources_row = QHBoxLayout(self._sources_host)
+            self._sources_row.setContentsMargins(30, 2, 0, 0)
+            self._sources_row.setSpacing(6)
+            self._sources_host.setVisible(False)
+            column.addWidget(self._sources_host)
+
             # Discreet per-reply metrics (thinking time, tokens, speed, CPU).
             self._stats_label = QLabel(self)
             self._stats_label.setObjectName("MessageStats")
@@ -217,6 +226,36 @@ class ChatMessageWidget(QWidget):
 
     def set_role_label(self, label: str) -> None:
         self._role_label.setText(label)
+
+    def set_sources(self, sources: list[Source], label: str = "") -> None:
+        """Show the files/pages behind this reply (click opens them)."""
+        if self._sources_host is None:
+            return
+        while self._sources_row.count():
+            item = self._sources_row.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        if not sources:
+            self._sources_host.setVisible(False)
+            return
+        if label:
+            caption = QLabel(label, self._sources_host)
+            caption.setObjectName("MessageStats")
+            self._sources_row.addWidget(caption)
+        for source in sources:
+            is_web = source.target.startswith(("http://", "https://"))
+            chip = QPushButton(source.title[:40] + ("…" if len(source.title) > 40 else ""), self._sources_host)
+            chip.setObjectName("SourceChip")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setIcon(make_icon("search" if is_web else "book", PALETTE["text_secondary"], 13))
+            chip.setIconSize(icon_size(13))
+            chip.setToolTip(source.target)
+            url = QUrl(source.target) if is_web else QUrl.fromLocalFile(source.target)
+            chip.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(u))
+            self._sources_row.addWidget(chip)
+        self._sources_row.addStretch(1)
+        self._sources_host.setVisible(True)
 
     def set_stats_text(self, text: str, tooltip: str = "") -> None:
         """Show a one-line metrics summary under an assistant reply (no-op for user messages)."""

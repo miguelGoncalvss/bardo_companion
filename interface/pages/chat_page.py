@@ -627,6 +627,7 @@ class ChatPage(QWidget):
             else:
                 bubble.set_text(result.content or "")
             bubble.finalize_stream()
+            bubble.set_sources(getattr(result, "sources", []), self._i18n.t("chat.sources"))
 
         self._active_assistant_bubble = None
         self._set_generating_ui(False)
@@ -871,6 +872,8 @@ class ChatPage(QWidget):
                 bubble.thinking.set_text(msg.thinking)
             if msg.stats is not None:
                 self._apply_stats(bubble, msg.stats)
+            if msg.sources:
+                bubble.set_sources(msg.sources, self._i18n.t("chat.sources"))
             self._insert_bubble(bubble)
 
         QTimer.singleShot(25, self._scroll_to_bottom)
