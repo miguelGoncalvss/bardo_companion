@@ -1,0 +1,45 @@
+"""Attached images: copied into the user data folder, downscaled for the model."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
+
+from config.settings import get_user_data_dir
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+MAX_SIDE = 1024  # larger images cost many more tokens without helping a 4B model
+
+
+def attachments_dir() -> Path:
+    folder = get_user_data_dir() / "attachments"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def is_image_file(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in IMAGE_EXTENSIONS
+
+
+def save_attachment(source: QImage | str | Path, folder: Path | None = None) -> str | None:
+    """Store a downscaled copy (JPEG, or PNG when transparent); returns its path or None."""
+    image = source if isinstance(source, QImage) else QImage(str(source))
+    if image.isNull():
+        return None
+    if max(image.width(), image.height()) > MAX_SIDE:
+        image = image.scaled(
+            MAX_SIDE, MAX_SIDE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+    target_dir = folder or attachments_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    if image.hasAlphaChannel():
+        target = target_dir / f"{uuid.uuid4().hex[:16]}.png"
+        ok = image.save(str(target), "PNG")  # type: ignore[call-overload]  # stub says bytes; runtime wants str
+    else:
+        target = target_dir / f"{uuid.uuid4().hex[:16]}.jpg"
+        rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+        ok = rgb.save(str(target), "JPG", 90)  # type: ignore[call-overload]  # stub says bytes; runtime wants str
+    return str(target) if ok else None

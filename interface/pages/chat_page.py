@@ -14,6 +14,7 @@ import threading
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -29,6 +30,7 @@ from core.assistant import GenerationResult
 from core.orchestrator import BardoOrchestrator
 from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
+from interface.attachments import is_image_file, save_attachment
 from interface.components.chat_message import ChatMessageWidget
 from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
@@ -127,6 +129,9 @@ class ChatPage(QWidget):
         self._composer.input.textChanged.connect(self._on_input_text_changed)
         self._composer.think_button.setChecked(self._orchestrator.settings.think_enabled)
         self._composer.think_button.toggled.connect(self._on_think_toggled)
+        self._composer.attach_requested.connect(self._on_attach_clicked)
+        self._composer.input.image_pasted.connect(self._attach_image)
+        self.setAcceptDrops(True)
         chat_col.addWidget(self._composer)
         # Short aliases used across the page (and by tests).
         self._input_edit = self._composer.input
@@ -247,6 +252,7 @@ class ChatPage(QWidget):
         finally:
             btn.blockSignals(False)
         self._refresh_think_button()
+        self._refresh_attach_button()
 
     def _refresh_think_button(self) -> None:
         btn = self._think_btn
@@ -263,6 +269,52 @@ class ChatPage(QWidget):
         btn.setIcon(make_icon("think", color, 15))
         btn.setText(self._i18n.t("chat.think.label"))
         btn.setToolTip(tooltip)
+
+    # ----- image attachments --------------------------------------------------------
+
+    def _vision_allowed(self) -> bool:
+        return self._orchestrator.model_manager.supports_vision() is not False
+
+    def _attach_image(self, source) -> None:
+        if not self._vision_allowed():
+            return
+        path = save_attachment(source)
+        if path:
+            self._composer.add_attachment(path)
+
+    def _on_attach_clicked(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self, self._i18n.t("chat.attach_title"), "", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"
+        )
+        for file in files:
+            self._attach_image(file)
+
+    def dragEnterEvent(self, event) -> None:
+        mime = event.mimeData()
+        if self._vision_allowed() and (
+            mime.hasImage() or any(is_image_file(url.toLocalFile()) for url in mime.urls())
+        ):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        mime = event.mimeData()
+        if mime.hasImage():
+            self._attach_image(mime.imageData())
+        for url in mime.urls():
+            if is_image_file(url.toLocalFile()):
+                self._attach_image(url.toLocalFile())
+        event.acceptProposedAction()
+
+    def _refresh_attach_button(self) -> None:
+        vision = self._orchestrator.model_manager.supports_vision()
+        button = self._composer.attach_button
+        button.setEnabled(vision is not False)
+        model = self._orchestrator.model_manager.active_model
+        button.setToolTip(
+            self._i18n.t("chat.attach_tooltip")
+            if vision is not False
+            else self._i18n.t("chat.attach_no_vision", model=model)
+        )
 
     # ----- mascot mood -----------------------------------------------------------
 
@@ -322,19 +374,23 @@ class ChatPage(QWidget):
         if self._is_generating():
             return
         text = self._composer.text().strip()
-        if not text:
+        images = self._composer.attachments() if self._vision_allowed() else []
+        if not text and not images:
             return
+        if not text:
+            text = self._i18n.t("chat.describe_image")
 
         self._idle_reset_timer.stop()
         self._error_banner.setVisible(False)
         self._memory_notice.setVisible(False)
         # Clearing must not flash the mascot back to "ready" before it starts thinking.
         self._composer.clear_silently()
+        self._composer.clear_attachments()
 
         if not self._message_widgets:
             self._clear_message_widgets()  # remove the welcome view
 
-        self._insert_bubble(self._make_bubble("user", text))
+        self._insert_bubble(self._make_bubble("user", text, images=images))
         assistant_bubble = self._make_bubble("assistant", "...")
         self._active_assistant_bubble = assistant_bubble
         self._received_any_chunk = False
@@ -360,6 +416,7 @@ class ChatPage(QWidget):
             user_text=text,
             options=options,
             parent=self,
+            images=images,
         )
         self._worker.chunk_received.connect(self._on_chunk_received)
         self._worker.thinking_received.connect(self._on_thinking_received)
@@ -602,8 +659,11 @@ class ChatPage(QWidget):
 
     # ----- message view ---------------------------------------------------------------
 
-    def _make_bubble(self, role: str, content: str, message=None) -> ChatMessageWidget:
+    def _make_bubble(self, role: str, content: str, message=None, images: list[str] | None = None) -> ChatMessageWidget:
+        if images is None and message is not None:
+            images = message.images
         bubble = ChatMessageWidget(
+            images=images,
             role=role,
             role_label=self._i18n.t("chat.role.user" if role == "user" else "chat.role.assistant"),
             content=content,
@@ -686,6 +746,7 @@ class ChatPage(QWidget):
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
+        self._refresh_attach_button()
         self._history_toggle.setToolTip(t("chat.toggle_history"))
         self._composer.send_button.setToolTip(t("chat.send"))
         self._composer.stop_button.setToolTip(t("chat.stop"))

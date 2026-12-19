@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats
+from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
@@ -73,6 +74,7 @@ class ChatMessageWidget(QWidget):
         renderer: MarkdownRenderer,
         timestamp: datetime | None = None,
         parent: QWidget | None = None,
+        images: list[str] | None = None,
     ) -> None:
         super().__init__(parent)
         self._role = role
@@ -114,6 +116,13 @@ class ChatMessageWidget(QWidget):
 
             column = QVBoxLayout()
             column.setSpacing(4)
+            if images:
+                thumbs = QHBoxLayout()
+                thumbs.setSpacing(6)
+                thumbs.addStretch(1)
+                for path in images:
+                    thumbs.addWidget(ImageThumb(path, height=120, parent=self))
+                column.addLayout(thumbs)
             column.addWidget(bubble)
             meta = QHBoxLayout()
             meta.addStretch(1)

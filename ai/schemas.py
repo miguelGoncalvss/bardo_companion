@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -67,7 +69,18 @@ class ChatMessage(BaseModel):
             payload["tool_calls"] = [call.model_dump(mode="json") for call in self.tool_calls]
         if self.tool_name:
             payload["tool_name"] = self.tool_name
+        if self.images:
+            encoded = [_encode_image(path) for path in self.images]
+            payload["images"] = [img for img in encoded if img]
         return payload
+
+
+def _encode_image(path: str) -> str:
+    """Base64 of an attached image file ('' if it no longer exists)."""
+    try:
+        return base64.b64encode(Path(path).read_bytes()).decode("ascii")
+    except OSError:
+        return ""
 
 
 class ChatOptions(BaseModel):

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QMimeData, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
 from interface.components.icons import icon_size, make_icon
+from interface.components.image_thumb import ImageThumb
 from interface.styles.theme import PALETTE, repolish
 
 
@@ -15,6 +16,7 @@ class ChatInputEdit(QPlainTextEdit):
 
     submit_requested = Signal()
     focus_changed = Signal(bool)
+    image_pasted = Signal(object)  # QImage
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -29,6 +31,16 @@ class ChatInputEdit(QPlainTextEdit):
     def focusOutEvent(self, event) -> None:
         super().focusOutEvent(event)
         self.focus_changed.emit(False)
+
+    def canInsertFromMimeData(self, source: QMimeData) -> bool:
+        return source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        """Pasting a screenshot (Ctrl+V) attaches it instead of inserting nothing."""
+        if source.hasImage():
+            self.image_pasted.emit(source.imageData())
+            return
+        super().insertFromMimeData(source)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
@@ -49,13 +61,24 @@ class Composer(QFrame):
 
     submit_requested = Signal()
     stop_requested = Signal()
+    attach_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("Composer")
+        self._attachments: list[str] = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 8, 8, 8)
         outer.setSpacing(4)
+
+        # Images waiting to be sent with the next message.
+        self._strip_host = QWidget(self)
+        self._strip = QHBoxLayout(self._strip_host)
+        self._strip.setContentsMargins(0, 4, 0, 4)
+        self._strip.setSpacing(8)
+        self._strip.addStretch(1)
+        self._strip_host.setVisible(False)
+        outer.addWidget(self._strip_host)
 
         self.input = ChatInputEdit(self)
         self.input.submit_requested.connect(self.submit_requested.emit)
@@ -74,6 +97,15 @@ class Composer(QFrame):
         self.think_button.setIconSize(icon_size(15))
         self.think_button.setFixedHeight(28)
         bar.addWidget(self.think_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self.attach_button = QPushButton(self)
+        self.attach_button.setObjectName("IconButton")
+        self.attach_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.attach_button.setIcon(make_icon("image", PALETTE["text_secondary"], 17))
+        self.attach_button.setIconSize(icon_size(17))
+        self.attach_button.setFixedSize(30, 30)
+        self.attach_button.clicked.connect(self.attach_requested.emit)
+        bar.addWidget(self.attach_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         self.extra_left = QHBoxLayout()
         self.extra_left.setSpacing(6)
@@ -104,6 +136,36 @@ class Composer(QFrame):
         self.stop_button.setVisible(generating)
         self.stop_button.setEnabled(generating)
         self.input.setReadOnly(generating)
+
+    # ----- attachments --------------------------------------------------------
+
+    def add_attachment(self, path: str) -> None:
+        if path in self._attachments:
+            return
+        self._attachments.append(path)
+        thumb = ImageThumb(path, height=56, removable=True, parent=self._strip_host)
+        thumb.removed.connect(self.remove_attachment)
+        self._strip.insertWidget(self._strip.count() - 1, thumb)
+        self._strip_host.setVisible(True)
+
+    def remove_attachment(self, path: str) -> None:
+        if path in self._attachments:
+            self._attachments.remove(path)
+        for index in range(self._strip.count()):
+            item = self._strip.itemAt(index)
+            widget = item.widget() if item is not None else None
+            if isinstance(widget, ImageThumb) and widget.path == path:
+                self._strip.removeWidget(widget)
+                widget.deleteLater()
+                break
+        self._strip_host.setVisible(bool(self._attachments))
+
+    def attachments(self) -> list[str]:
+        return list(self._attachments)
+
+    def clear_attachments(self) -> None:
+        for path in list(self._attachments):
+            self.remove_attachment(path)
 
     def text(self) -> str:
         return self.input.toPlainText()

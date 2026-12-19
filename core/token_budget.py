@@ -17,6 +17,8 @@ from ai.schemas import ChatMessage
 
 # Per-message framing tokens (role markers, separators) added by chat templates.
 MESSAGE_OVERHEAD_TOKENS = 4
+# Rough cost of one attached image (≤1024 px side) for vision models.
+IMAGE_TOKENS = 600
 
 
 class TokenEstimator:
@@ -33,6 +35,7 @@ class TokenEstimator:
 
     def estimate_message(self, message: ChatMessage) -> int:
         tokens = self.estimate(message.content) + MESSAGE_OVERHEAD_TOKENS
+        tokens += IMAGE_TOKENS * len(message.images)
         if message.tool_calls:
             tokens += self.estimate(json.dumps([c.model_dump(mode="json") for c in message.tool_calls]))
         return tokens

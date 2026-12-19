@@ -24,6 +24,7 @@ class ModelManager:
         self._active_model = active_model.strip() or self.DEFAULT_MODEL
         self._installed_models: list[ModelInfo] = []
         self._thinking_support: dict[str, ThinkingSupport] = {}
+        self._capabilities: dict[str, list[str]] = {}
         self._gpu_fraction: float | None = None
 
     @property
@@ -64,7 +65,9 @@ class ModelManager:
     def _refresh_thinking_support(self, model_name: str) -> None:
         """Cache what the model allows for `think` (runs on the health-check worker thread)."""
         try:
-            self._thinking_support[model_name] = self._client.get_thinking_support(model_name)
+            details = self._client.show_model(model_name)
+            self._capabilities[model_name] = [str(c) for c in details.get("capabilities") or []]
+            self._thinking_support[model_name] = self._client.get_thinking_support(model_name, details)
         except Exception as exc:
             logger.info("Could not read thinking support for '%s': %s", model_name, exc)
             self._thinking_support.pop(model_name, None)
@@ -88,6 +91,11 @@ class ModelManager:
     def gpu_fraction(self) -> float | None:
         """Share of the active model held in GPU memory (from the last refresh)."""
         return self._gpu_fraction
+
+    def supports_vision(self, model_name: str | None = None) -> bool | None:
+        """True/False once known from /api/show (None until a health check has read it)."""
+        caps = self._capabilities.get((model_name or self._active_model).strip())
+        return None if caps is None else "vision" in caps
 
     def thinking_support(self, model_name: str | None = None) -> ThinkingSupport | None:
         """Cached thinking support for the model (None until a health check has read it)."""

@@ -197,13 +197,8 @@ class OllamaClient:
                 running[name] = (int(item.get("size") or 0), int(item.get("size_vram") or 0))
         return running
 
-    def get_thinking_support(self, model: str) -> ThinkingSupport:
-        """Ask Ollama whether ``model`` can reason and whether reasoning can be toggled.
-
-        Newer Ollama versions return ``"thinking": {"values": [false, true]}`` from
-        /api/show; older ones only list the "thinking" capability, in which case the
-        flag is assumed to be toggleable.
-        """
+    def show_model(self, model: str) -> dict[str, Any]:
+        """Raw /api/show details (capabilities, thinking levels, parameters…)."""
         response = self._client.post(
             "/api/show",
             json={"model": model},
@@ -213,7 +208,16 @@ class OllamaClient:
             raise OllamaResponseError(
                 f"Ollama /api/show failed ({response.status_code}): {self._extract_error_message(response)}"
             )
-        data = response.json()
+        return dict(response.json())
+
+    def get_thinking_support(self, model: str, details: dict[str, Any] | None = None) -> ThinkingSupport:
+        """Whether ``model`` can reason and whether reasoning can be toggled.
+
+        Newer Ollama versions return ``"thinking": {"values": [false, true]}`` from
+        /api/show; older ones only list the "thinking" capability, in which case the
+        flag is assumed to be toggleable.
+        """
+        data = details if details is not None else self.show_model(model)
         capabilities = data.get("capabilities") or []
         if "thinking" not in capabilities:
             return ThinkingSupport(capable=False)

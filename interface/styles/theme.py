@@ -547,6 +547,16 @@ def build_stylesheet() -> str:
         font-size: 11px;
         color: {p['text_muted']};
     }}
+    QLabel#ImageThumb {{
+        border: 1px solid {p['border_strong']};
+        border-radius: 6px;
+    }}
+    QPushButton#ThumbRemove {{
+        background-color: rgba(0, 0, 0, 0.65);
+        border: none;
+        border-radius: 10px;
+    }}
+    QPushButton#ThumbRemove:hover {{ background-color: {p['danger']}; }}
     QFrame#QuickPanel {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};

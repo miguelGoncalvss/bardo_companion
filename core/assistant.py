@@ -157,6 +157,7 @@ class BardoAssistant:
         on_tool_start: Callable[[str, dict[str, Any]], None] | None = None,
         on_tool_result: Callable[[ToolResult], None] | None = None,
         confirmation_callback: ConfirmationCallback | None = None,
+        images: list[str] | None = None,
     ) -> GenerationResult:
         """Append user prompt, handle memory & structured tool calling, stream reply, and persist."""
         cleaned = user_text.strip()
@@ -170,7 +171,7 @@ class BardoAssistant:
             self._cancel_event.clear()
 
         model_name = self._model_manager.active_model
-        user_message = ChatMessage(role="user", content=cleaned)
+        user_message = ChatMessage(role="user", content=cleaned, images=list(images or []))
         # Persist conversation first so foreign keys from memories/audits resolve cleanly.
         self._context.append_message(user_message)
 

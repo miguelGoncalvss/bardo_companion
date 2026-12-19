@@ -44,6 +44,11 @@ _ICONS: dict[str, str] = {
         '<path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v14H6.5A1.5 1.5 0 0 0 5 19.5z"/>'
         '<path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3M9 8h6"/>'
     ),
+    "image": (
+        '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/>'
+        '<path d="m4 18 5-5 4 4 3-3 4 4"/>'
+    ),
+    "close": '<path d="M6 6l12 12M18 6 6 18"/>',
     "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
