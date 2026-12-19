@@ -184,6 +184,19 @@ class MessageEmbeddingRecord(Base):
     vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
+class ActivityRecord(Base):
+    """One entry of the activity feed shown on the Home page (v0.4)."""
+
+    __tablename__ = "activity_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="idle", nullable=False)
+    params_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # Local wall-clock time, as displayed.
+    timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 class DatabaseManager:
     """Manages SQLite engine lifecycle, schema initialization, and transactional sessions."""
 

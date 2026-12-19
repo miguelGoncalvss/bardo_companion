@@ -24,6 +24,7 @@ from core.states import BardoState
 from knowledge.embedder import Embedder
 from knowledge.knowledge_base import IndexReport, KnowledgeBase
 from localization.i18n import TranslationManager
+from memory.activity_store import SQLiteActivityStore
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
 from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemorySource
@@ -120,6 +121,7 @@ class BardoOrchestrator:
         self._state_listeners: list[StateListener] = []
         self._last_health: HealthStatus | None = None
 
+        self.activity_log.attach_store(SQLiteActivityStore(self.db))
         self.activity_log.record("home.activity.app_started", BardoState.IDLE)
 
     @property

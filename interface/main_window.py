@@ -22,6 +22,8 @@ from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
 from interface.styles.theme import build_stylesheet
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
+from monitoring.alerts import SystemAlerts
+from monitoring.gpu_monitor import GpuUsageSampler
 from monitoring.system_monitor import SystemMonitor
 
 logger = logging.getLogger(__name__)
@@ -66,7 +68,9 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(self._sidebar)
 
         self._stack = QStackedWidget(root)
-        self._home_page = HomePage(self._orchestrator, parent=self._stack)
+        self._gpu_monitor = GpuUsageSampler()
+        self._alerts = SystemAlerts()
+        self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
         self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
         self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
@@ -164,8 +168,22 @@ class MainWindow(QMainWindow):
         try:
             snapshot = self._system_monitor.get_snapshot()
             self._home_page.update_system_snapshot(snapshot)
+            self._home_page.update_gpu(self._gpu_monitor.snapshot())
+            self._home_page.update_alerts(self._alerts.evaluate(snapshot))
+            for alert in self._alerts.newly_raised:
+                self._on_resource_alert(alert)
         except Exception as exc:
             logger.warning("Failed collecting system snapshot: %s", exc)
+
+    def _on_resource_alert(self, alert) -> None:
+        """A resource just crossed its threshold: log it (and notify, when a tray exists)."""
+        self._orchestrator.activity_log.record(
+            f"home.alert.{alert.key}", BardoState.ERROR, value=f"{alert.value:.0f}"
+        )
+        notify = getattr(self, "notify", None)
+        if callable(notify):
+            i18n = self._orchestrator.i18n
+            notify(i18n.t("notify.resource_title"), i18n.t(f"home.alert.{alert.key}", value=f"{alert.value:.0f}"))
 
     def trigger_health_check(self) -> None:
         """Probe Ollama connectivity in a background worker thread."""

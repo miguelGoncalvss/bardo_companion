@@ -24,6 +24,8 @@ from interface.components.layout import PageHeader, ResponsiveGrid, divider, scr
 from interface.components.metric_card import MetricCard
 from interface.components.status_indicator import state_color
 from interface.styles.theme import PALETTE, repolish
+from monitoring.alerts import Alert
+from monitoring.gpu_monitor import GpuSnapshot
 from monitoring.system_monitor import SystemSnapshot
 
 
@@ -33,7 +35,12 @@ class HomePage(QWidget):
     quick_command_submitted = Signal(str)
     retry_connection_requested = Signal()
 
-    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        orchestrator: BardoOrchestrator,
+        parent: QWidget | None = None,
+        gpu_available: bool = False,
+    ) -> None:
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
@@ -46,7 +53,32 @@ class HomePage(QWidget):
         self._header = PageHeader(self)
         self._greeting_label = self._header.title
         self._subtitle_label = self._header.subtitle
+        self._analyze_btn = QPushButton(self._header)
+        self._analyze_btn.setObjectName("SecondaryButton")
+        self._analyze_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._analyze_btn.setIcon(make_icon("search", PALETTE["text_secondary"], 15))
+        self._analyze_btn.setIconSize(icon_size(15))
+        self._analyze_btn.clicked.connect(self._on_analyze_clicked)
+        self._header.add_trailing(self._analyze_btn)
         layout.addWidget(self._header)
+
+        # Resource alerts (disk almost full, RAM pressure)
+        self._system_alert = QFrame(self)
+        self._system_alert.setObjectName("AlertBanner")
+        self._system_alert.setProperty("severity", "warning")
+        sys_alert_layout = QHBoxLayout(self._system_alert)
+        sys_alert_layout.setContentsMargins(16, 10, 14, 10)
+        sys_alert_layout.setSpacing(12)
+        sys_icon = QLabel(self._system_alert)
+        sys_icon.setPixmap(icon_pixmap("alert", PALETTE["warning_text"], 18))
+        sys_alert_layout.addWidget(sys_icon, alignment=Qt.AlignmentFlag.AlignTop)
+        self._system_alert_text = QLabel(self._system_alert)
+        self._system_alert_text.setObjectName("AlertBody")
+        self._system_alert_text.setWordWrap(True)
+        sys_alert_layout.addWidget(self._system_alert_text, stretch=1)
+        self._system_alert.setVisible(False)
+        self._alerts: list[Alert] = []
+        layout.addWidget(self._system_alert)
 
         # Offline / missing model actionable alert banner
         self._alert_banner = QFrame(self)
@@ -115,11 +147,16 @@ class HomePage(QWidget):
         # System telemetry cards
         self._telemetry_section_label = section_title(self, layout)
         telemetry_row = ResponsiveGrid(min_column_width=200, parent=self)
-        self._cpu_card = MetricCard(show_progress=True, parent=self)
-        self._ram_card = MetricCard(show_progress=True, parent=self)
+        self._cpu_card = MetricCard(show_progress=True, parent=self, show_history=True)
+        self._ram_card = MetricCard(show_progress=True, parent=self, show_history=True)
+        self._gpu_card = MetricCard(show_progress=True, parent=self, show_history=True)
         self._disk_card = MetricCard(show_progress=True, parent=self)
         telemetry_row.add_widget(self._cpu_card)
         telemetry_row.add_widget(self._ram_card)
+        if gpu_available:
+            telemetry_row.add_widget(self._gpu_card)
+        else:
+            self._gpu_card.hide()
         telemetry_row.add_widget(self._disk_card)
         layout.addWidget(telemetry_row)
 
@@ -205,6 +242,32 @@ class HomePage(QWidget):
         for widget in (self._alert_banner, self._alert_title):
             widget.setProperty("severity", severity)
             repolish(widget)
+
+    def _on_analyze_clicked(self) -> None:
+        self.quick_command_submitted.emit(self._i18n.t("home.analyze_prompt"))
+
+    def update_gpu(self, snapshot: GpuSnapshot | None) -> None:
+        if snapshot is None:
+            return
+        self._gpu_card.set_value(f"{snapshot.utilization_percent:.0f}%", snapshot.utilization_percent)
+        detail = self._i18n.t(
+            "home.card.gpu_detail",
+            used=snapshot.vram_used_mb / 1024,
+            total=snapshot.vram_total_mb / 1024,
+        )
+        if snapshot.temperature_c is not None:
+            detail += f" · {snapshot.temperature_c:.0f} °C"
+        self._gpu_card.set_detail(detail)
+        self._gpu_card.setToolTip(snapshot.name)
+
+    def update_alerts(self, alerts: list[Alert]) -> None:
+        self._alerts = alerts
+        if not alerts:
+            self._system_alert.setVisible(False)
+            return
+        messages = [self._i18n.t(f"home.alert.{a.key}", value=f"{a.value:.0f}") for a in alerts]
+        self._system_alert_text.setText("  ·  ".join(messages))
+        self._system_alert.setVisible(True)
 
     def update_system_snapshot(self, snapshot: SystemSnapshot) -> None:
         self._last_snapshot = snapshot
@@ -296,6 +359,10 @@ class HomePage(QWidget):
         self._model_card.set_title(self._i18n.t("home.card.active_model"))
 
         self._telemetry_section_label.setText(self._i18n.t("home.section.telemetry"))
+        self._gpu_card.set_title(self._i18n.t("home.card.gpu"))
+        self._analyze_btn.setText(f" {self._i18n.t('home.analyze')}")
+        self._analyze_btn.setToolTip(self._i18n.t("home.analyze_tooltip"))
+        self.update_alerts(self._alerts)
         self._cpu_card.set_title(self._i18n.t("home.card.cpu"))
         self._ram_card.set_title(self._i18n.t("home.card.ram"))
         self._disk_card.set_title(self._i18n.t("home.card.disk"))

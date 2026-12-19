@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,19 @@ def _ensure_nvml() -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class GpuSnapshot:
+    name: str
+    utilization_percent: float
+    vram_used_mb: float
+    vram_total_mb: float
+    temperature_c: float | None
+
+    @property
+    def vram_percent(self) -> float:
+        return self.vram_used_mb / self.vram_total_mb * 100 if self.vram_total_mb else 0.0
+
+
 class GpuUsageSampler:
     """Samples NVIDIA GPU load (busiest device) and VRAM use, tracking average and peak."""
 
@@ -64,6 +78,23 @@ class GpuUsageSampler:
     @property
     def available(self) -> bool:
         return bool(self._handles)
+
+    def snapshot(self) -> GpuSnapshot | None:
+        """Current utilization, VRAM and temperature (does not affect average/peak)."""
+        if not self._handles:
+            return None
+        try:
+            handle = self._handles[0]
+            util = max(float(_nvml.nvmlDeviceGetUtilizationRates(h).gpu) for h in self._handles)
+            used = sum(_nvml.nvmlDeviceGetMemoryInfo(h).used for h in self._handles) / 2**20
+            try:
+                temperature: float | None = float(_nvml.nvmlDeviceGetTemperature(handle, 0))  # 0 = GPU core
+            except Exception:
+                temperature = None
+        except Exception as exc:
+            logger.debug("GPU snapshot failed: %s", exc)
+            return None
+        return GpuSnapshot(self.name, util, used, self.vram_total_mb or 0.0, temperature)
 
     def reset(self) -> None:
         self._samples = []
