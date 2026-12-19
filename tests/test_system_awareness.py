@@ -74,3 +74,39 @@ def test_gpu_snapshot_reports_vram_and_temperature(monkeypatch: pytest.MonkeyPat
     assert snap.vram_used_mb == pytest.approx(2048)
     assert snap.vram_percent == pytest.approx(50)
     assert snap.temperature_c == 61
+
+
+def test_gpu_competitor_names() -> None:
+    from monitoring.gpu_monitor import _friendly_name
+
+    anything = r"C:\Users\u\AppData\Roaming\anythingllm-desktop\storage\engines\llamacpp\cuda\llama-server.exe"
+    assert _friendly_name("llama-server.exe", anything) == "AnythingLLM"
+    assert _friendly_name("LM Studio.exe", r"C:\Program Files\LM Studio\LM Studio.exe") == "LM Studio"
+    ollama = r"C:\Users\u\AppData\Local\Programs\Ollama\lib\ollama\llama-server.exe"
+    assert _friendly_name("llama-server.exe", ollama) is None  # Bardo's own engine
+    assert _friendly_name("chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe") is None
+
+
+def test_gpu_sharing_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("PySide6")
+    from config.settings import SettingsStore
+    from core.orchestrator import BardoOrchestrator
+    from interface import main_window as mw
+    from monitoring.gpu_monitor import GpuSnapshot
+    from tests.test_ui_smoke import _get_qapp
+
+    _get_qapp()
+    orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), db_path=tmp_path / "b.db")
+    window = mw.MainWindow(orch)
+    gpu = GpuSnapshot("RTX", 40, vram_used_mb=3500, vram_total_mb=4096, temperature_c=50)
+
+    monkeypatch.setattr(mw, "gpu_competitors", lambda: ["AnythingLLM"])
+    assert "AnythingLLM" in (window._gpu_sharing_message(gpu) or "")
+
+    monkeypatch.setattr(mw, "gpu_competitors", lambda: [])
+    orch.model_manager._gpu_fraction = 0.52
+    orch.model_manager._vram_bytes = 1700 * 2**20  # Ollama holds 1.7 GB → others ~1.8 GB
+    assert "52%" in (window._gpu_sharing_message(gpu) or "")
+    orch.model_manager._gpu_fraction = 1.0  # model fits: nothing to warn about
+    assert window._gpu_sharing_message(gpu) is None
+    window.close()

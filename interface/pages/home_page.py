@@ -260,12 +260,18 @@ class HomePage(QWidget):
         self._gpu_card.set_detail(detail)
         self._gpu_card.setToolTip(snapshot.name)
 
+    def update_gpu_sharing(self, message: str | None) -> None:
+        self._gpu_sharing = message
+        self.update_alerts(self._alerts)
+
     def update_alerts(self, alerts: list[Alert]) -> None:
         self._alerts = alerts
-        if not alerts:
+        messages = [self._i18n.t(f"home.alert.{a.key}", value=f"{a.value:.0f}") for a in alerts]
+        if getattr(self, "_gpu_sharing", None):
+            messages.append(self._gpu_sharing)  # type: ignore[arg-type]
+        if not messages:
             self._system_alert.setVisible(False)
             return
-        messages = [self._i18n.t(f"home.alert.{a.key}", value=f"{a.value:.0f}") for a in alerts]
         self._system_alert_text.setText("  ·  ".join(messages))
         self._system_alert.setVisible(True)
 

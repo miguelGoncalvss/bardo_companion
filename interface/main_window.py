@@ -27,7 +27,7 @@ from interface.styles.theme import build_stylesheet
 from interface.tray import TrayController
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
 from monitoring.alerts import SystemAlerts
-from monitoring.gpu_monitor import GpuUsageSampler
+from monitoring.gpu_monitor import GpuUsageSampler, gpu_competitors
 from monitoring.system_monitor import SystemMonitor
 
 logger = logging.getLogger(__name__)
@@ -261,12 +261,32 @@ class MainWindow(QMainWindow):
         try:
             snapshot = self._system_monitor.get_snapshot()
             self._home_page.update_system_snapshot(snapshot)
-            self._home_page.update_gpu(self._gpu_monitor.snapshot())
+            gpu = self._gpu_monitor.snapshot()
+            self._home_page.update_gpu(gpu)
+            self._gpu_poll_count = getattr(self, "_gpu_poll_count", 0) + 1
+            if gpu is not None and self._gpu_poll_count % 5 == 1:
+                self._home_page.update_gpu_sharing(self._gpu_sharing_message(gpu))
             self._home_page.update_alerts(self._alerts.evaluate(snapshot))
             for alert in self._alerts.newly_raised:
                 self._on_resource_alert(alert)
         except Exception as exc:
             logger.warning("Failed collecting system snapshot: %s", exc)
+
+    # Other programs holding more VRAM than this (MB) slow Bardo down when the model spills.
+    SHARED_VRAM_WARNING_MB = 1024
+
+    def _gpu_sharing_message(self, gpu) -> str | None:
+        """Explain why the model may not fit: other AI apps, or lots of VRAM used by others."""
+        i18n = self._orchestrator.i18n
+        competitors = gpu_competitors()
+        if competitors:
+            return i18n.t("home.alert.gpu_competitors", apps=", ".join(competitors))
+        manager = self._orchestrator.model_manager
+        others_mb = max(0.0, gpu.vram_used_mb - manager.ollama_vram_mb)
+        fraction = manager.gpu_fraction
+        if fraction is not None and fraction < 0.99 and others_mb >= self.SHARED_VRAM_WARNING_MB:
+            return i18n.t("home.alert.gpu_shared", others=f"{others_mb / 1024:.1f}", gpu=round(fraction * 100))
+        return None
 
     def _on_resource_alert(self, alert) -> None:
         """A resource just crossed its threshold: log it (and notify, when a tray exists)."""

@@ -125,3 +125,50 @@ class GpuUsageSampler:
     @property
     def vram_peak_mb(self) -> float | None:
         return self._vram_peak_mb
+
+
+# AI runtimes that hold large models in VRAM (matched against process name and path).
+_KNOWN_GPU_HEAVY: dict[str, str] = {
+    "anythingllm": "AnythingLLM",
+    "lm studio": "LM Studio",
+    "lmstudio": "LM Studio",
+    "gpt4all": "GPT4All",
+    "koboldcpp": "KoboldCpp",
+    "comfyui": "ComfyUI",
+    "stable-diffusion": "Stable Diffusion",
+    "\\jan\\": "Jan",
+    "text-generation-webui": "Text Generation WebUI",
+}
+
+
+def _friendly_name(name: str, exe: str) -> str | None:
+    haystack = f"{name} {exe}".lower()
+    for needle, label in _KNOWN_GPU_HEAVY.items():
+        if needle in haystack:
+            return label
+    if "llama-server" in name.lower() or "llama-cli" in name.lower():
+        return None if "\\ollama\\" in exe.lower() else name  # Ollama's own runner is fine
+    return None
+
+
+def gpu_competitors(handles: list | None = None) -> list[str]:
+    """Other local AI programs currently running on the GPU (e.g. AnythingLLM)."""
+    if _nvml is None or not _ensure_nvml():
+        return []
+    import psutil
+
+    found: list[str] = []
+    try:
+        devices = handles or [_nvml.nvmlDeviceGetHandleByIndex(i) for i in range(_nvml.nvmlDeviceGetCount())]
+        for handle in devices:
+            for proc in _nvml.nvmlDeviceGetComputeRunningProcesses(handle):
+                try:
+                    process = psutil.Process(proc.pid)
+                    label = _friendly_name(process.name(), process.exe())
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                if label and label not in found:
+                    found.append(label)
+    except Exception as exc:
+        logger.debug("Could not list GPU processes: %s", exc)
+    return found

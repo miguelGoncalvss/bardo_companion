@@ -26,6 +26,7 @@ class ModelManager:
         self._thinking_support: dict[str, ThinkingSupport] = {}
         self._capabilities: dict[str, list[str]] = {}
         self._gpu_fraction: float | None = None
+        self._vram_bytes: int = 0
 
     @property
     def active_model(self) -> str:
@@ -81,11 +82,18 @@ class ModelManager:
             return self._gpu_fraction
         target = self._active_model.lower()
         self._gpu_fraction = None
+        # Everything Ollama holds in VRAM (chat + embedding models) is "ours".
+        self._vram_bytes = sum(size_vram for _size, size_vram in running.values())
         for name, (size, size_vram) in running.items():
             lowered = name.lower()
             if (lowered == target or lowered == f"{target}:latest") and size > 0:
                 self._gpu_fraction = max(0.0, min(1.0, size_vram / size))
         return self._gpu_fraction
+
+    @property
+    def ollama_vram_mb(self) -> float:
+        """VRAM held by models Ollama has loaded (from the last refresh)."""
+        return self._vram_bytes / 2**20
 
     @property
     def gpu_fraction(self) -> float | None:
