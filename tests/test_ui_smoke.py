@@ -164,8 +164,11 @@ def test_quick_window_streams_the_answer_and_skips_notification(tmp_path: Path) 
     window._on_quick_ask("outra pergunta")
     assert "ainda está respondendo" in window._quick.answer.toPlainText()
 
-    deadline = time.time() + 10
-    while window._chat_page._worker is not None and time.time() < deadline:
+    # Generous deadline: under the pre-commit hook the whole suite shares the CPU.
+    deadline = time.time() + 30
+    while time.time() < deadline and (
+        window._chat_page._worker is not None or "= 16" not in window._quick.answer.toPlainText()
+    ):
         app.processEvents()
         time.sleep(0.01)
     app.processEvents()

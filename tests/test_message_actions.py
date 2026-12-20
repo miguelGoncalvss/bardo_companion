@@ -99,8 +99,8 @@ def test_keyboard_shortcuts(tmp_path: Path) -> None:
 
     by_key["Ctrl+3"].activated.emit()
     assert window._stack.currentIndex() == 2
-    by_key["Ctrl+K"].activated.emit()
-    assert window._stack.currentIndex() == window.PAGE_CHAT
-    assert window._chat_page._history_panel.isVisibleTo(window._chat_page)
+    by_key["Ctrl+K"].activated.emit()  # the command palette (pages, actions and chats)
+    assert window._palette.isVisible()
+    window._palette.reject()
     assert window._stop_shortcut.key() == QKeySequence("Esc")
     window.close()

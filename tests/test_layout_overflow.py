@@ -14,7 +14,7 @@ from tests.test_ui_smoke import _get_qapp
 WIDTHS = (760, 820, 1100, 1440)
 
 
-@pytest.mark.parametrize("scale", [1.0, 1.25], ids=["100%", "125%"])
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5], ids=["100%", "125%", "150%"])
 def test_no_cuts_on_any_page(tmp_path: Path, scale: float) -> None:
     from interface.styles.theme import apply_appearance
 

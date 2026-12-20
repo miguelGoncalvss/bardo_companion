@@ -38,9 +38,11 @@ from config.settings import (
 )
 from core.backup import create_backup, inspect_backup, stage_restore
 from core.orchestrator import BardoOrchestrator
+from interface.components.flow_layout import FlowLayout
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import PageHeader, card, page_top, scroll_page
 from interface.components.tabs import SegmentedTabs
+from interface.components.wrap_check import WrappingCheckBox
 from interface.log_viewer import LogViewerDialog
 from interface.pages.tools_page import ToolsPage
 from interface.style_dialog import StyleDialog
@@ -136,11 +138,11 @@ class SettingsPage(QWidget):
         self._lang_hint.setWordWrap(True)
         general_form.addRow("", self._lang_hint)
 
-        self._auto_scroll_check = QCheckBox(general_card)
+        self._auto_scroll_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._auto_scroll_check)
-        self._hotkey_check = QCheckBox(general_card)
+        self._hotkey_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._hotkey_check)
-        self._notify_check = QCheckBox(general_card)
+        self._notify_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._notify_check)
         self._section_body(general_card)
 
@@ -159,7 +161,7 @@ class SettingsPage(QWidget):
         for scale in UI_SCALES:
             self._scale_combo.addItem(f"{round(scale * 100)}%", userData=scale)
         appearance_form.addRow(self._scale_label, self._scale_combo)
-        self._reduce_motion_check = QCheckBox(appearance_card)
+        self._reduce_motion_check = WrappingCheckBox(appearance_card)
         appearance_form.addRow("", self._reduce_motion_check)
         self._appearance_hint = QLabel(appearance_card)
         self._appearance_hint.setObjectName("SectionHint")
@@ -176,7 +178,9 @@ class SettingsPage(QWidget):
         self._preset_combo = QComboBox(personality_card)
         self._preset_combo.setMinimumWidth(px(220))
         self._preset_combo.currentIndexChanged.connect(self._update_preset_hint)
-        preset_row = QHBoxLayout()
+        # Wraps: on narrow windows the buttons go under the list instead of off the edge.
+        preset_host = QWidget(personality_card)
+        preset_row = FlowLayout(preset_host)
         preset_row.setSpacing(8)
         preset_row.addWidget(self._preset_combo)
         self._style_new_btn = QPushButton(personality_card)
@@ -191,8 +195,7 @@ class SettingsPage(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(handler)
             preset_row.addWidget(button)
-        preset_row.addStretch(1)
-        personality_form.addRow(self._preset_label, preset_row)
+        personality_form.addRow(self._preset_label, preset_host)
         self._preset_hint = QLabel(personality_card)
         self._preset_hint.setObjectName("SectionHint")
         self._preset_hint.setWordWrap(True)
@@ -218,6 +221,7 @@ class SettingsPage(QWidget):
         voice_row = QHBoxLayout()
         self._voice_status = QLabel(voice_card)
         self._voice_status.setObjectName("Feedback")
+        self._voice_status.setWordWrap(True)
         voice_row.addWidget(self._voice_status, stretch=1)
         self._voice_download_btn = QPushButton(voice_card)
         self._voice_download_btn.setObjectName("SecondaryButton")
@@ -225,9 +229,9 @@ class SettingsPage(QWidget):
         self._voice_download_btn.clicked.connect(self._on_download_voice)
         voice_row.addWidget(self._voice_download_btn)
         voice_form.addRow(self._voice_label, voice_row)
-        self._auto_speak_check = QCheckBox(voice_card)
+        self._auto_speak_check = WrappingCheckBox(voice_card)
         voice_form.addRow("", self._auto_speak_check)
-        self._auto_send_check = QCheckBox(voice_card)
+        self._auto_send_check = WrappingCheckBox(voice_card)
         voice_form.addRow("", self._auto_send_check)
         self._voice_hint = QLabel(voice_card)
         self._voice_hint.setObjectName("SectionHint")
@@ -301,7 +305,7 @@ class SettingsPage(QWidget):
         ai_form.addRow(self._model_label, model_row)
 
         # Model routing: hard messages to a stronger model.
-        self._routing_check = QCheckBox(ai_card)
+        self._routing_check = WrappingCheckBox(ai_card)
         ai_form.addRow("", self._routing_check)
         self._strong_label = QLabel(ai_card)
         self._strong_combo = QComboBox(ai_card)
@@ -339,7 +343,7 @@ class SettingsPage(QWidget):
         self._ctx_spin.setRange(2, 200)
         inf_form.addRow(self._ctx_label, self._ctx_spin)
 
-        self._enable_memory_check = QCheckBox(inf_card)
+        self._enable_memory_check = WrappingCheckBox(inf_card)
         inf_form.addRow("", self._enable_memory_check)
 
         self._recalled_label = QLabel(inf_card)
@@ -529,7 +533,7 @@ class SettingsPage(QWidget):
     def _haystack(self, widget: QWidget) -> str:
         parts: list[str] = []
         for child in [widget, *widget.findChildren(QWidget)]:
-            if isinstance(child, (QLabel, QCheckBox, QPushButton)):
+            if isinstance(child, (QLabel, QCheckBox, QPushButton, WrappingCheckBox)):
                 parts.append(child.text())
             elif isinstance(child, QComboBox):
                 parts += [child.itemText(i) for i in range(child.count())]
