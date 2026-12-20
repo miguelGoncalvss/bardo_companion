@@ -16,7 +16,7 @@
 | **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. Duplicates merge themselves and contradictions ("moro em SP" × "moro em Campinas") ask which one holds. |
 | **Profile** | "O que o Bardo sabe sobre você": your memories grouped into personal, work, health and preferences, with one-click forget. |
 | **Daily briefing** | When you open Bardo: today's reminders, the chat you left yesterday, a system alert — the mascot says it in one sentence, once a day. |
-| **Knowledge** | Index folders of Markdown, text, code, **PDF** and **Word**; Bardo searches them with the `search_knowledge` tool and cites the source file. Past conversations are searchable too. |
+| **Knowledge** | Index folders of Markdown, text, code, **PDF** (scanned ones too, via OCR) and **Word**, up to 100 MB per file; Bardo searches them with the `search_knowledge` tool and cites the source file. Past conversations are searchable too. |
 | **Tools** | `get_system_info`, `list_processes`, `search_files`, `read_file`, `analyze_storage`, `open_application`, `search_knowledge`, `search_conversations`, `set_reminder` / `list_reminders` / `cancel_reminder`, `save_note`, `capture_screen`, `read_clipboard`, `web_search` (off by default). Anything that touches your screen, clipboard, files or apps asks first; every call is validated and audited. |
 | **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU, and a warning when other AI apps (AnythingLLM, LM Studio…) crowd the GPU. |
 | **Data** | One-click backup (.zip) and restore, in-app log viewer. |
@@ -37,6 +37,7 @@
 2. **Ollama** running locally: <https://ollama.com>. On first launch Bardo offers to download what is missing:
    - `qwen3.5:4b` (~3.3 GB) — chat model with vision and switchable reasoning.
    - `bge-m3` (~1.2 GB) — multilingual embeddings for meaning-based search (runs on the CPU).
+3. *Optional:* **Tesseract OCR** to read scanned PDFs (`winget install UB-Mannheim.TesseractOCR`). Bardo finds it on its own; English and Portuguese (`por.traineddata` in its `tessdata` folder) are used when installed. About 2 s per page; recognized pages are cached in `data/ocr_cache/`, so an interrupted book resumes where it stopped.
 
 ## Install & run (from source)
 

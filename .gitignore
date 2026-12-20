@@ -27,6 +27,7 @@ data/*.sqlite
 data/*.sqlite3
 data/*.log
 data/*.log.*
+data/ocr_cache/
 
 # IDEs & OS
 .vscode/

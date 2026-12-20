@@ -35,6 +35,7 @@
 ### v0.5 — Conhecimento local
 - ✅ Embeddings locais na CPU (`nomic-embed-text`) e memória buscada por significado.
 - ✅ Base de documentos (Markdown, texto, código, PDF, Word) com indexação incremental e citação da fonte.
+- ✅ OCR de PDFs escaneados (Tesseract, opcional): só nas páginas sem texto, ~2 s por página, com cache por página (retoma de onde parou). Limite por arquivo: 100 MB.
 - ✅ Busca em conversas antigas.
 - ✅ Busca na web (DuckDuckGo) — **desligada por padrão**.
 

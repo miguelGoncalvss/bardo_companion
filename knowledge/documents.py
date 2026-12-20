@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,12 +79,23 @@ def iter_supported_files(root: Path):
         yield path
 
 
-def read_text(path: Path) -> str:
-    """Extract plain text from a supported file ('' when it cannot be read)."""
+def read_text(
+    path: Path,
+    *,
+    ocr: bool = False,
+    on_page: Callable[[int, int], None] | None = None,
+    cancel: threading.Event | None = None,
+) -> str:
+    """Extract plain text from a supported file ('' when it cannot be read).
+
+    ``ocr=True`` reads scanned PDF pages with Tesseract when it is installed (slow:
+    seconds per page; ``on_page(done, total)`` reports progress). Without it, pages
+    recognized before (e.g. while indexing) still come from the OCR cache.
+    """
     suffix = path.suffix.lower()
     try:
         if suffix in PDF_EXTENSIONS:
-            return _read_pdf(path)
+            return _read_pdf(path, ocr=ocr, on_page=on_page, cancel=cancel)
         if suffix in WORD_EXTENSIONS:
             return _read_docx(path)
         raw = path.read_bytes()
@@ -96,14 +109,41 @@ def read_text(path: Path) -> str:
     return ""
 
 
-def _read_pdf(path: Path) -> str:
+def _read_pdf(
+    path: Path,
+    ocr: bool = False,
+    on_page: Callable[[int, int], None] | None = None,
+    cancel: threading.Event | None = None,
+) -> str:
     try:
         from pypdf import PdfReader
     except ImportError:
         logger.info("pypdf not installed; skipping %s", path)
         return ""
+    from knowledge.ocr import MIN_PAGE_CHARS, get_engine
+
     reader = PdfReader(str(path))
-    return "\n\n".join(page.extract_text() or "" for page in reader.pages)
+    texts = [page.extract_text() or "" for page in reader.pages]
+    missing = [i for i, text in enumerate(texts) if len(text.strip()) < MIN_PAGE_CHARS]
+    if missing:
+        engine = get_engine()
+        if engine is None:
+            if ocr and len(missing) == len(texts):
+                logger.info("%s looks scanned (no text); install Tesseract to read it", path.name)
+        else:
+            try:
+                found = (
+                    engine.recognize(path, missing, on_page=on_page, cancel=cancel)
+                    if ocr
+                    else engine.cached_pages(path, missing)
+                )
+            except Exception as exc:
+                logger.warning("OCR of %s failed: %s", path.name, exc)
+                found = {}
+            for number, text in found.items():
+                if len(text.strip()) > len(texts[number].strip()):
+                    texts[number] = text
+    return "\n\n".join(texts)
 
 
 def _read_docx(path: Path) -> str:

@@ -19,7 +19,7 @@ dependencies = [
 # GPU usage in chat stats and the dashboard (falls back to CPU without it).
 gpu = ["nvidia-ml-py>=12.535.0"]
 # PDF and Word files in the local knowledge base (Markdown/text/code work without it).
-documents = ["pypdf>=4.0", "python-docx>=1.1"]
+documents = ["pypdf>=4.0", "python-docx>=1.1", "pypdfium2>=4.20"]
 # Local voice input (speech-to-text) and output (text-to-speech).
 voice = ["faster-whisper>=1.0", "piper-tts>=1.2", "sounddevice>=0.4"]
 dev = ["pytest>=8.2.0", "pytest-cov>=5.0", "ruff>=0.6", "mypy>=1.10", "pyinstaller>=6.0"]

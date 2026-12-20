@@ -132,7 +132,13 @@ class KnowledgeBase:
                 report.unchanged += 1
                 continue
             try:
-                chunks = chunk_text(read_text(path))
+                text = read_text(
+                    path, ocr=True, on_page=self._ocr_progress(progress, done, len(files), path.name), cancel=cancel
+                )
+                if cancel is not None and cancel.is_set():
+                    report.cancelled = True  # pages read so far stay in the OCR cache
+                    break
+                chunks = chunk_text(text)
                 vectors = self._embedder.embed_documents([c.text for c in chunks]) if self._embedder and chunks else []
             except Exception as exc:
                 report.failed += 1
@@ -154,6 +160,13 @@ class KnowledgeBase:
                         report.removed += 1
         self._cache = None
         return report
+
+    @staticmethod
+    def _ocr_progress(progress: ProgressCallback | None, done: int, total: int, name: str):
+        """Per-page progress for scanned PDFs: "book.pdf · OCR 120/572"."""
+        if progress is None:
+            return None
+        return lambda page, pages: progress(done, total, f"{name} · OCR {page}/{pages}")
 
     def _store_document(self, key, path, size, mtime, model, chunks, vectors) -> None:
         with self._db.session() as session:
