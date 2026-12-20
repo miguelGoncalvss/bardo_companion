@@ -156,6 +156,9 @@ class Sidebar(QFrame):
     def set_mood(self, mood: str | None, detail: str = "") -> None:
         self._status_indicator.set_mood(mood, detail)
 
+    def set_accessory(self, accessory: str | None) -> None:
+        self._status_indicator.set_accessory(accessory)
+
     def wave(self) -> None:
         self._status_indicator.wave()
 

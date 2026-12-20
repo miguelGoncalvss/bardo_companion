@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self._chat_page.memory_updated.connect(self._memory_page.refresh_memories)
         self._profile_page.memory_changed.connect(self._memory_page.refresh_memories)
         self._chat_page.mood_changed.connect(self._sidebar.set_mood)
+        self._chat_page.topic_changed.connect(self._sidebar.set_accessory)
         self._chat_page.memory_updated.connect(self._refresh_model_residency)  # emitted after each reply
         self._residency_worker: ModelResidencyWorker | None = None
         self._chat_page.tools_updated.connect(self._tools_page.refresh_view)
@@ -143,6 +144,7 @@ class MainWindow(QMainWindow):
         self._chat_page.reply_completed.connect(self._on_reply_completed)
         self._chat_page.reply_failed.connect(self._on_reply_failed)
         self._chat_page.mood_changed.connect(self._on_mood_for_quick)
+        self._chat_page.topic_changed.connect(self._quick.mascot.set_accessory)
         self._hotkey: GlobalHotkey | None = None
         self._apply_hotkey_setting()
 

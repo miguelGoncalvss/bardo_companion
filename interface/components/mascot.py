@@ -105,6 +105,7 @@ class MascotWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         self._animation = "idle"
+        self._accessory: str | None = None
         self._restore: str | None = None  # animation to return to after a flash
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
@@ -157,8 +158,14 @@ class MascotWidget(QWidget):
         self._tick += 1
         self.update()
 
+    def set_accessory(self, accessory: str | None) -> None:
+        """Topic accessory (sunglasses, chef hat, headphones, grad cap) or None."""
+        if accessory != self._accessory:
+            self._accessory = accessory
+            self.update()
+
     def _current_rows(self) -> list[str]:
-        rows = sprites.FRAMES[self._animation][self._frame_index]
+        rows = sprites.with_accessory(sprites.FRAMES[self._animation][self._frame_index], self._accessory)
         if self._head_only:
             rows = rows[HEAD_ROWS[0] : HEAD_ROWS[1]]
         return rows

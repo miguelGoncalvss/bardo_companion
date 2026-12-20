@@ -38,6 +38,7 @@ from core.export import conversation_to_markdown, safe_filename
 from core.orchestrator import BardoOrchestrator
 from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
+from core.topics import detect_topic
 from interface.attachments import (
     IMAGE_EXTENSIONS,
     is_document_file,
@@ -74,6 +75,8 @@ class ChatPage(QWidget):
     tools_updated = Signal()
     # What Bardo is doing in the chat (listening/thinking/writing/coding/tool, or None).
     mood_changed = Signal(object, str)
+    # Topic accessory for the mascot (chef_hat, sunglasses, headphones, grad_cap) or None.
+    topic_changed = Signal(object)
     # Reply lifecycle for the quick-ask window and notifications.
     reply_progress = Signal(str)  # answer text so far
     reply_completed = Signal(str)  # final answer text
@@ -648,6 +651,16 @@ class ChatPage(QWidget):
 
     # ----- mascot mood -----------------------------------------------------------
 
+    def _refresh_topic(self, pending_text: str = "") -> None:
+        """Recompute the conversation's topic from its latest user messages."""
+        messages = [m.content for m in self._orchestrator.context.active_conversation.messages if m.role == "user"]
+        if pending_text:
+            messages.append(pending_text)
+        topic = detect_topic(messages)
+        if topic != getattr(self, "_topic", None):
+            self._topic = topic
+            self.topic_changed.emit(topic)
+
     def _set_mood(self, mood: str | None, detail: str = "") -> None:
         if (mood, detail) == self._mood:
             return
@@ -761,6 +774,7 @@ class ChatPage(QWidget):
 
     def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Show the user's message and stream Bardo's reply to it."""
+        self._refresh_topic(pending_text=text)
         self._idle_reset_timer.stop()
         self._hide_suggestion()
         self._error_banner.setVisible(False)
@@ -1221,6 +1235,7 @@ class ChatPage(QWidget):
             )
             self._messages_layout.insertWidget(0, welcome, 10)
             self._context_meter.set_usage(None)
+            self._refresh_topic()
             return
 
         tool_images: list[str] = []  # e.g. screenshots, shown in the reply that follows
@@ -1244,6 +1259,7 @@ class ChatPage(QWidget):
 
         self._refresh_message_actions()
         self._refresh_context_meter()
+        self._refresh_topic()
         QTimer.singleShot(25, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:

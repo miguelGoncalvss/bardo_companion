@@ -199,6 +199,9 @@ class StatusIndicator(QWidget):
         self._mood = None  # force the update below
         self.set_mood(mood, detail)
 
+    def set_accessory(self, accessory: str | None) -> None:
+        self._orb.set_accessory(accessory)
+
     def wave(self) -> None:
         """Say hello (app start)."""
         self._orb.flash("wave", 2600)
