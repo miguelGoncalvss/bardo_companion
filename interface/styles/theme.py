@@ -358,6 +358,24 @@ def build_stylesheet() -> str:
     }}
     QLabel#SavedIndicator {{ font-size: {fs["caption"]}px; color: {p["success_text"]}; }}
 
+    /* ---------- Toast ---------- */
+    QFrame#Toast {{
+        background-color: {p["surface_raised"]};
+        border: 1px solid {p["border_strong"]};
+        border-radius: {r["md"]}px;
+    }}
+    QLabel#ToastText {{ color: {p["text_primary"]}; font-size: {fs["body"]}px; }}
+    QPushButton#ToastAction {{
+        background-color: transparent;
+        border: none;
+        border-radius: {r["sm"]}px;
+        padding: 6px 10px;
+        color: {p["accent_text"]};
+        font-weight: 600;
+    }}
+    QPushButton#ToastAction:hover {{ background-color: {p["accent_soft"]}; }}
+    QPushButton#ToastAction:focus {{ border: 1px solid {p["accent"]}; }}
+
     /* ---------- Menus ---------- */
     QMenu {{
         background-color: {p["surface_raised"]};

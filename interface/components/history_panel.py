@@ -86,6 +86,9 @@ class HistoryPanel(QFrame):
         self.delete_button.setIconSize(icon_size(16))
         self.delete_button.clicked.connect(self.delete_requested.emit)
         layout.addWidget(self.delete_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        # Deleting lives in each conversation's menu and the chat's "⋯" menu (with Desfazer),
+        # not as a loose button whose target is unclear.
+        self.delete_button.hide()
 
     def set_conversations(self, items: list[tuple[str, str, bool]], active_id: str) -> None:
         """``items`` = [(conversation_id, title, pinned)], pinned first then newest."""

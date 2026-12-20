@@ -116,8 +116,14 @@ class ContextManager:
             self.create_conversation(persist=False)
 
     _INCREMENTAL_API = (
-        "load_index", "load_messages", "append_message", "update_message",
-        "update_conversation", "delete_conversation", "clear_conversation", "delete_messages",
+        "load_index",
+        "load_messages",
+        "append_message",
+        "update_message",
+        "update_conversation",
+        "delete_conversation",
+        "clear_conversation",
+        "delete_messages",
         "search_ids",
     )
 
@@ -309,10 +315,7 @@ class ContextManager:
             )
         prompt = system_prompt
         if conv.summary and self.last_dropped > 0:
-            prompt += (
-                "\n\nCONVERSATION SUMMARY (earlier messages that no longer fit in context):\n"
-                + conv.summary
-            )
+            prompt += "\n\nCONVERSATION SUMMARY (earlier messages that no longer fit in context):\n" + conv.summary
         return [ChatMessage(role="system", content=prompt), *history]
 
     def needs_summary(self, min_new_messages: int = 4) -> bool:

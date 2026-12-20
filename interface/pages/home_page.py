@@ -215,10 +215,12 @@ class HomePage(QWidget):
         url = self._orchestrator.settings.ollama_base_url
 
         if status is None:
-            self._conn_card.set_value(self._i18n.t("connection.checking"))
-            self._conn_card.set_detail(url)
-            self._model_card.set_value(model_name)
-            self._model_card.set_detail("")
+            if self._orchestrator.last_health is None:  # first check: placeholders, not "—"
+                self._conn_card.set_loading(True)
+                self._model_card.set_loading(True)
+            else:
+                self._conn_card.set_value(self._i18n.t("connection.checking"))
+                self._conn_card.set_detail(url)
             self._alert_banner.setVisible(False)
             return
 

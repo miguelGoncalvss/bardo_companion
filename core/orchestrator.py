@@ -443,9 +443,11 @@ class BardoOrchestrator:
         self.set_knowledge_directories([*kept, str(new)])
         return None
 
-    def index_knowledge(self, progress=None, cancel=None) -> IndexReport:
+    def index_knowledge(self, progress=None, cancel=None, events=None) -> IndexReport:
         """(Re)index the knowledge folders; safe to call from a worker thread."""
-        report = self.knowledge.index(self.settings.knowledge_directories, progress=progress, cancel=cancel)
+        report = self.knowledge.index(
+            self.settings.knowledge_directories, progress=progress, cancel=cancel, events=events
+        )
         self.activity_log.record(
             "home.activity.knowledge_indexed",
             BardoState.SUCCESS if not report.failed else BardoState.ERROR,

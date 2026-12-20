@@ -78,6 +78,28 @@ def _inside(path: str, roots: list[Path]) -> bool:
     return any(candidate.is_relative_to(root) for root in roots)
 
 
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _too_big(roots: list[Path]) -> list[Path]:
+    """Supported files the size limit leaves out (so the queue can say why)."""
+    from knowledge.documents import MAX_FILE_BYTES, SUPPORTED_EXTENSIONS
+
+    found: list[Path] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            supported = path.suffix.lower() in SUPPORTED_EXTENSIONS and not path.is_symlink() and path.is_file()
+            if supported and _size(path) > MAX_FILE_BYTES:
+                found.append(path)
+    return found
+
+
 class KnowledgeBase:
     """Indexes user-chosen folders and answers semantic/keyword searches over them."""
 
@@ -104,9 +126,21 @@ class KnowledgeBase:
         directories: list[str],
         progress: ProgressCallback | None = None,
         cancel: threading.Event | None = None,
+        events=None,
     ) -> IndexReport:
-        """(Re)index ``directories``; returns what changed."""
+        """(Re)index ``directories``; returns what changed.
+
+        ``events(kind, file_name, detail)`` reports each file for the indexing queue:
+        "queue" (detail: [(name, bytes)…] in order), "skipped" (bytes: over the size
+        limit), "unchanged", "start", "ocr" ((page, pages)), "embed" ((batch, batches)),
+        "done" (chunks) and "failed" (error).
+        """
         report = IndexReport()
+
+        def notify(kind: str, name: str, detail: object = None) -> None:
+            if events is not None:
+                events(kind, name, detail)
+
         roots = [Path(d).expanduser().resolve() for d in directories if d.strip()]
         # A folder inside another listed folder must not index its files twice.
         unique: dict[str, Path] = {}
@@ -116,6 +150,9 @@ class KnowledgeBase:
                     unique.setdefault(str(path.resolve()), path)
         files = list(unique.values())
         report.scanned = len(files)
+        notify("queue", "", [(p.name, _size(p)) for p in files])
+        for big in _too_big(roots):
+            notify("skipped", big.name, _size(big))
         model = self._embedder.model if self._embedder else None
 
         with self._db.session() as session:
@@ -142,24 +179,37 @@ class KnowledgeBase:
                 and existing.embedding_model == model
             ):
                 report.unchanged += 1
+                notify("unchanged", path.name)
                 continue
+            notify("start", path.name)
+            ocr_progress = self._ocr_progress(progress, done, len(files), path.name)
+
+            def on_page(page: int, pages: int, _name: str = path.name, _forward=ocr_progress) -> None:
+                if _forward is not None:
+                    _forward(page, pages)
+                notify("ocr", _name, (page, pages))
+
             try:
-                text = read_text(
-                    path, ocr=True, on_page=self._ocr_progress(progress, done, len(files), path.name), cancel=cancel
-                )
+                text = read_text(path, ocr=True, on_page=on_page, cancel=cancel)
                 if cancel is not None and cancel.is_set():
                     report.cancelled = True  # pages read so far stay in the OCR cache
                     break
                 chunks = chunk_text(text)
-                vectors = self._embedder.embed_documents([c.text for c in chunks]) if self._embedder and chunks else []
+                vectors = (
+                    self._embed(chunks, lambda i, n, _name=path.name: notify("embed", _name, (i, n)))
+                    if self._embedder and chunks
+                    else []
+                )
             except Exception as exc:
                 report.failed += 1
                 report.errors.append(f"{path.name}: {exc}")
                 logger.warning("Failed indexing %s: %s", path, exc)
+                notify("failed", path.name, str(exc))
                 continue
             self._store_document(key, path, stat.st_size, stat.st_mtime, model, chunks, vectors)
             report.indexed += 1
             report.chunks += len(chunks)
+            notify("done", path.name, len(chunks))
 
         if not report.cancelled:
             # Only documents whose file is gone (deleted, moved, or no longer readable
@@ -174,6 +224,15 @@ class KnowledgeBase:
             report.removed += self._delete_documents(stale)
         self._cache = None
         return report
+
+    def _embed(self, chunks, on_batch) -> list[list[float]]:
+        """Embed chunk texts, with per-batch progress when the embedder offers it."""
+        assert self._embedder is not None
+        texts = [c.text for c in chunks]
+        try:
+            return self._embedder.embed_documents(texts, on_batch=on_batch)
+        except TypeError:  # an embedder without progress (tests, plugins)
+            return self._embedder.embed_documents(texts)
 
     def documents_in(self, folder: str, keep: list[str] | None = None) -> int:
         """How many indexed documents live under ``folder`` (and not under ``keep``)."""

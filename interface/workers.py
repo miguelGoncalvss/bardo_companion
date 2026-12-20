@@ -101,6 +101,7 @@ class KnowledgeIndexWorker(QThread):
     """Indexes the knowledge folders off the UI thread, with progress and cancellation."""
 
     progress = Signal(int, int, str)  # done, total, file name
+    file_event = Signal(str, str, object)  # kind, file name, detail (the indexing queue)
     completed = Signal(object)  # IndexReport
     failed = Signal(str)
 
@@ -114,7 +115,10 @@ class KnowledgeIndexWorker(QThread):
 
     def run(self) -> None:
         try:
-            report = self._index(progress=self.progress.emit, cancel=self._cancel)
+            try:
+                report = self._index(progress=self.progress.emit, cancel=self._cancel, events=self.file_event.emit)
+            except TypeError:  # an index function without per-file events
+                report = self._index(progress=self.progress.emit, cancel=self._cancel)
             self.completed.emit(report)
         except Exception as exc:
             logger.exception("Knowledge indexing failed: %s", exc)

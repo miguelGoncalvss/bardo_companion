@@ -59,6 +59,7 @@ from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
 from interface.motion import slide_in
 from interface.styles.theme import PALETTE, px, repolish, set_tone
+from interface.undo import pending_deletes
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
 from memory.long_term import MemoryCategory
@@ -244,6 +245,7 @@ class ChatPage(QWidget):
         self.retranslate()
         self._refresh_history_list()
         self._render_active_conversation()
+        pending_deletes().changed.connect(self._on_pending_changed)
 
     # ----- layout pieces ---------------------------------------------------------
 
@@ -298,13 +300,14 @@ class ChatPage(QWidget):
         self._export_pdf_action = self._more_menu.addAction("", lambda: self._export_active("pdf"))
         self._more_menu.addSeparator()
         self._clear_action = self._more_menu.addAction("", self._clear_current_conversation)
+        self._delete_action = self._more_menu.addAction("", self._delete_active_conversation)
         self._more_btn.clicked.connect(self._show_more_menu)
         bar.addWidget(self._more_btn)
         return self._header_bar
 
     def _show_more_menu(self) -> None:
         has_messages = bool(self._orchestrator.context.active_conversation.messages)
-        for action in (self._export_md_action, self._export_pdf_action, self._clear_action):
+        for action in (self._export_md_action, self._export_pdf_action, self._clear_action, self._delete_action):
             action.setEnabled(has_messages and not self._is_generating())
         self._more_menu.popup(self._more_btn.mapToGlobal(self._more_btn.rect().bottomRight()) - QPoint(220, 0))
 
@@ -900,6 +903,7 @@ class ChatPage(QWidget):
 
     def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Show the user's message and stream Bardo's reply to it."""
+        self._commit_pending_clear()  # the new message must not be cleared with the old ones
         self._refresh_topic(pending_text=text)
         self._idle_reset_timer.stop()
         self._hide_suggestion()
@@ -1181,29 +1185,36 @@ class ChatPage(QWidget):
     def _create_new_conversation(self) -> None:
         if self._drawer:
             self._close_drawer()
+        self._commit_pending_clear()
         self._orchestrator.context.create_conversation(persist=False)
         self._error_banner.setVisible(False)
         self._refresh_history_list()
         self._render_active_conversation()
 
     def _clear_current_conversation(self) -> None:
-        if not self._orchestrator.context.active_conversation.messages:
+        """The messages vanish at once; "Desfazer" brings them back for a few seconds."""
+        conv = self._orchestrator.context.active_conversation
+        if not conv.messages:
             return
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("chat.confirm_clear_title"),
-            self._i18n.t("chat.confirm_clear_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            self._orchestrator.context.clear_active_conversation()
-            self._error_banner.setVisible(False)
+
+        def commit() -> None:
+            if self._orchestrator.context.active_conversation.id == conv.id:
+                self._orchestrator.context.clear_active_conversation()
             self._refresh_history_list()
-            self._render_active_conversation()
+
+        self._error_banner.setVisible(False)
+        pending_deletes().schedule(f"clear:{conv.id}", self._i18n.t("undo.chat_cleared"), commit)
+
+    def _commit_pending_clear(self) -> None:
+        """Sending, switching or leaving a chat makes a pending "Limpar" final first."""
+        conv_id = self._orchestrator.context.active_conversation.id
+        pending_deletes().commit_now(f"clear:{conv_id}")
 
     def _delete_active_conversation(self) -> None:
         active = self._orchestrator.context.active_conversation
+        if active.messages:
+            self._delete_conversation_by_id(active.id)
+            return
         self._orchestrator.context.delete_conversation(active.id)
         self._error_banner.setVisible(False)
         self._refresh_history_list()
@@ -1212,6 +1223,7 @@ class ChatPage(QWidget):
     def _on_conversation_selected(self, conversation_id: str) -> None:
         if self._drawer:
             self._close_drawer()  # the drawer did its job
+        self._commit_pending_clear()
         try:
             self._orchestrator.context.select_conversation(conversation_id)
         except KeyError:
@@ -1223,7 +1235,8 @@ class ChatPage(QWidget):
         context = self._orchestrator.context
         untitled = self._i18n.t("chat.untitled")
         conversations = context.search(self._history_query) if self._history_query else context.conversations
-        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations]
+        hidden = pending_deletes().pending_with_prefix("conversation:")
+        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations if conv.id not in hidden]
         self._history_panel.set_conversations(items, context.active_conversation.id)
         self._refresh_header_title()  # the first message names the conversation
 
@@ -1272,19 +1285,18 @@ class ChatPage(QWidget):
         self._show_notice(t("chat.exported", path=path), "success")
 
     def _delete_conversation_by_id(self, conversation_id: str) -> None:
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("chat.delete_confirm_title"),
-            self._i18n.t("chat.delete_confirm_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        """Out of the list at once, deleted a few seconds later unless "Desfazer"."""
+        if self._is_generating() and conversation_id == self._orchestrator.context.active_conversation.id:
             return
-        self._orchestrator.context.delete_conversation(conversation_id)
+        if conversation_id == self._orchestrator.context.active_conversation.id:
+            self._create_new_conversation()  # never keep showing what is being deleted
+
+        def commit() -> None:
+            self._orchestrator.context.delete_conversation(conversation_id)
+            self._refresh_history_list()
+
         self._error_banner.setVisible(False)
-        self._refresh_history_list()
-        self._render_active_conversation()
+        pending_deletes().schedule(f"conversation:{conversation_id}", self._i18n.t("undo.chat_deleted"), commit)
 
     # ----- message view ---------------------------------------------------------------
 
@@ -1356,15 +1368,24 @@ class ChatPage(QWidget):
         widget.hide()
         widget.deleteLater()
 
+    def _on_pending_changed(self) -> None:
+        self._refresh_history_list()
+        if not self._is_generating():
+            self._render_active_conversation()
+
     def refresh_theme(self) -> None:
         """Redraw the messages in the new theme (their HTML carries the colours)."""
         if not self._is_generating():
             self._render_active_conversation()
 
+    def _hidden_by_pending_clear(self) -> bool:
+        conv_id = self._orchestrator.context.active_conversation.id
+        return pending_deletes().is_pending(f"clear:{conv_id}")
+
     def _render_active_conversation(self) -> None:
         self._clear_message_widgets()
         conv = self._orchestrator.context.active_conversation
-        if not conv.messages:
+        if not conv.messages or self._hidden_by_pending_clear():
             welcome = build_welcome(
                 self._messages_container,
                 self._i18n.t("chat.welcome_title"),
@@ -1426,6 +1447,7 @@ class ChatPage(QWidget):
         self._export_md_action.setText(t("chat.menu.export_md"))
         self._export_pdf_action.setText(t("chat.menu.export_pdf"))
         self._clear_action.setText(t("chat.clear_conversation"))
+        self._delete_action.setText(t("chat.delete_conversation"))
         self._more_btn.setToolTip(t("chat.more_actions"))
         self._more_btn.setAccessibleName(t("chat.more_actions"))
         self._refresh_header_title()

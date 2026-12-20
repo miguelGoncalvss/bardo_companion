@@ -9,6 +9,7 @@ from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.components.layout import PageHeader, card, clear_layout, divider, scroll_page
 from interface.styles.theme import PALETTE, px, set_tone
+from interface.undo import pending_deletes
 from memory.organizer import PROFILE_GROUPS, Conflict
 
 _GROUP_ICONS = {"personal": "home", "work": "tools", "health": "shield", "preferences": "think", "other": "memory"}
@@ -95,6 +96,7 @@ class ProfilePage(QWidget):
         layout.addLayout(self._groups)
         layout.addStretch(1)
         self.retranslate()
+        pending_deletes().changed.connect(self.refresh)
 
     # ----- actions -----------------------------------------------------------------
 
@@ -115,9 +117,13 @@ class ProfilePage(QWidget):
         self.refresh()
 
     def _delete(self, memory_id: str) -> None:
-        self._orchestrator.delete_memory_item(memory_id)
-        self.memory_changed.emit()
-        self.refresh()
+        """Gone at once, with "Desfazer" for a few seconds."""
+
+        def commit() -> None:
+            self._orchestrator.delete_memory_item(memory_id)
+            self.memory_changed.emit()
+
+        pending_deletes().schedule(f"memory:{memory_id}", self._i18n.t("undo.memory_deleted"), commit)
 
     def _message(self, text: str, tone: str) -> None:
         self._feedback.setText(text)
@@ -134,7 +140,11 @@ class ProfilePage(QWidget):
                 self._conflicts.addWidget(conflict_card(self._i18n, conflict, self._keep, self._both_true))
 
         clear_layout(self._groups)
-        groups = self._orchestrator.memory_profile()
+        hidden = pending_deletes().pending_with_prefix("memory:")
+        groups = {
+            group: [m for m in items if m.id not in hidden]
+            for group, items in self._orchestrator.memory_profile().items()
+        }
         if not any(groups.values()):
             empty, empty_layout = card(self)
             text = QLabel(t("profile.empty"))

@@ -45,6 +45,7 @@ from interface.log_viewer import LogViewerDialog
 from interface.pages.tools_page import ToolsPage
 from interface.style_dialog import StyleDialog
 from interface.styles.theme import PALETTE, UI_SCALES, px, set_tone
+from interface.undo import pending_deletes
 from interface.workers import VoiceDownloadWorker
 from voice.stt import MODEL_SIZES, stt_available
 from voice.tts import TextToSpeech, tts_available
@@ -749,16 +750,18 @@ class SettingsPage(QWidget):
         style = self._selected_custom_style()
         if style is None:
             return
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("style.delete_title"),
-            self._i18n.t("style.delete_body", name=style["name"]),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            self._orchestrator.delete_custom_style(style["name"])
+        was_selected = self._orchestrator.settings.personality_preset == CUSTOM_PREFIX + style["name"]
+        self._orchestrator.delete_custom_style(style["name"])
+        self._fill_presets(self._orchestrator.settings.personality_preset)
+
+        def undo() -> None:
+            self._orchestrator.save_custom_style(style)
+            if was_selected:
+                self._orchestrator.update_settings(personality_preset=CUSTOM_PREFIX + style["name"])
+                self._orchestrator.refresh_personality()
             self._fill_presets(self._orchestrator.settings.personality_preset)
+
+        pending_deletes().offer_undo(self._i18n.t("undo.style_deleted", name=style["name"]), undo)
 
     # Below this page width labels move above their fields.
     STACK_FORMS_BELOW = 860

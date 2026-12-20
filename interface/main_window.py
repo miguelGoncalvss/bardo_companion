@@ -23,11 +23,12 @@ from interface.components.layout import band
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
 from interface.components.speech_bubble import SpeechBubble
+from interface.components.toast import Toast
 from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
 from interface.keyboard import RegionCycler, install_focus_policy
-from interface.motion import set_reduce_motion
+from interface.motion import fade_in, set_reduce_motion
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
@@ -35,7 +36,9 @@ from interface.pages.memory_hub import MemoryHubPage
 from interface.pages.settings_page import SettingsPage
 from interface.quick_window import QuickAskWindow
 from interface.styles.theme import build_stylesheet
+from interface.styles.tokens import MOTION_MS
 from interface.tray import TrayController
+from interface.undo import pending_deletes
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
 from monitoring.alerts import SystemAlerts
 from monitoring.gpu_monitor import GpuUsageSampler, gpu_competitors
@@ -126,6 +129,7 @@ class MainWindow(QMainWindow):
         self._settings_page.settings_applied.connect(self._on_settings_applied)
         self._settings_page.restart_requested.connect(self.restart_app)
         self._settings_page.theme_changed.connect(self.apply_theme)
+        self._knowledge_page.indexing_finished.connect(self._on_indexing_finished)
 
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
@@ -173,6 +177,9 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(400, self._sidebar.wave)
         self._bubble = SpeechBubble(self)
+        # Notices at the bottom; deletions wait there with "Desfazer".
+        self._toast = Toast(self)
+        pending_deletes().attach(self._toast, orchestrator.i18n.t("undo.undo"), orchestrator.i18n.t("undo.close"))
         self._home_page.briefing_action.connect(self._on_briefing_action)
         QTimer.singleShot(1200, self._show_daily_briefing)
         # Start in a text field, not on a menu button (which would show the keyboard focus ring).
@@ -393,8 +400,11 @@ class MainWindow(QMainWindow):
         self._quick_waiting = False
 
     def _switch_page(self, index: int) -> None:
+        changed = index != self._stack.currentIndex()
         self._stack.setCurrentIndex(index)
         self._sidebar.set_active_index(index)
+        if changed and (page := self._stack.currentWidget()) is not None:
+            fade_in(page, MOTION_MS["page"])
         if index == self.PAGE_MEMORY:
             self._memory_hub.refresh()
         elif index == self.PAGE_KNOWLEDGE:
@@ -470,6 +480,7 @@ class MainWindow(QMainWindow):
         self._memory_hub.retranslate()
         self._knowledge_page.retranslate()
         self._settings_page.retranslate()
+        pending_deletes().set_labels(i18n.t("undo.undo"), i18n.t("undo.close"))
         hotkey_note = "Ctrl+Alt+B" if self._hotkey is not None and self._hotkey.registered else ""
         self._tray.retranslate(
             i18n.t("tray.open"),
@@ -483,6 +494,8 @@ class MainWindow(QMainWindow):
         """The sidebar is full only in the wide band (≥ 1280 px); an icon rail otherwise."""
         super().resizeEvent(event)
         self._sidebar.set_compact(band(self.width()) != "wide")
+        if hasattr(self, "_toast"):
+            self._toast.reposition()
 
     def _poll_system_metrics(self) -> None:
         try:
@@ -566,7 +579,24 @@ class MainWindow(QMainWindow):
             self._health_worker.deleteLater()
             self._health_worker = None
 
+    def _on_indexing_finished(self, report) -> None:
+        """Say so when a long indexing run ends (a notification if Bardo is in the background)."""
+        if report.cancelled:
+            return
+        t = self._orchestrator.i18n.t
+        text = t("queue.notify_body", indexed=report.indexed, chunks=report.chunks)
+        if report.failed:
+            text += " " + t("knowledge.failed", count=report.failed)
+        self.show_toast(text)
+        if not self.isActiveWindow():
+            self.notify(t("queue.notify_title"), text)
+
+    def show_toast(self, text: str) -> None:
+        self._toast.show_message(text, close_label=self._orchestrator.i18n.t("undo.close"))
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        pending_deletes().flush()  # deletions waiting for "Desfazer" happen now
+        pending_deletes().detach()
         self._orchestrator.activity_log.unsubscribe(self._activity_listener)
         self._monitor_timer.stop()
         self._reminder_timer.stop()

@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -28,6 +27,7 @@ from interface.components.layout import (
 from interface.components.metric_card import MetricCard
 from interface.components.stars import StarRating
 from interface.styles.theme import PALETTE, px, set_tone
+from interface.undo import pending_deletes
 from memory.long_term import MemoryCategory, MemoryItem
 
 
@@ -151,6 +151,7 @@ class MemoryPage(QWidget):
         self._populate_category_combos()
         self.retranslate()
         self.refresh_memories()
+        pending_deletes().changed.connect(self.refresh_memories)
 
     def _populate_category_combos(self) -> None:
         prev_add = self._add_cat_combo.currentData() or "explicit"
@@ -200,18 +201,16 @@ class MemoryPage(QWidget):
         self.refresh_memories()
 
     def _on_delete_memory(self, memory_id: str) -> None:
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("memory.confirm_delete_title"),
-            self._i18n.t("memory.confirm_delete_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        self._orchestrator.delete_memory_item(memory_id)
+        """Gone at once, with "Desfazer" for a few seconds (no "Tem certeza?")."""
         self._feedback_label.setVisible(False)
-        self.refresh_memories()
+        pending_deletes().schedule(
+            f"memory:{memory_id}",
+            self._i18n.t("undo.memory_deleted"),
+            lambda: self._delete_now(memory_id),
+        )
+
+    def _delete_now(self, memory_id: str) -> None:
+        self._orchestrator.delete_memory_item(memory_id)
 
     def refresh_memories(self) -> None:
         """Reload statistics and filtered memory cards from SQLite."""
@@ -235,10 +234,13 @@ class MemoryPage(QWidget):
 
         selected_cat: MemoryCategory | None = self._filter_cat_combo.currentData()
         query = self._search_input.text().strip()
-        items = self._orchestrator.long_term.list_memories(
-            category=selected_cat,
-            search_query=query or None,
-        )
+        hidden = pending_deletes().pending_with_prefix("memory:")
+        items = [
+            item
+            for item in self._orchestrator.long_term.list_memories(category=selected_cat, search_query=query or None)
+            if item.id not in hidden
+        ]
+        total_memories -= len(hidden)
         self._render_memory_cards(items, total_memories=total_memories)
 
     def _render_memory_cards(self, items: list[MemoryItem], total_memories: int) -> None:

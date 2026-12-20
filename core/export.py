@@ -27,4 +27,4 @@ def conversation_to_markdown(conv: Conversation, user_label: str, assistant_labe
 
 def safe_filename(title: str, fallback: str = "conversa") -> str:
     cleaned = "".join(ch if ch.isalnum() or ch in " -_" else " " for ch in title).strip()
-    return ("_".join(cleaned.split())[:60] or fallback)
+    return "_".join(cleaned.split())[:60] or fallback
