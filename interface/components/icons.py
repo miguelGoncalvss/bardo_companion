@@ -61,6 +61,7 @@ _ICONS: dict[str, str] = {
         '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/>'
         '<path d="M13.5 3.5V8.5h5M9.5 13h6M9.5 16.5h6"/>'
     ),
+    "user": '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>',
     "chevron-right": '<path d="m9.5 6 6 6-6 6"/>',
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',

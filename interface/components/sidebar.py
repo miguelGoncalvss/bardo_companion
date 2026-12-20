@@ -24,6 +24,7 @@ class Sidebar(QFrame):
         ("home", "nav.home"),
         ("chat", "nav.chat"),
         ("memory", "nav.memory"),
+        ("user", "nav.profile"),
         ("book", "nav.knowledge"),
         ("tools", "nav.tools"),
         ("settings", "nav.settings"),

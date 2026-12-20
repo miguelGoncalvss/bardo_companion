@@ -27,6 +27,7 @@ from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
 from interface.pages.memory_page import MemoryPage
+from interface.pages.profile_page import ProfilePage
 from interface.pages.settings_page import SettingsPage
 from interface.pages.tools_page import ToolsPage
 from interface.quick_window import QuickAskWindow
@@ -46,9 +47,10 @@ class MainWindow(QMainWindow):
     PAGE_HOME = 0
     PAGE_CHAT = 1
     PAGE_MEMORY = 2
-    PAGE_KNOWLEDGE = 3
-    PAGE_TOOLS = 4
-    PAGE_SETTINGS = 5
+    PAGE_PROFILE = 3
+    PAGE_KNOWLEDGE = 4
+    PAGE_TOOLS = 5
+    PAGE_SETTINGS = 6
 
     def __init__(
         self,
@@ -91,6 +93,7 @@ class MainWindow(QMainWindow):
         self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
         self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
+        self._profile_page = ProfilePage(self._orchestrator, parent=self._stack)
         self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
         self._tools_page = ToolsPage(self._orchestrator, parent=self._stack)
         self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
@@ -98,6 +101,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._home_page)
         self._stack.addWidget(self._chat_page)
         self._stack.addWidget(self._memory_page)
+        self._stack.addWidget(self._profile_page)
         self._stack.addWidget(self._knowledge_page)
         self._stack.addWidget(self._tools_page)
         self._stack.addWidget(self._settings_page)
@@ -108,6 +112,7 @@ class MainWindow(QMainWindow):
         self._home_page.retry_connection_requested.connect(self.trigger_health_check)
         self._chat_page.retry_connection_requested.connect(self.trigger_health_check)
         self._chat_page.memory_updated.connect(self._memory_page.refresh_memories)
+        self._profile_page.memory_changed.connect(self._memory_page.refresh_memories)
         self._chat_page.mood_changed.connect(self._sidebar.set_mood)
         self._chat_page.memory_updated.connect(self._refresh_model_residency)  # emitted after each reply
         self._residency_worker: ModelResidencyWorker | None = None
@@ -158,6 +163,8 @@ class MainWindow(QMainWindow):
         self._home_page.refresh_activity()
 
         QTimer.singleShot(400, self._sidebar.wave)
+        # Start in a text field, not on a menu button (which would show the keyboard focus ring).
+        QTimer.singleShot(0, self._home_page.focus_quick_input)
 
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
@@ -199,7 +206,7 @@ class MainWindow(QMainWindow):
         ("Ctrl+K", "search_chats"),
         ("Ctrl+R", "regenerate"),
         ("Esc", "stop"),
-        ("Ctrl+1 … Ctrl+6", "pages"),
+        ("Ctrl+1 … Ctrl+7", "pages"),
         ("Ctrl+,", "settings"),
         ("Ctrl+Alt+B", "quick"),
         ("F6", "regions"),
@@ -336,6 +343,8 @@ class MainWindow(QMainWindow):
         self._sidebar.set_active_index(index)
         if index == self.PAGE_MEMORY:
             self._memory_page.refresh_memories()
+        elif index == self.PAGE_PROFILE:
+            self._profile_page.refresh()
         elif index == self.PAGE_KNOWLEDGE:
             self._knowledge_page.refresh()
         elif index == self.PAGE_TOOLS:
@@ -372,6 +381,7 @@ class MainWindow(QMainWindow):
         self._home_page.retranslate()
         self._chat_page.retranslate()
         self._memory_page.retranslate()
+        self._profile_page.retranslate()
         self._knowledge_page.retranslate()
         self._tools_page.retranslate()
         self._settings_page.retranslate()

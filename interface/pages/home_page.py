@@ -243,6 +243,9 @@ class HomePage(QWidget):
             widget.setProperty("severity", severity)
             repolish(widget)
 
+    def focus_quick_input(self) -> None:
+        self._quick_input.setFocus()
+
     def _on_analyze_clicked(self) -> None:
         self.quick_command_submitted.emit(self._i18n.t("home.analyze_prompt"))
 

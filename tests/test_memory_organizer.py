@@ -89,3 +89,28 @@ def test_orchestrator_merges_on_save_and_resolves_conflicts(tmp_path: Path) -> N
     contents = [m.content for m in orch.long_term.list_memories()]
     assert "Moro em Campinas" in contents and "Moro em São Paulo" not in contents
     orch.shutdown()
+
+
+def test_profile_page_lists_groups_and_resolves_a_conflict(tmp_path: Path) -> None:
+    import pytest
+
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QPushButton
+
+    from interface.pages.profile_page import ProfilePage
+    from tests.test_ui_smoke import _get_qapp
+
+    _get_qapp()
+    orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), db_path=tmp_path / "p.db")
+    orch.embedder = None
+    orch.save_memory_item("Moro em São Paulo")
+    orch.save_memory_item("Moro em Campinas")
+    orch.save_memory_item("Tenho alergia a camarão")
+    page = ProfilePage(orch)
+    keep_buttons = [b for b in page.findChildren(QPushButton) if b.text() == "Esta vale"]
+    assert len(keep_buttons) == 2
+    keep_buttons[0].click()  # newest first: Campinas
+    contents = [m.content for m in orch.long_term.list_memories()]
+    assert "Moro em Campinas" in contents and "Moro em São Paulo" not in contents
+    assert not [b for b in page.findChildren(QPushButton) if b.text() == "Esta vale" and b.isVisibleTo(page)]
+    orch.shutdown()
