@@ -25,7 +25,7 @@ from core.permissions import PermissionLevel, ToolAuditEntry
 from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
 from interface.plugin_examples import example_plugin_path
-from interface.styles.theme import PALETTE, scale_css, set_tone
+from interface.styles.theme import PALETTE, set_tone
 
 _PERM_TONE: dict[PermissionLevel, str] = {
     PermissionLevel.SAFE_READ: "success",
@@ -63,7 +63,7 @@ class ToolsPage(QWidget):
 
         # Security policy & master toggle banner
         sec_card, sec_layout = card(self)
-        sec_layout.setSpacing(10)
+        sec_layout.setSpacing(12)
 
         sec_head = QHBoxLayout()
         sec_head.setSpacing(8)
@@ -71,9 +71,7 @@ class ToolsPage(QWidget):
         shield_icon.setPixmap(icon_pixmap("shield", PALETTE["success_text"], 18))
         sec_head.addWidget(shield_icon)
         self._sec_title = QLabel(sec_card)
-        self._sec_title.setStyleSheet(
-            scale_css(f"font-size: 13.5px; font-weight: 600; color: {PALETTE['success_text']};")
-        )
+        self._sec_title.setObjectName("SecurityTitle")
         sec_head.addWidget(self._sec_title, stretch=1)
         sec_layout.addLayout(sec_head)
 
@@ -96,7 +94,7 @@ class ToolsPage(QWidget):
         self._tools_host = QWidget(self)
         self._tools_layout = QVBoxLayout(self._tools_host)
         self._tools_layout.setContentsMargins(0, 0, 0, 0)
-        self._tools_layout.setSpacing(10)
+        self._tools_layout.setSpacing(12)
         layout.addWidget(self._tools_host)
         self._build_tool_cards()
 
@@ -133,7 +131,7 @@ class ToolsPage(QWidget):
         # Authorized directories section
         self._sec_dirs = section_title(self, layout)
         dirs_card, dirs_outer = card(self)
-        dirs_outer.setSpacing(10)
+        dirs_outer.setSpacing(12)
 
         dirs_btn_row = QHBoxLayout()
         self._add_dir_btn = QPushButton(dirs_card)
@@ -147,14 +145,14 @@ class ToolsPage(QWidget):
         dirs_outer.addLayout(dirs_btn_row)
 
         self._dirs_list_layout = QVBoxLayout()
-        self._dirs_list_layout.setSpacing(6)
+        self._dirs_list_layout.setSpacing(8)
         dirs_outer.addLayout(self._dirs_list_layout)
         layout.addWidget(dirs_card)
 
         # Allowed applications section
         self._sec_apps = section_title(self, layout)
         apps_card, apps_outer = card(self)
-        apps_outer.setSpacing(10)
+        apps_outer.setSpacing(12)
 
         add_app_row = QHBoxLayout()
         add_app_row.setSpacing(8)
@@ -178,7 +176,7 @@ class ToolsPage(QWidget):
         apps_outer.addWidget(self._app_feedback)
 
         self._apps_list_layout = QVBoxLayout()
-        self._apps_list_layout.setSpacing(6)
+        self._apps_list_layout.setSpacing(8)
         apps_outer.addLayout(self._apps_list_layout)
         layout.addWidget(apps_card)
 
@@ -275,14 +273,9 @@ class ToolsPage(QWidget):
             row_layout = QHBoxLayout()
             row_layout.setSpacing(12)
             info_box = QVBoxLayout()
-            info_box.setSpacing(3)
+            info_box.setSpacing(4)
             name_lbl = QLabel(tool.name, t_card)
-            name_lbl.setStyleSheet(
-                scale_css(
-                    f"font-family: Consolas, 'Cascadia Code', monospace; "
-                    f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
-                )
-            )
+            name_lbl.setObjectName("ToolName")
             name_row = QHBoxLayout()
             name_row.setSpacing(8)
             name_row.addWidget(name_lbl)
@@ -331,7 +324,7 @@ class ToolsPage(QWidget):
         if not plugins:
             empty = QLabel(t("tools.plugins_empty"))
             empty.setObjectName("MutedText")
-            empty.setContentsMargins(0, 6, 0, 6)
+            empty.setContentsMargins(0, 8, 0, 8)
             self._plugins_list.addWidget(empty)
         for index, plugin in enumerate(plugins):
             if index:
@@ -340,7 +333,7 @@ class ToolsPage(QWidget):
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 8, 0, 8)
             texts = QVBoxLayout()
-            texts.setSpacing(2)
+            texts.setSpacing(4)
             title = QLabel(f"{plugin.name}.py")
             title.setObjectName("ToolName")
             texts.addWidget(title)
@@ -421,11 +414,9 @@ class ToolsPage(QWidget):
             dir_str = str(directory)
             row = QWidget()
             r_layout = QHBoxLayout(row)
-            r_layout.setContentsMargins(4, 2, 4, 2)
+            r_layout.setContentsMargins(4, 4, 4, 4)
             lbl = QLabel(dir_str, row)
-            lbl.setStyleSheet(
-                scale_css(f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_primary']};")
-            )
+            lbl.setObjectName("PathText")
             r_layout.addWidget(lbl, stretch=1)
             btn = QPushButton(remove_txt, row)
             btn.setObjectName("GhostButton")
@@ -439,18 +430,11 @@ class ToolsPage(QWidget):
         for alias, exe in sorted(self._orchestrator.permissions.allowed_applications.items()):
             row = QWidget()
             r_layout = QHBoxLayout(row)
-            r_layout.setContentsMargins(4, 2, 4, 2)
+            r_layout.setContentsMargins(4, 4, 4, 4)
             alias_lbl = QLabel(alias, row)
-            alias_lbl.setStyleSheet(
-                scale_css(
-                    f"font-family: Consolas, monospace; font-size: 12.5px; font-weight: 600; "
-                    f"color: {PALETTE['accent']};"
-                )
-            )
+            alias_lbl.setObjectName("AliasText")
             exe_lbl = QLabel(f"→  {exe}", row)
-            exe_lbl.setStyleSheet(
-                scale_css(f"font-family: Consolas, monospace; font-size: 12px; color: {PALETTE['text_secondary']};")
-            )
+            exe_lbl.setObjectName("PathTextMuted")
             r_layout.addWidget(alias_lbl)
             r_layout.addWidget(exe_lbl, stretch=1)
             btn = QPushButton(remove_txt, row)
@@ -471,29 +455,19 @@ class ToolsPage(QWidget):
 
         for entry in entries:
             item_w = QFrame()
-            item_w.setStyleSheet(
-                f"background-color: {PALETTE['surface_raised']}; "
-                f"border: 1px solid {PALETTE['border']}; border-radius: 10px;"
-            )
+            item_w.setObjectName("AuditItem")
             i_layout = QVBoxLayout(item_w)
             i_layout.setContentsMargins(12, 8, 12, 8)
             i_layout.setSpacing(4)
 
             top = QHBoxLayout()
             tname = QLabel(entry.tool_name, item_w)
-            tname.setStyleSheet(
-                scale_css(
-                    f"font-family: Consolas, monospace; font-weight: 600; color: {PALETTE['accent']}; "
-                    "font-size: 12.5px;"
-                )
-            )
+            tname.setObjectName("AuditTool")
             top.addWidget(tname)
 
             args_str = json.dumps(entry.arguments, ensure_ascii=False)
             args_lbl = QLabel(args_str[:90] + ("..." if len(args_str) > 90 else ""), item_w)
-            args_lbl.setStyleSheet(
-                scale_css(f"color: {PALETTE['text_muted']}; font-family: Consolas, monospace; font-size: 11px;")
-            )
+            args_lbl.setObjectName("AuditArgs")
             top.addWidget(args_lbl, stretch=1)
 
             status_badge = QLabel(self._i18n.t(f"tools.audit.status.{entry.status}"), item_w)
@@ -504,7 +478,7 @@ class ToolsPage(QWidget):
 
             summary_lbl = QLabel(entry.summary, item_w)
             summary_lbl.setWordWrap(True)
-            summary_lbl.setStyleSheet(scale_css(f"color: {PALETTE['text_primary']}; font-size: 12px;"))
+            summary_lbl.setObjectName("AuditSummary")
             i_layout.addWidget(summary_lbl)
 
             local_dt = entry.timestamp.astimezone().strftime("%Y-%m-%d %H:%M:%S")

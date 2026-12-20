@@ -34,13 +34,17 @@ def _window(tmp_path: Path, replies: list[str]) -> MainWindow:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/chat":
             text = replies.pop(0) if replies else "ok"
-            lines = [json.dumps({"message": {"role": "assistant", "content": text}, "done": False}),
-                     json.dumps({"message": {"role": "assistant", "content": ""}, "done": True})]
+            lines = [
+                json.dumps({"message": {"role": "assistant", "content": text}, "done": False}),
+                json.dumps({"message": {"role": "assistant", "content": ""}, "done": True}),
+            ]
             return httpx.Response(200, content=("\n".join(lines) + "\n").encode())
         raise httpx.ConnectError("offline", request=request)
 
     client = OllamaClient(http_client=httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler)))
-    orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), client=client, db_path=tmp_path / "a.db")
+    orch = BardoOrchestrator(
+        settings_store=SettingsStore(path=tmp_path / "s.json"), client=client, db_path=tmp_path / "a.db"
+    )
     orch.update_settings(first_run_done=True)
     return MainWindow(orch)
 

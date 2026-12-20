@@ -97,10 +97,26 @@ def test_chat_stream_yields_incremental_chunks_and_thinking() -> None:
         nonlocal captured_payload
         captured_payload = json.loads(request.content.decode("utf-8"))
         lines = [
-            json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": "", "thinking": "Planning..."}, "done": False}),
+            json.dumps(
+                {
+                    "model": "qwen3:4b",
+                    "message": {"role": "assistant", "content": "", "thinking": "Planning..."},
+                    "done": False,
+                }
+            ),
             json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": "Olá, "}, "done": False}),
-            json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": "eu sou o Bardo!"}, "done": False}),
-            json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": 12}),
+            json.dumps(
+                {"model": "qwen3:4b", "message": {"role": "assistant", "content": "eu sou o Bardo!"}, "done": False}
+            ),
+            json.dumps(
+                {
+                    "model": "qwen3:4b",
+                    "message": {"role": "assistant", "content": ""},
+                    "done": True,
+                    "done_reason": "stop",
+                    "eval_count": 12,
+                }
+            ),
         ]
         body = ("\n".join(lines) + "\n").encode("utf-8")
         return httpx.Response(200, content=body)
@@ -250,11 +266,13 @@ def test_chat_stream_sends_think_flag_at_top_level(think) -> None:
         base_url="http://localhost:11434",
         http_client=httpx.Client(base_url="http://localhost:11434", transport=httpx.MockTransport(handler)),
     )
-    list(client.chat_stream(
-        messages=[ChatMessage(role="user", content="8+8?")],
-        model="qwen3.5:4b",
-        options=ChatOptions(temperature=0.5, think=think),
-    ))
+    list(
+        client.chat_stream(
+            messages=[ChatMessage(role="user", content="8+8?")],
+            model="qwen3.5:4b",
+            options=ChatOptions(temperature=0.5, think=think),
+        )
+    )
     body = seen[0]
     assert "think" not in body["options"]
     if think is None:

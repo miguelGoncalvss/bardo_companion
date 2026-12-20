@@ -27,7 +27,7 @@ from interface.components.layout import (
     section_title,
 )
 from interface.components.metric_card import MetricCard
-from interface.styles.theme import PALETTE, scale_css, set_tone
+from interface.styles.theme import PALETTE, set_tone
 from memory.long_term import MemoryCategory, MemoryItem
 
 
@@ -80,7 +80,7 @@ class MemoryPage(QWidget):
         self._add_cat_combo = QComboBox(add_card)
         self._add_cat_combo.setMinimumWidth(140)
         controls_row.addWidget(self._add_cat_combo)
-        controls_row.addSpacing(10)
+        controls_row.addSpacing(12)
 
         self._imp_label = QLabel(add_card)
         self._imp_label.setObjectName("FieldLabel")
@@ -90,7 +90,7 @@ class MemoryPage(QWidget):
         self._imp_spin.setValue(4)
         self._imp_spin.setFixedWidth(68)
         controls_row.addWidget(self._imp_spin)
-        controls_row.addSpacing(10)
+        controls_row.addSpacing(12)
 
         controls_row.addStretch(1)
 
@@ -146,7 +146,7 @@ class MemoryPage(QWidget):
         self._list_container = QFrame(self)
         self._list_container.setObjectName("Card")
         self._list_layout = QVBoxLayout(self._list_container)
-        self._list_layout.setContentsMargins(18, 4, 10, 4)
+        self._list_layout.setContentsMargins(20, 4, 12, 4)
         self._list_layout.setSpacing(0)
         layout.addWidget(self._list_container)
 
@@ -256,8 +256,8 @@ class MemoryPage(QWidget):
         if not items:
             empty = QWidget(self._list_container)
             e_layout = QVBoxLayout(empty)
-            e_layout.setContentsMargins(0, 22, 0, 22)
-            e_layout.setSpacing(6)
+            e_layout.setContentsMargins(0, 24, 0, 24)
+            e_layout.setSpacing(8)
             if total_memories == 0:
                 title = QLabel(self._i18n.t("memory.empty_title"), empty)
                 title.setObjectName("EmptyTitle")
@@ -281,21 +281,21 @@ class MemoryPage(QWidget):
     def _build_memory_card(self, item: MemoryItem) -> QWidget:
         row_widget = QWidget(self._list_container)
         row = QHBoxLayout(row_widget)
-        row.setContentsMargins(0, 14, 0, 14)
-        row.setSpacing(14)
+        row.setContentsMargins(0, 16, 0, 16)
+        row.setSpacing(16)
 
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
 
         content_lbl = QLabel(item.content, row_widget)
         content_lbl.setWordWrap(True)
         content_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_lbl.setObjectName("ActivityText")
-        content_lbl.setStyleSheet(scale_css("font-size: 13.5px;"))
+        content_lbl.setObjectName("MemoryText")
         left.addWidget(content_lbl)
 
         meta = QHBoxLayout()
-        meta.setSpacing(10)
+        meta.setSpacing(12)
 
         cat_pill = QLabel(self._i18n.t(f"memory.category.{item.category}"), row_widget)
         cat_pill.setObjectName("Pill")

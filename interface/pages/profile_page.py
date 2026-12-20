@@ -47,7 +47,7 @@ class ProfilePage(QWidget):
         layout.addWidget(self._feedback)
 
         self._conflicts = QVBoxLayout()
-        self._conflicts.setSpacing(10)
+        self._conflicts.setSpacing(12)
         layout.addLayout(self._conflicts)
         self._groups = QVBoxLayout()
         self._groups.setSpacing(0)
@@ -114,7 +114,7 @@ class ProfilePage(QWidget):
             group_card = QFrame()
             group_card.setObjectName("Card")
             rows = QVBoxLayout(group_card)
-            rows.setContentsMargins(18, 4, 10, 4)
+            rows.setContentsMargins(20, 4, 12, 4)
             rows.setSpacing(0)
             for index, memory in enumerate(items):
                 if index:
@@ -125,7 +125,7 @@ class ProfilePage(QWidget):
     def _memory_row(self, memory, group: str) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 9, 0, 9)
+        layout.setContentsMargins(0, 8, 0, 8)
         layout.setSpacing(12)
         icon = QLabel()
         icon.setPixmap(icon_pixmap(_GROUP_ICONS[group], PALETTE["accent_text"], 16))

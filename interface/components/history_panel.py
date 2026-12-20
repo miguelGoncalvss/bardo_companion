@@ -39,10 +39,9 @@ class HistoryPanel(QFrame):
         self._updating = False
         self.setObjectName("HistoryPanel")
         self.setFixedWidth(self.WIDTH)
-        self.setStyleSheet(f"QFrame#HistoryPanel {{ border-right: 1px solid {PALETTE['border']}; }}")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 20, 12, 12)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
 
         self.new_button = QPushButton(self)
         self.new_button.setObjectName("SecondaryButton")
@@ -62,7 +61,7 @@ class HistoryPanel(QFrame):
         self.search.textChanged.connect(lambda _t: self._search_timer.start())
         layout.addWidget(self.search)
 
-        layout.addSpacing(6)
+        layout.addSpacing(8)
         self.header = QLabel(self)
         self.header.setObjectName("SidebarCaption")
         layout.addWidget(self.header)

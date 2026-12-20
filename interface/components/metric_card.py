@@ -5,9 +5,10 @@ from __future__ import annotations
 from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from interface.components.sparkline import Sparkline
-from interface.styles.theme import PALETTE, repolish
+from interface.styles.theme import repolish
 
-_LEVEL_COLORS = {"normal": PALETTE["accent"], "warning": PALETTE["warning"], "critical": PALETTE["danger"]}
+# Palette roles per usage level (resolved when painting, so a theme change applies).
+_LEVEL_ROLES = {"normal": "accent", "warning": "warning", "critical": "danger"}
 
 
 class MetricCard(QFrame):
@@ -21,8 +22,8 @@ class MetricCard(QFrame):
         self.setObjectName("Card")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(6)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
 
         self._title_label = QLabel(self)
         self._title_label.setObjectName("CardTitle")
@@ -38,7 +39,7 @@ class MetricCard(QFrame):
         self._progress.setTextVisible(False)
         self._progress.setVisible(show_progress)
         self._progress.setProperty("level", "normal")
-        layout.addSpacing(2)
+        layout.addSpacing(4)
         layout.addWidget(self._progress)
 
         # Optional history line (last few minutes) under the bar.
@@ -69,7 +70,7 @@ class MetricCard(QFrame):
                 level = "normal"
             if self._history is not None:
                 self._history.push(progress_percent)
-                self._history.set_color(_LEVEL_COLORS[level])
+                self._history.set_color(_LEVEL_ROLES[level])
             if self._progress.property("level") != level:
                 self._progress.setProperty("level", level)
                 repolish(self._progress)

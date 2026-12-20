@@ -13,15 +13,15 @@ import threading
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -56,7 +56,7 @@ from interface.components.layout import divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
-from interface.styles.theme import PALETTE, px, repolish, scale_css, set_tone
+from interface.styles.theme import PALETTE, px, repolish, set_tone
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
 from memory.long_term import MemoryCategory
@@ -138,9 +138,9 @@ class ChatPage(QWidget):
         root_layout.addWidget(self._history_panel)
 
         chat_col = QVBoxLayout()
-        chat_col.setContentsMargins(28, 18, 28, 20)
-        chat_col.setSpacing(10)
-        chat_col.addLayout(self._build_header())
+        chat_col.setContentsMargins(28, 20, 28, 20)
+        chat_col.setSpacing(12)
+        chat_col.addWidget(self._build_header())
         chat_col.addWidget(divider(self))
         chat_col.addWidget(self._build_error_banner())
 
@@ -163,8 +163,8 @@ class ChatPage(QWidget):
         outer_row.addWidget(self._messages_container, stretch=100)
         outer_row.addStretch(1)
         self._messages_layout = QVBoxLayout(self._messages_container)
-        self._messages_layout.setContentsMargins(0, 8, 14, 8)
-        self._messages_layout.setSpacing(6)
+        self._messages_layout.setContentsMargins(0, 8, 16, 8)
+        self._messages_layout.setSpacing(8)
         self._messages_layout.addStretch(1)
         self._scroll_area.setWidget(self._messages_outer)
         chat_col.addWidget(self._scroll_area, stretch=1)
@@ -185,7 +185,7 @@ class ChatPage(QWidget):
         self._suggestion_bar = QFrame(self)
         self._suggestion_bar.setObjectName("SuggestionBar")
         suggestion_layout = QHBoxLayout(self._suggestion_bar)
-        suggestion_layout.setContentsMargins(14, 8, 8, 8)
+        suggestion_layout.setContentsMargins(16, 8, 8, 8)
         suggestion_layout.setSpacing(8)
         suggestion_icon = QLabel(self._suggestion_bar)
         suggestion_icon.setPixmap(icon_pixmap("memory", PALETTE["accent_text"], 16))
@@ -226,9 +226,8 @@ class ChatPage(QWidget):
         self._think_btn = self._composer.think_button
 
         self._composer_hint = QLabel(self)
-        self._composer_hint.setObjectName("MutedText")
+        self._composer_hint.setObjectName("ComposerHint")
         self._composer_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._composer_hint.setStyleSheet(scale_css("font-size: 11px;"))
         chat_col.addWidget(self._composer_hint)
 
         root_layout.addLayout(chat_col, stretch=1)
@@ -239,48 +238,120 @@ class ChatPage(QWidget):
 
     # ----- layout pieces ---------------------------------------------------------
 
-    def _build_header(self) -> QHBoxLayout:
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        self._history_toggle = QPushButton(self)
+    def _build_header(self) -> QWidget:
+        """History toggle, conversation title, model, context meter and the "⋯" menu.
+
+        When the column is narrow the context meter goes first, then the model; the
+        title is elided, never cut (``_fit_header``).
+        """
+        self._header_bar = QWidget(self)
+        self._header_bar.installEventFilter(self)  # refit whenever its width changes
+        bar = QHBoxLayout(self._header_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        self._header_layout = bar
+        self._history_toggle = QPushButton(self._header_bar)
         self._history_toggle.setObjectName("IconButton")
         self._history_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._history_toggle.setFixedSize(px(30), px(30))
+        self._history_toggle.setFixedSize(px(32), px(32))
         self._history_toggle.setIcon(make_icon("sidebar", PALETTE["text_secondary"], 17))
         self._history_toggle.setIconSize(icon_size(17))
         self._history_toggle.clicked.connect(self._toggle_history)
         bar.addWidget(self._history_toggle)
 
-        self._title_label = QLabel(self)
-        self._title_label.setObjectName("SectionTitle")
-        self._title_label.setStyleSheet(scale_css("font-size: 15px; padding-top: 0px;"))
-        bar.addWidget(self._title_label)
-        self._model_badge = QLabel(self)
+        # The title is the conversation's own; a click renames it.
+        self._title_label = QPushButton(self._header_bar)
+        self._title_label.setObjectName("ChatTitleButton")
+        self._title_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._title_label.clicked.connect(self._rename_active_conversation)
+        self._title_full = ""
+        bar.addWidget(self._title_label, stretch=1)
+        self._model_badge = QLabel(self._header_bar)
         self._model_badge.setObjectName("Badge")
         bar.addWidget(self._model_badge)
-        self._context_meter = ContextMeter(self._i18n, self)
+        self._context_meter = ContextMeter(self._i18n, self._header_bar)
         bar.addWidget(self._context_meter)
-        bar.addStretch(1)
 
-        self._auto_scroll_check = QCheckBox(self)
-        self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
-        bar.addWidget(self._auto_scroll_check)
-        bar.addSpacing(6)
-        self._clear_btn = QPushButton(self)
-        self._clear_btn.setObjectName("GhostButton")
-        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setIcon(make_icon("erase", PALETTE["text_secondary"], 16))
-        self._clear_btn.setIconSize(icon_size(16))
-        self._clear_btn.clicked.connect(self._clear_current_conversation)
-        bar.addWidget(self._clear_btn)
-        return bar
+        self._more_btn = QPushButton(self._header_bar)
+        self._more_btn.setObjectName("IconButton")
+        self._more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._more_btn.setFixedSize(px(32), px(32))
+        self._more_btn.setIcon(make_icon("more", PALETTE["text_secondary"], 18))
+        self._more_btn.setIconSize(icon_size(18))
+        self._more_menu = QMenu(self._more_btn)
+        self._auto_scroll_action = self._more_menu.addAction("")
+        self._auto_scroll_action.setCheckable(True)
+        self._auto_scroll_action.setChecked(self._orchestrator.settings.auto_scroll)
+        self._auto_scroll_action.toggled.connect(self._on_auto_scroll_toggled)
+        self._more_menu.addSeparator()
+        self._export_md_action = self._more_menu.addAction("", lambda: self._export_active("md"))
+        self._export_pdf_action = self._more_menu.addAction("", lambda: self._export_active("pdf"))
+        self._more_menu.addSeparator()
+        self._clear_action = self._more_menu.addAction("", self._clear_current_conversation)
+        self._more_btn.clicked.connect(self._show_more_menu)
+        bar.addWidget(self._more_btn)
+        return self._header_bar
+
+    def _show_more_menu(self) -> None:
+        has_messages = bool(self._orchestrator.context.active_conversation.messages)
+        for action in (self._export_md_action, self._export_pdf_action, self._clear_action):
+            action.setEnabled(has_messages and not self._is_generating())
+        self._more_menu.popup(self._more_btn.mapToGlobal(self._more_btn.rect().bottomRight()) - QPoint(220, 0))
+
+    def _on_auto_scroll_toggled(self, checked: bool) -> None:
+        if checked != self._orchestrator.settings.auto_scroll:
+            self._orchestrator.update_settings(auto_scroll=checked)
+
+    def _export_active(self, fmt: str) -> None:
+        self._export_conversation(self._orchestrator.context.active_conversation.id, fmt)
+
+    def _rename_active_conversation(self) -> None:
+        conv = self._orchestrator.context.active_conversation
+        if conv.messages and not self._is_generating():
+            self._rename_conversation(conv.id)
+            self._refresh_header_title()
+
+    def _refresh_header_title(self) -> None:
+        conv = self._orchestrator.context.active_conversation
+        has_title = bool(conv.messages and conv.title)
+        self._title_full = conv.title if has_title else self._i18n.t("chat.title")
+        self._title_label.setToolTip(self._i18n.t("chat.rename_hint") if has_title else "")
+        self._fit_header()
+
+    # Width the title keeps before the model and the meter are dropped.
+    HEADER_MIN_TITLE = 120
+
+    def _fit_header(self) -> None:
+        """Drop the context meter, then the model, before anything is cut; elide the title."""
+        bar = self._header_bar
+        if not bar.isVisible():  # not laid out yet: nothing to measure, so drop nothing
+            self._context_meter.set_fits(True)
+            self._model_badge.setVisible(bool(self._model_badge.text()))
+            self._title_label.setText(self._title_full)
+            return
+        spacing = self._header_layout.spacing()
+        fixed = self._history_toggle.width() + self._more_btn.width() + spacing * 4
+        badge_w = self._model_badge.sizeHint().width() if self._model_badge.text() else 0
+        meter_w = self._context_meter.sizeHint().width() if self._context_meter.has_usage else 0
+        metrics = self._title_label.fontMetrics()
+        title_need = min(metrics.horizontalAdvance(self._title_full) + 24, self.HEADER_MIN_TITLE)
+        room = bar.width() - fixed - title_need
+        show_meter = meter_w > 0 and room - badge_w - meter_w >= 0
+        show_badge = badge_w > 0 and room - badge_w - (meter_w if show_meter else 0) >= 0
+        self._context_meter.set_fits(show_meter)
+        self._model_badge.setVisible(show_badge)
+        title_room = bar.width() - fixed - (badge_w if show_badge else 0) - (meter_w if show_meter else 0) - 24
+        self._title_label.setText(
+            metrics.elidedText(self._title_full, Qt.TextElideMode.ElideRight, max(40, title_room))
+        )
 
     def _build_error_banner(self) -> QFrame:
         self._error_banner = QFrame(self)
         self._error_banner.setObjectName("AlertBanner")
         layout = QHBoxLayout(self._error_banner)
-        layout.setContentsMargins(14, 10, 10, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 12, 12, 12)
+        layout.setSpacing(12)
         icon = QLabel(self._error_banner)
         icon.setPixmap(icon_pixmap("alert", PALETTE["danger_text"], 18))
         layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
@@ -297,6 +368,11 @@ class ChatPage(QWidget):
         return self._error_banner
 
     # ----- responsive history panel ------------------------------------------
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "_header_bar", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._fit_header()
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -754,7 +830,7 @@ class ChatPage(QWidget):
         self.sync_voice_settings()
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
         self._refresh_context_meter()
-        self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
+        self._auto_scroll_action.setChecked(self._orchestrator.settings.auto_scroll)
         if not self._orchestrator.context.active_conversation.messages:
             self._render_active_conversation()
 
@@ -974,6 +1050,7 @@ class ChatPage(QWidget):
             self._context_meter.set_usage(self._orchestrator.context_usage())
         except Exception:  # the meter must never break the chat
             self._context_meter.set_usage(None)
+        self._fit_header()
 
     def _on_summary_done(self) -> None:
         self._refresh_context_meter()
@@ -1047,7 +1124,7 @@ class ChatPage(QWidget):
         self._composer.set_generating(generating)
         self._refresh_message_actions(generating)
         self._history_panel.set_busy(generating)
-        self._clear_btn.setEnabled(not generating)
+        self._title_label.setEnabled(not generating)
         # Progress lives in the reply's own stats line.
         self._stream_status.setVisible(False)
 
@@ -1094,6 +1171,7 @@ class ChatPage(QWidget):
         conversations = context.search(self._history_query) if self._history_query else context.conversations
         items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations]
         self._history_panel.set_conversations(items, context.active_conversation.id)
+        self._refresh_header_title()  # the first message names the conversation
 
     # ----- history: search, rename, pin, export, delete -----------------------------------
 
@@ -1260,10 +1338,11 @@ class ChatPage(QWidget):
         self._refresh_message_actions()
         self._refresh_context_meter()
         self._refresh_topic()
+        self._refresh_header_title()
         QTimer.singleShot(25, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
-        if not self._auto_scroll_check.isChecked():
+        if not self._auto_scroll_action.isChecked():
             return
         scrollbar = self._scroll_area.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
@@ -1283,10 +1362,14 @@ class ChatPage(QWidget):
         self._history_panel.retranslate(
             t("chat.new_conversation"), t("chat.history_header"), t("chat.delete_conversation")
         )
-        self._title_label.setText(t("chat.title"))
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
-        self._auto_scroll_check.setText(t("chat.auto_scroll"))
-        self._clear_btn.setText(f" {t('chat.clear_conversation')}")
+        self._auto_scroll_action.setText(t("chat.auto_scroll"))
+        self._export_md_action.setText(t("chat.menu.export_md"))
+        self._export_pdf_action.setText(t("chat.menu.export_pdf"))
+        self._clear_action.setText(t("chat.clear_conversation"))
+        self._more_btn.setToolTip(t("chat.more_actions"))
+        self._more_btn.setAccessibleName(t("chat.more_actions"))
+        self._refresh_header_title()
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))

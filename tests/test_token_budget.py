@@ -79,7 +79,9 @@ def test_summarize_if_needed_calls_model_and_stores_summary(tmp_path: Path) -> N
     )
     context = ContextManager(repository=JsonConversationRepository(path=tmp_path / "c.json"))
     for i in range(10):
-        context.append_message(ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"msg {i} " + "a" * 1500))
+        context.append_message(
+            ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"msg {i} " + "a" * 1500)
+        )
     assistant = BardoAssistant(client=client, model_manager=ModelManager(client=client), context_manager=context)
 
     context.build_model_messages("SYS", token_budget=1200, estimator=TokenEstimator(4.0))

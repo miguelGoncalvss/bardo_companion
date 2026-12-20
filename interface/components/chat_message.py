@@ -133,12 +133,12 @@ class ChatMessageWidget(QWidget):
         time_label.setObjectName("MessageTime")
 
         if is_user:
-            outer.setContentsMargins(80, 6, 0, 6)
+            outer.setContentsMargins(80, 8, 0, 8)
             bubble = QFrame(self)
             bubble.setObjectName("UserBubble")
             bubble.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
             bubble_layout = QVBoxLayout(bubble)
-            bubble_layout.setContentsMargins(14, 10, 14, 10)
+            bubble_layout.setContentsMargins(16, 12, 16, 12)
             bubble_layout.setSpacing(0)
             self._browser = _AutoHeightTextBrowser(bubble)
             self._browser.anchorClicked.connect(self._on_link)
@@ -148,14 +148,14 @@ class ChatMessageWidget(QWidget):
             column.setSpacing(4)
             if images:
                 thumbs = QHBoxLayout()
-                thumbs.setSpacing(6)
+                thumbs.setSpacing(8)
                 thumbs.addStretch(1)
                 for path in images:
                     thumbs.addWidget(ImageThumb(path, height=120, parent=self))
                 column.addLayout(thumbs)
             if files:
                 chips = QHBoxLayout()
-                chips.setSpacing(6)
+                chips.setSpacing(8)
                 chips.addStretch(1)
                 for path in files:
                     chips.addWidget(FileChip(path, parent=self))
@@ -174,7 +174,7 @@ class ChatMessageWidget(QWidget):
             outer.addStretch(1)
             outer.addLayout(column)
         else:
-            outer.setContentsMargins(0, 10, 40, 10)
+            outer.setContentsMargins(0, 12, 40, 12)
             column = QVBoxLayout()
             column.setSpacing(8)
 
@@ -201,13 +201,13 @@ class ChatMessageWidget(QWidget):
 
             # Reasoning (only shown when the model actually thinks).
             thinking_row = QHBoxLayout()
-            thinking_row.setContentsMargins(30, 0, 0, 0)
+            thinking_row.setContentsMargins(32, 0, 0, 0)
             self.thinking = ThinkingBlock(self)
             thinking_row.addWidget(self.thinking)
             column.addLayout(thinking_row)
 
             body = QHBoxLayout()
-            body.setContentsMargins(30, 0, 0, 0)
+            body.setContentsMargins(32, 0, 0, 0)
             self._browser = _AutoHeightTextBrowser(self)
             self._browser.anchorClicked.connect(self._on_link)
             body.addWidget(self._browser)
@@ -216,22 +216,22 @@ class ChatMessageWidget(QWidget):
             # Files / pages the answer was based on, as clickable chips.
             self._sources_host = QWidget(self)
             self._sources_row = FlowLayout(self._sources_host)
-            self._sources_row.setContentsMargins(30, 2, 0, 0)
-            self._sources_row.setSpacing(6)
+            self._sources_row.setContentsMargins(32, 4, 0, 0)
+            self._sources_row.setSpacing(8)
             self._sources_host.setVisible(False)
             column.addWidget(self._sources_host)
 
             # Images a tool produced for this reply (e.g. the capture_screen screenshot).
             self._media_host = QWidget(self)
             self._media_row = FlowLayout(self._media_host)
-            self._media_row.setContentsMargins(30, 4, 0, 0)
+            self._media_row.setContentsMargins(32, 4, 0, 0)
             self._media_host.setVisible(False)
             column.addWidget(self._media_host)
 
             # Discreet per-reply metrics (thinking time, tokens, speed, CPU).
             self._stats_label = QLabel(self)
             self._stats_label.setObjectName("MessageStats")
-            self._stats_label.setContentsMargins(30, 0, 0, 0)
+            self._stats_label.setContentsMargins(32, 0, 0, 0)
             self._stats_label.setVisible(False)
             column.addWidget(self._stats_label)
 

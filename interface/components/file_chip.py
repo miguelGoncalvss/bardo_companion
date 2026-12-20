@@ -26,7 +26,7 @@ class FileChip(QFrame):
         name = display_name(path)
         suffix = Path(name).suffix.lower()
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 6 if removable else 12, 6)
+        layout.setContentsMargins(12, 8, 8 if removable else 12, 8)
         layout.setSpacing(8)
         icon = QLabel(self)
         icon.setPixmap(icon_pixmap("file", PALETTE["accent_text"], 22))

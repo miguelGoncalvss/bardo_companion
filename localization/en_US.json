@@ -284,6 +284,8 @@
   "chat.confirm_clear_body": "Delete all messages in the current conversation?",
   "chat.error_prefix": "Communication error:",
   "chat.auto_scroll": "Auto-scroll",
+  "chat.more_actions": "More actions",
+  "chat.rename_hint": "Click to rename",
 
   "memory.title": "Memory",
   "memory.subtitle": "What Bardo remembers about you, stored locally in SQLite.",

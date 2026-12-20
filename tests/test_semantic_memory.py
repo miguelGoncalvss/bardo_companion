@@ -16,8 +16,11 @@ class FakeEmbedder:
     model = "fake-embed"
 
     TOPICS: ClassVar[dict[str, list[int]]] = {
-        "gato": [1, 0, 0], "pet": [1, 0, 0], "bichinho": [1, 0, 0],
-        "python": [0, 1, 0], "linguagem": [0, 1, 0],
+        "gato": [1, 0, 0],
+        "pet": [1, 0, 0],
+        "bichinho": [1, 0, 0],
+        "python": [0, 1, 0],
+        "linguagem": [0, 1, 0],
         "bolo": [0, 0, 1],
     }
 

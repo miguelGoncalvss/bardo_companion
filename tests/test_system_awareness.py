@@ -18,8 +18,18 @@ from tests.test_gpu_monitor import _FakeNvml, _install
 
 def _snapshot(disk: float, ram: float) -> SystemSnapshot:
     return SystemSnapshot(
-        cpu_percent=10, cpu_cores=8, ram_percent=ram, ram_used_gb=1, ram_total_gb=2, ram_available_gb=1,
-        disk_percent=disk, disk_used_gb=1, disk_total_gb=2, disk_free_gb=1, os_name="Test", processor="cpu",
+        cpu_percent=10,
+        cpu_cores=8,
+        ram_percent=ram,
+        ram_used_gb=1,
+        ram_total_gb=2,
+        ram_available_gb=1,
+        disk_percent=disk,
+        disk_used_gb=1,
+        disk_total_gb=2,
+        disk_free_gb=1,
+        os_name="Test",
+        processor="cpu",
     )
 
 

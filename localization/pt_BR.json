@@ -284,6 +284,8 @@
   "chat.confirm_clear_body": "Deseja apagar todas as mensagens da conversa atual?",
   "chat.error_prefix": "Erro de comunicação:",
   "chat.auto_scroll": "Rolagem automática",
+  "chat.more_actions": "Mais ações",
+  "chat.rename_hint": "Clique para renomear",
 
   "memory.title": "Memória",
   "memory.subtitle": "O que o Bardo lembra sobre você, guardado localmente em SQLite.",

@@ -69,7 +69,7 @@ class _StepRow(QFrame):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 8, 0, 8)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
         top = QHBoxLayout()
         self.title = QLabel(self)
         self.title.setObjectName("ActivityText")
@@ -103,8 +103,8 @@ class FirstRunDialog(QDialog):
         self.setMinimumWidth(560)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 24, 28, 22)
-        layout.setSpacing(10)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(12)
         head = QHBoxLayout()
         mascot = MascotWidget(height=60, parent=self)
         mascot.flash("wave", 3000)
@@ -137,7 +137,7 @@ class FirstRunDialog(QDialog):
             self._rows[key] = row
             layout.addWidget(row)
 
-        layout.addSpacing(6)
+        layout.addSpacing(8)
         buttons = QHBoxLayout()
         self._recheck = QPushButton(self._t("first_run.recheck"), self)
         self._recheck.setObjectName("GhostButton")

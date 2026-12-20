@@ -16,9 +16,14 @@ class _FakeNvml:
         self._total = total_mb * 2**20
 
     def nvmlInit(self) -> None: ...
-    def nvmlDeviceGetCount(self) -> int: return 1
-    def nvmlDeviceGetHandleByIndex(self, i: int) -> int: return i
-    def nvmlDeviceGetName(self, _h: int) -> bytes: return b"Fake RTX"
+    def nvmlDeviceGetCount(self) -> int:
+        return 1
+
+    def nvmlDeviceGetHandleByIndex(self, i: int) -> int:
+        return i
+
+    def nvmlDeviceGetName(self, _h: int) -> bytes:
+        return b"Fake RTX"
 
     def nvmlDeviceGetUtilizationRates(self, _h: int) -> SimpleNamespace:
         return SimpleNamespace(gpu=next(self._utils))

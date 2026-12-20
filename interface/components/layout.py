@@ -19,8 +19,49 @@ PAGE_MARGIN_BOTTOM = 36
 SECTION_SPACING = 28
 
 
-def scroll_page(page: QWidget, max_width: int = 1080) -> QVBoxLayout:
-    """Turn ``page`` into a scrollable page with a width-capped content column.
+# Window widths that separate the compact, medium and wide layouts (see ``band``).
+COMPACT_BELOW = 900
+WIDE_FROM = 1280
+# Page content never grows wider than this (comfortable to scan on big screens).
+CONTENT_MAX_WIDTH = 1040
+
+
+def band(window_width: int) -> str:
+    """"compact" (760–899 px), "medium" (900–1279 px) or "wide" (1280 px or more)."""
+    if window_width < COMPACT_BELOW:
+        return "compact"
+    return "medium" if window_width < WIDE_FROM else "wide"
+
+
+def page_margin_x(window_width: int) -> int:
+    """Side margin of page content: 16 px when compact, 32 px otherwise."""
+    return 16 if band(window_width) == "compact" else 32
+
+
+class _PageViewport(QWidget):
+    """Scroll content whose side margins follow the window's width band."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.row = QHBoxLayout(self)
+        self.row.setSpacing(0)
+        self._margin = -1
+        self._apply()
+
+    def _apply(self) -> None:
+        window = self.window()
+        margin = page_margin_x(window.width() if window is not self else 1240)
+        if margin != self._margin:
+            self._margin = margin
+            self.row.setContentsMargins(margin, PAGE_MARGIN_TOP, margin, PAGE_MARGIN_BOTTOM)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply()
+
+
+def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH) -> QVBoxLayout:
+    """Turn ``page`` into a scrollable page with a width-capped, centred content column.
 
     Returns the vertical layout content should be added to.
     """
@@ -33,14 +74,13 @@ def scroll_page(page: QWidget, max_width: int = 1080) -> QVBoxLayout:
     scroll.setFrameShape(QFrame.Shape.NoFrame)
     outer.addWidget(scroll)
 
-    viewport = QWidget()
+    viewport = _PageViewport()
     scroll.setWidget(viewport)
-    row = QHBoxLayout(viewport)
-    row.setContentsMargins(PAGE_MARGIN_X, PAGE_MARGIN_TOP, PAGE_MARGIN_X, PAGE_MARGIN_BOTTOM)
-    row.setSpacing(0)
+    row = viewport.row
 
     column = QWidget(viewport)
     column.setMaximumWidth(max_width)
+    row.addStretch(0)
     row.addWidget(column, stretch=1)
     row.addStretch(0)
 
@@ -87,6 +127,26 @@ def section_title(parent: QWidget, layout: QVBoxLayout, spacing_before: int = SE
     return label
 
 
+def clear_layout(layout) -> None:
+    """Remove every item from ``layout`` now.
+
+    Widgets are hidden and detached before ``deleteLater``: otherwise they stay on screen
+    (and in the layout's place) until the event loop deletes them, so a list refilled in
+    the same turn briefly shows old and new rows side by side.
+    """
+    while layout.count():
+        item = layout.takeAt(0)
+        if item is None:
+            continue
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+        elif item.layout() is not None:
+            clear_layout(item.layout())
+
+
 def divider(parent: QWidget | None = None) -> QFrame:
     line = QFrame(parent)
     line.setObjectName("Divider")
@@ -102,7 +162,7 @@ def card(
     frame.setObjectName("Card")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(*margins)
-    lay.setSpacing(10)
+    lay.setSpacing(12)
     return frame, lay
 
 

@@ -15,7 +15,7 @@ class SpeechBubble(QFrame):
         self.setFixedWidth(self.WIDTH)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setContentsMargins(16, 12, 16, 12)
         self._label = QLabel(self)
         self._label.setObjectName("SpeechText")
         self._label.setWordWrap(True)

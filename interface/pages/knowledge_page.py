@@ -113,7 +113,7 @@ class KnowledgePage(QWidget):
         docs_card = QFrame(self)
         docs_card.setObjectName("Card")
         self._docs_layout = QVBoxLayout(docs_card)
-        self._docs_layout.setContentsMargins(18, 4, 18, 4)
+        self._docs_layout.setContentsMargins(20, 4, 20, 4)
         self._docs_layout.setSpacing(0)
         layout.addWidget(docs_card)
         layout.addStretch(1)
@@ -197,7 +197,7 @@ class KnowledgePage(QWidget):
         if not hits:
             empty = QLabel(self._i18n.t("knowledge.no_results"))
             empty.setObjectName("MutedText")
-            empty.setContentsMargins(0, 10, 0, 4)
+            empty.setContentsMargins(0, 12, 0, 4)
             self._results.addWidget(empty)
             return
         for index, hit in enumerate(hits):
@@ -205,8 +205,8 @@ class KnowledgePage(QWidget):
                 self._results.addWidget(divider())
             row = QWidget()
             row_layout = QVBoxLayout(row)
-            row_layout.setContentsMargins(0, 10, 0, 10)
-            row_layout.setSpacing(3)
+            row_layout.setContentsMargins(0, 12, 0, 12)
+            row_layout.setSpacing(4)
             title = QLabel(f"{hit.title}  ·  {hit.score:.2f}")
             title.setObjectName("ToolName")
             snippet = QLabel(" ".join(hit.text.split())[:280] + ("…" if len(hit.text) > 280 else ""))
@@ -271,7 +271,7 @@ class KnowledgePage(QWidget):
                 self._docs_layout.addWidget(divider())
             row = QWidget()
             row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 9, 0, 9)
+            row_layout.setContentsMargins(0, 8, 0, 8)
             name = QLabel(title)
             name.setObjectName("ActivityText")
             name.setToolTip(path)

@@ -319,7 +319,7 @@ class SettingsPage(QWidget):
         # Action row
         layout.addSpacing(12)
         actions = QHBoxLayout()
-        actions.setSpacing(10)
+        actions.setSpacing(12)
 
         self._save_btn = QPushButton(self)
         self._save_btn.setObjectName("PrimaryButton")
@@ -366,7 +366,7 @@ class SettingsPage(QWidget):
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
             label.setObjectName("FieldLabel")
-            label.setMinimumWidth(px(240))
+            label.setMinimumWidth(px(200))
         for hint in (
             self._lang_hint,
             self._conn_feedback,
@@ -536,11 +536,11 @@ class SettingsPage(QWidget):
             self._fill_presets(self._orchestrator.settings.personality_preset)
 
     # Below this page width labels move above their fields.
-    STACK_FORMS_BELOW = 720
+    STACK_FORMS_BELOW = 860
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        stacked = self.width() < self.STACK_FORMS_BELOW
+        stacked = self.width() < px(self.STACK_FORMS_BELOW)
         if stacked == self._stacked_forms:
             return
         self._stacked_forms = stacked
@@ -549,14 +549,14 @@ class SettingsPage(QWidget):
             form.setRowWrapPolicy(policy)
             form.setVerticalSpacing(10 if stacked else 14)
         for label in self._field_labels:
-            label.setMinimumWidth(0 if stacked else px(240))
+            label.setMinimumWidth(0 if stacked else px(200))
 
     @staticmethod
     def _make_form(card_widget: QFrame) -> QFormLayout:
         form = QFormLayout(card_widget)
-        form.setContentsMargins(20, 18, 20, 18)
+        form.setContentsMargins(20, 20, 20, 20)
         form.setHorizontalSpacing(28)
-        form.setVerticalSpacing(14)
+        form.setVerticalSpacing(16)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)

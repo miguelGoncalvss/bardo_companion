@@ -43,14 +43,14 @@ class Sidebar(QFrame):
 
         layout = QVBoxLayout(self)
         self._layout = layout
-        layout.setContentsMargins(14, 20, 14, 16)
-        layout.setSpacing(2)
+        layout.setContentsMargins(16, 20, 16, 16)
+        layout.setSpacing(4)
 
         # Brand header: logo mark + name + version
         brand = QHBoxLayout()
         self._brand_layout = brand
-        brand.setContentsMargins(6, 0, 0, 0)
-        brand.setSpacing(10)
+        brand.setContentsMargins(8, 0, 0, 0)
+        brand.setSpacing(12)
         mark = QLabel(self)
         mark.setPixmap(mascot_pixmap(height=30, head_only=True))
         mark.setFixedSize(30, 30)
@@ -68,7 +68,7 @@ class Sidebar(QFrame):
         brand.addLayout(brand_text, stretch=1)
         layout.addLayout(brand)
 
-        layout.addSpacing(26)
+        layout.addSpacing(28)
 
         self._buttons: list[QPushButton] = []
         for idx, (_icon, _key) in enumerate(self.NAV_ITEMS):
@@ -88,7 +88,7 @@ class Sidebar(QFrame):
         status_layout = QVBoxLayout(status_frame)
         self._status_frame = status_frame
         self._status_layout = status_layout
-        status_layout.setContentsMargins(12, 10, 12, 10)
+        status_layout.setContentsMargins(12, 12, 12, 12)
         self._status_indicator = StatusIndicator(i18n=self._i18n, orb_size=40, parent=status_frame)
         status_layout.addWidget(self._status_indicator)
         layout.addWidget(status_frame)
@@ -137,8 +137,8 @@ class Sidebar(QFrame):
             return
         self._compact = compact
         self.setFixedWidth(self.COMPACT_WIDTH if compact else self.FULL_WIDTH)
-        self._layout.setContentsMargins(*((10, 20, 10, 16) if compact else (14, 20, 14, 16)))
-        self._brand_layout.setContentsMargins(*((9, 0, 0, 0) if compact else (6, 0, 0, 0)))
+        self._layout.setContentsMargins(*((12, 20, 12, 16) if compact else (16, 20, 16, 16)))
+        self._brand_layout.setContentsMargins(8, 0, 0, 0)
         self._brand_title.setVisible(not compact)
         self._version_badge.setVisible(not compact)
         self._status_layout.setContentsMargins(*((4, 8, 4, 8) if compact else (12, 10, 12, 10)))
@@ -174,5 +174,6 @@ class Sidebar(QFrame):
             label = self._i18n.t(key)
             btn.setText("" if self._compact else f"  {label}")
             btn.setToolTip(label if self._compact else "")
-            btn.setStyleSheet("text-align: center; padding: 8px 0px;" if self._compact else "")
+            btn.setProperty("compact", self._compact)
+            repolish(btn)
         self._status_indicator.retranslate()
