@@ -25,7 +25,7 @@ Bardo should be capable of:
 
 The application must work locally without requiring cloud AI APIs.
 
-The long-term goal is to create an extensible personal intelligence platform that could eventually integrate with operating systems such as MigOS.
+The long-term goal is to create an extensible personal intelligence platform.
 
 # 2. TECHNOLOGY STACK
 

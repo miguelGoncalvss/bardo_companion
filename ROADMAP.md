@@ -1,6 +1,6 @@
 # Bardo — Roadmap
 
-> Atualizado em 19/12/2026 · versão **0.8** · cada entrega tem seu commit no git (`git log`).
+> Atualizado em 19/12/2026 · versão **0.9** · cada entrega tem seu commit no git (`git log`).
 
 ## Como ler
 
@@ -71,11 +71,17 @@
 - ✅ `read_file` (resumir arquivos) · `capture_screen` (com confirmação) · `read_clipboard` (com confirmação).
 - ✅ Lembretes e timers locais com notificação · `save_note` grava anotações na base (com confirmação).
 
-### 🟢 Robustez, conforto e longo prazo
-- ✅ Backup/restauração com um botão · ✅ visualizador de logs · ⬜ criptografia opcional do banco.
-- ⬜ Repositório privado no GitHub com testes automáticos.
-- ⬜ Tamanho de fonte · tema claro · navegação completa por teclado.
-- ⬜ Roteamento de modelos · plugins de ferramentas · integração com o MigOS.
+### ✅ Robustez e conforto
+- ✅ Backup/restauração com um botão · ✅ visualizador de logs.
+- ✅ Repositório no GitHub ([bardo_companion](https://github.com/miguelGoncalvss/bardo_companion)). Os testes rodam localmente antes de cada commit (hook de pre-commit), não no GitHub.
+- ✅ Tamanho do texto (90–125%) · ✅ tema claro · ✅ navegação completa por teclado (F6, setas, F2/Delete, anel de foco).
+- ✅ Roteamento de modelos (rápido × forte, desligado por padrão) · ✅ plugins de ferramentas (pasta de plugins, ativação um a um).
+
+### ⬜ Ainda em aberto
+- ⬜ Criptografia opcional do banco.
+- ⬜ Instalador (Inno Setup), atualização automática e iniciar com o Windows.
+
+*Integração com o MigOS foi descartada.*
 
 ---
 

@@ -51,7 +51,7 @@ def get_project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.0"
 
 
 def is_frozen() -> bool:

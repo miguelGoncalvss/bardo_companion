@@ -2,7 +2,7 @@
 
 **Bardo** is a local-first desktop AI companion built with **Python + PySide6** and powered by **Ollama**. Everything — chat, memory, documents, voice — runs on your machine; nothing is sent to the cloud (the only exception, web search, is off by default).
 
-> **Current release:** `v0.8` · default model `qwen3.5:4b` · see [ROADMAP.md](ROADMAP.md) for what is done and what is next.
+> **Current release:** `v0.9` · default model `qwen3.5:4b` · see [ROADMAP.md](ROADMAP.md) for what is done and what is next.
 
 ---
 
@@ -18,7 +18,10 @@
 | **Tools** | `get_system_info`, `list_processes`, `search_files`, `read_file`, `analyze_storage`, `open_application`, `search_knowledge`, `search_conversations`, `set_reminder` / `list_reminders` / `cancel_reminder`, `save_note`, `capture_screen`, `read_clipboard`, `web_search` (off by default). Anything that touches your screen, clipboard, files or apps asks first; every call is validated and audited. |
 | **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU, and a warning when other AI apps (AnythingLLM, LM Studio…) crowd the GPU. |
 | **Data** | One-click backup (.zip) and restore, in-app log viewer. |
-| **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…6 pages · Ctrl+Alt+B quick ask · F1 list. |
+| **Appearance** | Dark or light theme and text size (90–125%), in Settings → Aparência. |
+| **Models** | Optional routing: simple messages to the fast model, hard ones (Pensar, documents, long/code/analysis) to a strong model you pick. |
+| **Plugins** | Drop a `.py` defining `bardo_tools()` into `%APPDATA%\Bardo\plugins` and enable it on the Tools page (example: `plugins/examples/roll_dice.py`). |
+| **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…6 pages · F6 regions · Ctrl+Alt+B quick ask · F1 list. Full keyboard navigation with visible focus. |
 | **Voice** | Hold-to-talk dictation (faster-whisper) and spoken replies (Piper), all offline. |
 | **Personality** | Four styles (balanced, technical, friendly, teacher) plus your own instructions. |
 | **Mascot** | A pixel-art bard that reacts to what happens in the chat: listening, thinking, writing, coding (nerd glasses), searching, saving a memory, dozing… |

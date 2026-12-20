@@ -1,7 +1,7 @@
 {
   "app.name": "BARDO",
   "app.tagline": "Companheiro Local de IA",
-  "app.version_badge": "v0.8 \u00b7 Local",
+  "app.version_badge": "v0.9 \u00b7 Local",
   "first_run.title": "Bem-vindo ao Bardo",
   "first_run.subtitle": "Vamos deixar tudo pronto. O Bardo roda 100% na sua máquina com o Ollama.",
   "first_run.ollama": "Ollama (o motor de IA local)",

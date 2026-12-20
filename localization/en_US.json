@@ -1,7 +1,7 @@
 {
   "app.name": "BARDO",
   "app.tagline": "Local AI Desktop Companion",
-  "app.version_badge": "v0.8 \u00b7 Local",
+  "app.version_badge": "v0.9 \u00b7 Local",
   "first_run.title": "Welcome to Bardo",
   "first_run.subtitle": "Let's get everything ready. Bardo runs 100% on your machine with Ollama.",
   "first_run.ollama": "Ollama (the local AI engine)",
