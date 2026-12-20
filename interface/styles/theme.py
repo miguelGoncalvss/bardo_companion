@@ -164,16 +164,16 @@ def build_stylesheet() -> str:
     QPushButton#NewChatButton {{
         text-align: left;
         padding: 8px 12px;
-        border-radius: {r['md']}px;
-        border: 1px solid {p['accent_border']};
-        background-color: {p['accent_soft']};
-        color: {p['accent_text']};
-        font-size: {fs['body']}px;
+        border-radius: {r["md"]}px;
+        border: 1px solid {p["accent_border"]};
+        background-color: {p["accent_soft"]};
+        color: {p["accent_text"]};
+        font-size: {fs["body"]}px;
         font-weight: 600;
     }}
-    QPushButton#NewChatButton:hover {{ background-color: {p['accent_strong']}; }}
+    QPushButton#NewChatButton:hover {{ background-color: {p["accent_strong"]}; }}
     QPushButton#NewChatButton[compact="true"] {{ text-align: center; padding: 8px 0px; }}
-    QPushButton#NewChatButton:focus {{ border: 1px solid {p['accent']}; }}
+    QPushButton#NewChatButton:focus {{ border: 1px solid {p["accent"]}; }}
     QPushButton#NavButton[compact="true"] {{
         text-align: center;
         padding: 8px 0px;
@@ -284,7 +284,9 @@ def build_stylesheet() -> str:
     QLabel#ActivityDot[state="executing"] {{ background-color: {p["warning"]}; }}
     QLabel#ActivityDot[state="success"] {{ background-color: {p["success"]}; }}
     QLabel#ActivityDot[state="error"] {{ background-color: {p["danger"]}; }}
-    QFrame#HistoryPanel {{ border-right: 1px solid {p["border"]}; }}
+    QFrame#HistoryPanel {{ border-right: 1px solid {p["border"]}; background-color: {p["bg_app"]}; }}
+    QPushButton#Scrim {{ background-color: {p["scrim"]}; border: none; border-radius: 0px; }}
+    QPushButton#Scrim:focus {{ border: none; }}
 
     QPushButton#ChatTitleButton {{
         background-color: transparent;
@@ -482,24 +484,24 @@ def build_stylesheet() -> str:
         color: {p["warning_text"]};
     }}
     QLabel#Badge[tone="success"] {{
-        background-color: {p['success_soft']};
-        border-color: {p['success_border']};
-        color: {p['success_text']};
+        background-color: {p["success_soft"]};
+        border-color: {p["success_border"]};
+        color: {p["success_text"]};
     }}
     QLabel#Badge[tone="warning"] {{
-        background-color: {p['warning_soft']};
-        border-color: {p['warning_border']};
-        color: {p['warning_text']};
+        background-color: {p["warning_soft"]};
+        border-color: {p["warning_border"]};
+        color: {p["warning_text"]};
     }}
     QLabel#Badge[tone="danger"] {{
-        background-color: {p['danger_soft']};
-        border-color: {p['danger_border']};
-        color: {p['danger_text']};
+        background-color: {p["danger_soft"]};
+        border-color: {p["danger_border"]};
+        color: {p["danger_text"]};
     }}
     QLabel#Badge[tone="info"] {{
-        background-color: {p['accent_soft']};
-        border-color: {p['accent_border']};
-        color: {p['accent_text']};
+        background-color: {p["accent_soft"]};
+        border-color: {p["accent_border"]};
+        color: {p["accent_text"]};
     }}
     QLabel#Pill {{
         border-radius: {r["sm"]}px;

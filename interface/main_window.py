@@ -19,6 +19,7 @@ from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.attachments import save_attachment
+from interface.components.layout import band
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
 from interface.components.speech_bubble import SpeechBubble
@@ -26,6 +27,7 @@ from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
 from interface.keyboard import RegionCycler, install_focus_policy
+from interface.motion import set_reduce_motion
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
@@ -63,6 +65,7 @@ class MainWindow(QMainWindow):
         self._health_worker: HealthCheckWorker | None = None
 
         self.setMinimumSize(760, 540)
+        set_reduce_motion(orchestrator.settings.reduce_motion)
         self.resize(1240, 780)
         self.setStyleSheet(build_stylesheet())
         self.setWindowIcon(mascot_icon())
@@ -444,6 +447,7 @@ class MainWindow(QMainWindow):
             self._sidebar.set_mood("memory")  # heart + "Anotado!" for a moment
 
     def _on_settings_applied(self) -> None:
+        set_reduce_motion(self._orchestrator.settings.reduce_motion)
         self._chat_page.sync_settings()
         self._memory_hub.refresh()
         self._tools_page.refresh_view()
@@ -469,12 +473,10 @@ class MainWindow(QMainWindow):
         )
         self._quick.retranslate(i18n.t("quick.placeholder"), i18n.t("quick.hint"), i18n.t("quick.open_chat"))
 
-    # Below this window width the sidebar collapses to an icon rail.
-    COMPACT_SIDEBAR_BELOW = 1100
-
     def resizeEvent(self, event) -> None:
+        """The sidebar is full only in the wide band (≥ 1280 px); an icon rail otherwise."""
         super().resizeEvent(event)
-        self._sidebar.set_compact(self.width() < self.COMPACT_SIDEBAR_BELOW)
+        self._sidebar.set_compact(band(self.width()) != "wide")
 
     def _poll_system_metrics(self) -> None:
         try:

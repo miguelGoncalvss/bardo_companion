@@ -161,6 +161,8 @@ class AppSettings(BaseModel):
     # Appearance (applied at start-up): "dark" | "light", and text size 0.9–1.25.
     theme: str = Field(default="dark")
     ui_scale: float = Field(default=1.0, ge=0.8, le=1.5)
+    # No transitions or mascot animation (Configurações › Aparência › Reduzir movimento).
+    reduce_motion: bool = Field(default=False)
     # The first-run assistant is shown once, only if Ollama or a model is missing.
     first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).

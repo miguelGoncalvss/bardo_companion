@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import cast
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -52,10 +53,11 @@ from interface.components.composer import Composer
 from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
 from interface.components.icons import icon_size, make_icon, set_label_icon
-from interface.components.layout import divider
+from interface.components.layout import band, divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
+from interface.motion import slide_in
 from interface.styles.theme import PALETTE, px, repolish, set_tone
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
@@ -83,7 +85,7 @@ class ChatPage(QWidget):
     reply_failed = Signal(str)  # error message
 
     # Maximum width of the message column (comfortable line length on wide windows).
-    READING_WIDTH = 820
+    READING_WIDTH = 760
 
     def _centered(self, widget: QWidget) -> QHBoxLayout:
         """Row that lets ``widget`` grow up to the reading width, centred."""
@@ -95,9 +97,6 @@ class ChatPage(QWidget):
         row.addWidget(widget, stretch=100)
         row.addStretch(1)
         return row
-
-    # Below this page width the conversation list hides unless the user opens it.
-    HISTORY_AUTO_HIDE_BELOW = 760
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -112,6 +111,8 @@ class ChatPage(QWidget):
         self._mood: tuple[str | None, str] = (None, "")
         self._history_forced: bool | None = None  # user's explicit show/hide, if any
         self._history_auto_visible = True
+        self._band: str | None = None
+        self._drawer = False  # compact band: the history floats over the chat
 
         self._idle_reset_timer = QTimer(self)
         self._idle_reset_timer.setSingleShot(True)
@@ -136,8 +137,16 @@ class ChatPage(QWidget):
         self._history_panel.export_requested.connect(self._export_conversation)
         self._history_panel.delete_one_requested.connect(self._delete_conversation_by_id)
         root_layout.addWidget(self._history_panel)
+        self._root_layout = root_layout
+        # Behind the history drawer: dims the chat; a click closes the drawer.
+        self._scrim = QPushButton(self)
+        self._scrim.setObjectName("Scrim")
+        self._scrim.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scrim.clicked.connect(self._close_drawer)
+        self._scrim.hide()
 
         chat_col = QVBoxLayout()
+        self._chat_col = chat_col
         chat_col.setContentsMargins(28, 20, 28, 20)
         chat_col.setSpacing(12)
         chat_col.addWidget(self._build_header())
@@ -375,12 +384,38 @@ class ChatPage(QWidget):
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
+        """Wide: history beside the chat · medium: closed, opens beside · compact: a drawer."""
         super().resizeEvent(event)
-        auto_visible = self.width() >= self.HISTORY_AUTO_HIDE_BELOW
-        if auto_visible != self._history_auto_visible:
-            # Crossing the breakpoint resets any manual choice.
-            self._history_auto_visible = auto_visible
+        current = band(self.window().width() if self.window() is not self else self.width())
+        if current != self._band:
+            # Crossing a breakpoint resets any manual choice.
+            self._band = current
             self._history_forced = None
+            self._history_auto_visible = current == "wide"
+            self._set_drawer(current == "compact")
+            side = 16 if current == "compact" else 32
+            self._chat_col.setContentsMargins(side, 20, side, 20)
+        self._apply_history_visibility()
+
+    def _set_drawer(self, drawer: bool) -> None:
+        if drawer == self._drawer:
+            return
+        self._drawer = drawer
+        panel = self._history_panel
+        if drawer:
+            self._root_layout.removeWidget(panel)
+            shadow = QGraphicsDropShadowEffect(panel)
+            shadow.setBlurRadius(32)
+            shadow.setOffset(4, 0)
+            shadow.setColor(QColor(0, 0, 0, 110))
+            panel.setGraphicsEffect(shadow)
+        else:
+            panel.setGraphicsEffect(None)  # type: ignore[arg-type]
+            self._root_layout.insertWidget(0, panel)
+            self._scrim.hide()
+
+    def _close_drawer(self) -> None:
+        self._history_forced = False
         self._apply_history_visibility()
 
     def _toggle_history(self) -> None:
@@ -389,7 +424,16 @@ class ChatPage(QWidget):
 
     def _apply_history_visibility(self) -> None:
         visible = self._history_forced if self._history_forced is not None else self._history_auto_visible
-        self._history_panel.setVisible(visible)
+        panel = self._history_panel
+        if self._drawer:
+            self._scrim.setVisible(visible)
+            if visible:
+                self._scrim.setGeometry(self.rect())
+                panel.setGeometry(0, 0, panel.WIDTH, self.height())
+                self._scrim.raise_()
+                panel.raise_()
+                slide_in(panel, panel.WIDTH)
+        panel.setVisible(visible)
 
     # ----- "Pensar" (reasoning) toggle -----------------------------------------
 
@@ -1135,6 +1179,8 @@ class ChatPage(QWidget):
         self._stream_status.setVisible(False)
 
     def _create_new_conversation(self) -> None:
+        if self._drawer:
+            self._close_drawer()
         self._orchestrator.context.create_conversation(persist=False)
         self._error_banner.setVisible(False)
         self._refresh_history_list()
@@ -1164,6 +1210,8 @@ class ChatPage(QWidget):
         self._render_active_conversation()
 
     def _on_conversation_selected(self, conversation_id: str) -> None:
+        if self._drawer:
+            self._close_drawer()  # the drawer did its job
         try:
             self._orchestrator.context.select_conversation(conversation_id)
         except KeyError:

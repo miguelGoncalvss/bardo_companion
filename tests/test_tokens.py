@@ -55,7 +55,7 @@ def test_stylesheet_uses_only_token_sizes_and_radii() -> None:
     assert sizes <= set(map(float, FONT_SIZE.values()))
     radii = {int(v) for v in re.findall(r"border-radius:\s*(\d+)px", css)}
     pills = {pill(h) for h in (4, 8, 20, 28)}
-    assert radii <= set(RADIUS.values()) | pills
+    assert radii - {0} <= set(RADIUS.values()) | pills  # 0 = square on purpose (the drawer scrim)
 
 
 def test_spacing_snaps_to_the_4px_grid() -> None:

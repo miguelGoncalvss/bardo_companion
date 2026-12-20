@@ -545,5 +545,6 @@
   "settings.reset_confirm_title": "Restore defaults",
   "settings.reset_confirm_body": "Put every setting back to its default? Your chats and memories are not deleted.",
   "sidebar.theme_light": "Light theme",
-  "sidebar.theme_dark": "Dark theme"
+  "sidebar.theme_dark": "Dark theme",
+  "settings.reduce_motion": "Reduce motion (no transitions or mascot animation)"
 }

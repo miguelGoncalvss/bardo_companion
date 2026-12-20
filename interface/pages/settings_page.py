@@ -158,6 +158,8 @@ class SettingsPage(QWidget):
         for scale in UI_SCALES:
             self._scale_combo.addItem(f"{round(scale * 100)}%", userData=scale)
         appearance_form.addRow(self._scale_label, self._scale_combo)
+        self._reduce_motion_check = QCheckBox(appearance_card)
+        appearance_form.addRow("", self._reduce_motion_check)
         self._appearance_hint = QLabel(appearance_card)
         self._appearance_hint.setObjectName("SectionHint")
         self._appearance_hint.setWordWrap(True)
@@ -588,6 +590,7 @@ class SettingsPage(QWidget):
             self._auto_send_check,
             self._routing_check,
             self._enable_memory_check,
+            self._reduce_motion_check,
         ):
             check.toggled.connect(later)
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
@@ -806,6 +809,7 @@ class SettingsPage(QWidget):
         scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
         self._scale_combo.setCurrentIndex(scale_index)
         self._notify_check.setChecked(settings.notify_on_reply)
+        self._reduce_motion_check.setChecked(settings.reduce_motion)
         self._fill_presets(settings.personality_preset)
         self._instructions_edit.setPlainText(settings.personality_instructions)
         self._url_input.setText(settings.ollama_base_url)
@@ -912,6 +916,7 @@ class SettingsPage(QWidget):
                         strong_model=str(self._strong_combo.currentData() or ""),
                         ui_scale=float(self._scale_combo.currentData() or 1.0),
                         notify_on_reply=self._notify_check.isChecked(),
+                        reduce_motion=self._reduce_motion_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
                         personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                     ),
@@ -999,6 +1004,7 @@ class SettingsPage(QWidget):
         self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
         self._hotkey_check.setText(self._i18n.t("settings.global_hotkey"))
         self._notify_check.setText(self._i18n.t("settings.notify_on_reply"))
+        self._reduce_motion_check.setText(self._i18n.t("settings.reduce_motion"))
 
         self._url_label.setText(self._i18n.t("settings.ollama_url"))
         self._model_label.setText(self._i18n.t("settings.model"))

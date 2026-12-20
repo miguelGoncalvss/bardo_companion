@@ -545,5 +545,6 @@
   "settings.reset_confirm_title": "Restaurar padrões",
   "settings.reset_confirm_body": "Voltar todos os ajustes ao padrão? Suas conversas e memórias não são apagadas.",
   "sidebar.theme_light": "Tema claro",
-  "sidebar.theme_dark": "Tema escuro"
+  "sidebar.theme_dark": "Tema escuro",
+  "settings.reduce_motion": "Reduzir movimento (sem transições nem animações do mascote)"
 }

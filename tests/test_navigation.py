@@ -102,3 +102,40 @@ def test_new_chat_and_theme_are_one_click_away(window) -> None:
         assert window._settings_page._theme_combo.currentData() == "light"
     finally:
         theme.apply_appearance("dark", 1.0)
+
+
+def test_three_width_bands(window) -> None:
+    from interface.components.layout import ResponsiveGrid, band
+
+    assert [band(w) for w in (760, 899, 900, 1279, 1280, 1600)] == [
+        "compact",
+        "compact",
+        "medium",
+        "medium",
+        "wide",
+        "wide",
+    ]
+    chat = window._chat_page
+    window._switch_page(window.PAGE_CHAT)
+    window.resize(1440, 720)
+    pump(20)
+    assert not window._sidebar.compact and chat._history_panel.isVisible() and not chat._drawer
+    window.resize(1100, 720)
+    pump(20)
+    assert window._sidebar.compact and not chat._history_panel.isVisible()
+    chat._toggle_history()  # medium: opens beside the chat
+    assert chat._history_panel.isVisible() and not chat._drawer
+    window.resize(820, 720)
+    pump(20)
+    assert chat._drawer and not chat._history_panel.isVisible()
+    chat._toggle_history()  # compact: a drawer over the chat, closed by the scrim
+    assert chat._history_panel.isVisible() and chat._scrim.isVisible()
+    chat._scrim.click()
+    assert not chat._history_panel.isVisible()
+    grid = ResponsiveGrid(min_column_width=200)
+    for _ in range(4):
+        from PySide6.QtWidgets import QWidget
+
+        grid.add_widget(QWidget())
+    assert grid.columns_for(700) == 2  # 2 × 2, not 3 + 1
+    assert grid.columns_for(900) == 4

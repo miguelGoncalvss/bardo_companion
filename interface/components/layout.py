@@ -206,12 +206,15 @@ class ResponsiveGrid(QWidget):
         self._relayout(force=True)
 
     def columns_for(self, width: int) -> int:
+        """As many columns as fit, balanced: 4 cards become 2 × 2 rather than 3 + 1."""
         spacing = self._grid.horizontalSpacing()
         fit = max(1, (width + spacing) // (self._min_col + spacing))
-        limit = len(self._items) or 1
-        if self._max_cols:
-            limit = min(limit, self._max_cols)
-        return max(1, min(fit, limit))
+        count = len(self._items) or 1
+        limit = min(count, self._max_cols) if self._max_cols else count
+        fit = max(1, min(fit, limit))
+        rows = -(-count // fit)
+        # Fewest rows first; among those, the fewest empty cells.
+        return min(range(1, fit + 1), key=lambda c: (-(-count // c), -(-count // c) * c - count, -c)) if rows else fit
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
