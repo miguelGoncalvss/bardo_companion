@@ -228,6 +228,19 @@ class SettingsPage(QWidget):
         model_row.addWidget(self._test_conn_btn)
         ai_form.addRow(self._model_label, model_row)
 
+        # Model routing: hard messages to a stronger model.
+        self._routing_check = QCheckBox(ai_card)
+        ai_form.addRow("", self._routing_check)
+        self._strong_label = QLabel(ai_card)
+        self._strong_combo = QComboBox(ai_card)
+        self._strong_combo.setMinimumWidth(220)
+        ai_form.addRow(self._strong_label, self._strong_combo)
+        self._routing_hint = QLabel(ai_card)
+        self._routing_hint.setObjectName("SectionHint")
+        self._routing_hint.setWordWrap(True)
+        ai_form.addRow("", self._routing_hint)
+        self._routing_check.toggled.connect(self._strong_combo.setEnabled)
+
         self._conn_feedback = QLabel("", ai_card)
         self._conn_feedback.setObjectName("Feedback")
         self._conn_feedback.setWordWrap(True)
@@ -332,6 +345,7 @@ class SettingsPage(QWidget):
             self._voice_label,
             self._theme_label,
             self._scale_label,
+            self._strong_label,
         ]
         self._stacked_forms: bool | None = None
         for label in self._field_labels:
@@ -342,6 +356,7 @@ class SettingsPage(QWidget):
             self._conn_feedback,
             self._preset_hint,
             self._appearance_hint,
+            self._routing_hint,
             self._voice_hint,
             self._voice_status,
         ):
@@ -509,6 +524,11 @@ class SettingsPage(QWidget):
             index = self._window_combo.count() - 1
         self._window_combo.setCurrentIndex(index)
         self._keep_spin.setValue(settings.keep_alive_minutes)
+        self._routing_check.setChecked(settings.model_routing)
+        self._strong_combo.setEnabled(settings.model_routing)
+        if self._strong_combo.findData(settings.strong_model) < 0 and settings.strong_model:
+            self._strong_combo.addItem(settings.strong_model, userData=settings.strong_model)
+        self._strong_combo.setCurrentIndex(max(0, self._strong_combo.findData(settings.strong_model)))
 
     def _populate_models(self, model_names: list[str], selected: str) -> None:
         current_text = selected.strip() or self._model_combo.currentText().strip()
@@ -521,6 +541,15 @@ class SettingsPage(QWidget):
                 seen.add(cleaned)
         if current_text:
             self._model_combo.setCurrentText(current_text)
+        strong = self._strong_combo.currentData() or self._orchestrator.settings.strong_model
+        self._strong_combo.clear()
+        self._strong_combo.addItem(self._i18n.t("settings.routing_none"), userData="")
+        for name in model_names:
+            if not any(tag in name for tag in ("embed", "bge-")):  # embedding models cannot chat
+                self._strong_combo.addItem(name, userData=name)
+        if strong and self._strong_combo.findData(strong) < 0:
+            self._strong_combo.addItem(strong, userData=strong)
+        self._strong_combo.setCurrentIndex(max(0, self._strong_combo.findData(strong)))
 
     def update_health(self, status: HealthStatus) -> None:
         if status.available:
@@ -578,6 +607,8 @@ class SettingsPage(QWidget):
                         auto_send_dictation=self._auto_send_check.isChecked(),
                         global_hotkey_enabled=self._hotkey_check.isChecked(),
                         theme=self._theme_combo.currentData() or "dark",
+                        model_routing=self._routing_check.isChecked(),
+                        strong_model=str(self._strong_combo.currentData() or ""),
                         ui_scale=float(self._scale_combo.currentData() or 1.0),
                         notify_on_reply=self._notify_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
@@ -621,6 +652,11 @@ class SettingsPage(QWidget):
         self._sec_general.setText(self._i18n.t("settings.section.general"))
         self._sec_personality.setText(self._i18n.t("settings.section.personality"))
         self._sec_appearance.setText(self._i18n.t("settings.section.appearance"))
+        self._routing_check.setText(self._i18n.t("settings.routing"))
+        self._strong_label.setText(self._i18n.t("settings.strong_model"))
+        self._routing_hint.setText(self._i18n.t("settings.routing_hint"))
+        if self._strong_combo.count():
+            self._strong_combo.setItemText(0, self._i18n.t("settings.routing_none"))
         self._theme_label.setText(self._i18n.t("settings.theme"))
         self._scale_label.setText(self._i18n.t("settings.ui_scale"))
         self._appearance_hint.setText(self._i18n.t("settings.appearance_hint"))

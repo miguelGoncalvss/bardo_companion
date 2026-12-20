@@ -771,7 +771,8 @@ class ChatPage(QWidget):
         self._received_any_chunk = False
         self._insert_bubble(assistant_bubble)
 
-        options = self._orchestrator.current_chat_options()
+        route = self._orchestrator.route(text, has_images=bool(images), has_documents=bool(files))
+        options = self._orchestrator.chat_options_for(route.model)
         # None = model default (reasoning models think), False = answers directly.
         self._stats.start(expect_thinking=options.think is not False)
         self._update_live_stats(sample=False)
@@ -793,6 +794,7 @@ class ChatPage(QWidget):
             parent=self,
             images=images,
             files=files or [],
+            model=route.model,
         )
         self._worker.chunk_received.connect(self._on_chunk_received)
         self._worker.thinking_received.connect(self._on_thinking_received)
@@ -842,6 +844,7 @@ class ChatPage(QWidget):
 
     def _apply_stats(self, bubble: ChatMessageWidget, stats: GenerationStats) -> None:
         bubble.stats = stats
+        self._stats.default_model = self._orchestrator.model_manager.active_model
         text, tooltip = self._stats.final_text(stats)
         bubble.set_stats_text(text, tooltip)
 

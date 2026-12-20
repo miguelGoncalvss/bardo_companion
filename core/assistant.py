@@ -222,6 +222,7 @@ class BardoAssistant:
         confirmation_callback: ConfirmationCallback | None = None,
         images: list[str] | None = None,
         files: list[str] | None = None,
+        model: str | None = None,
     ) -> GenerationResult:
         """Append user prompt, handle memory & structured tool calling, stream reply, and persist."""
         cleaned = user_text.strip()
@@ -234,7 +235,7 @@ class BardoAssistant:
             self._is_generating = True
             self._cancel_event.clear()
 
-        model_name = self._model_manager.active_model
+        model_name = model or self._model_manager.active_model
         user_message = ChatMessage(role="user", content=cleaned, images=list(images or []), files=list(files or []))
         # Persist conversation first so foreign keys from memories/audits resolve cleanly.
         self._context.append_message(user_message)
@@ -436,6 +437,7 @@ class BardoAssistant:
                         tokens_per_second = output_tokens / (finished_at - first_token_at)
 
                 stats = GenerationStats(
+                    model=model_name,
                     used_thinking=bool(thinking_parts),
                     first_token_seconds=first_token_seconds,
                     total_seconds=total_seconds,
@@ -467,6 +469,7 @@ class BardoAssistant:
             total_seconds = max(0.0, finished_at - started_at)
             first_token_seconds = max(0.0, first_token_at - started_at) if first_token_at is not None else None
             stats = GenerationStats(
+                model=model_name,
                 used_thinking=bool(thinking_parts),
                 first_token_seconds=first_token_seconds,
                 total_seconds=total_seconds,

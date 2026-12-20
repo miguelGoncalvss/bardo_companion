@@ -30,6 +30,7 @@ class ReplyStatsTracker(QObject):
         self._first_chunk_at: float | None = None
         self.chunk_count = 0
         self.expect_thinking = True
+        self.default_model = ""  # set by the page; replies from other models show their name
         self._timer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self.tick.emit)
@@ -125,6 +126,8 @@ class ReplyStatsTracker(QObject):
             parts.append(t("chat.stats.gpu", percent=f"{stats.gpu_avg_percent:.0f}"))
         elif stats.cpu_avg_percent is not None:
             parts.append(t("chat.stats.cpu", percent=f"{stats.cpu_avg_percent:.0f}"))
+        if stats.model and stats.model != self.default_model:
+            parts.append(stats.model)  # routing sent this reply to another model
 
         tooltip = [t("chat.stats.tooltip_total", seconds=self.num(stats.total_seconds))]
         if stats.prompt_tokens:

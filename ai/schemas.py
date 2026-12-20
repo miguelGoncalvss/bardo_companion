@@ -28,6 +28,9 @@ class ToolCall(BaseModel):
 class GenerationStats(BaseModel):
     """Performance figures for one assistant reply, shown discreetly in the chat."""
 
+    # Model that produced the reply (set when routing picked a non-default model).
+    model: str = ""
+
     first_token_seconds: float | None = None  # time until the first visible token ("thinking")
     used_thinking: bool = False  # the model emitted reasoning before answering
     total_seconds: float = 0.0

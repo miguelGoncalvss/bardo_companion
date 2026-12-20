@@ -20,6 +20,7 @@ from core.assistant import BardoAssistant, ContextUsage
 from core.context import ConversationRepository
 from core.events import ActivityLog
 from core.permissions import PermissionManager
+from core.router import RouteDecision, choose_model
 from core.states import BardoState
 from knowledge.embedder import Embedder
 from knowledge.knowledge_base import IndexReport, KnowledgeBase
@@ -58,9 +59,7 @@ class BardoOrchestrator:
         self.i18n = TranslationManager(initial_language=self.settings.language)
         self.activity_log = ActivityLog()
 
-        effective_db_path = (
-            db_path if db_path is not None else resolve_database_path(self.settings.database_path)
-        )
+        effective_db_path = db_path if db_path is not None else resolve_database_path(self.settings.database_path)
         self.db = db_manager or DatabaseManager(db_path=effective_db_path)
 
         if conversation_repo is not None:
@@ -121,6 +120,7 @@ class BardoOrchestrator:
             max_recalled_memories=self.settings.max_recalled_memories,
         )
 
+        self.model_manager.extra_models = [self.settings.strong_model.strip()]
         self.embedder: Embedder | None = None
         self._configure_embedder()
 
@@ -223,6 +223,30 @@ class BardoOrchestrator:
             keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
         )
 
+    def route(self, text: str, has_images: bool = False, has_documents: bool = False) -> RouteDecision:
+        """Which model answers this message (routing off → always the default model)."""
+        manager = self.model_manager
+        strong = self.settings.strong_model.strip()
+        return choose_model(
+            text,
+            manager.active_model,
+            strong,
+            enabled=self.settings.model_routing,
+            think=self.settings.think_enabled,
+            has_documents=has_documents,
+            has_images=has_images,
+            strong_installed=bool(strong) and manager.is_model_installed(strong),
+            strong_has_vision=manager.supports_vision(strong) if strong else None,
+            fast_has_vision=manager.supports_vision(),
+        )
+
+    def chat_options_for(self, model: str) -> ChatOptions:
+        """Chat options with the reasoning flag resolved for ``model``."""
+        options = self.current_chat_options()
+        return options.model_copy(
+            update={"think": self.model_manager.resolve_think(self.settings.think_enabled, model)}
+        )
+
     def context_usage(self) -> ContextUsage:
         """Context-window fill of the active conversation (for the chat's meter)."""
         return self.assistant.context_usage(self.current_chat_options())
@@ -322,6 +346,7 @@ class BardoOrchestrator:
         self.permissions.set_authorized_directories(new_settings.authorized_directories)
         self.permissions.set_allowed_applications(new_settings.allowed_applications)
         self.permissions.set_disabled_tools(self._effective_disabled_tools(new_settings))
+        self.model_manager.extra_models = [new_settings.strong_model.strip()]
         self.prompt_builder.set_profile(
             PersonalityProfile.from_preset(new_settings.personality_preset, new_settings.personality_instructions)
         )
