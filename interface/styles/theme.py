@@ -161,6 +161,19 @@ def build_stylesheet() -> str:
         background-color: {p["overlay"]};
         color: {p["text_primary"]};
     }}
+    QPushButton#NewChatButton {{
+        text-align: left;
+        padding: 8px 12px;
+        border-radius: {r['md']}px;
+        border: 1px solid {p['accent_border']};
+        background-color: {p['accent_soft']};
+        color: {p['accent_text']};
+        font-size: {fs['body']}px;
+        font-weight: 600;
+    }}
+    QPushButton#NewChatButton:hover {{ background-color: {p['accent_strong']}; }}
+    QPushButton#NewChatButton[compact="true"] {{ text-align: center; padding: 8px 0px; }}
+    QPushButton#NewChatButton:focus {{ border: 1px solid {p['accent']}; }}
     QPushButton#NavButton[compact="true"] {{
         text-align: center;
         padding: 8px 0px;
@@ -286,6 +299,63 @@ def build_stylesheet() -> str:
     QPushButton#ChatTitleButton:hover {{ background-color: {p["overlay"]}; }}
     QPushButton#ChatTitleButton:disabled {{ color: {p["text_primary"]}; }}
 
+    /* ---------- Segmented tabs ---------- */
+    QFrame#Segmented {{
+        background-color: {p["surface"]};
+        border: 1px solid {p["border"]};
+        border-radius: {r["md"]}px;
+    }}
+    QPushButton#SegmentButton {{
+        background-color: transparent;
+        border: none;
+        border-radius: {r["sm"]}px;
+        padding: 6px 14px;
+        color: {p["text_secondary"]};
+        font-size: {fs["body"]}px;
+        font-weight: 500;
+    }}
+    QPushButton#SegmentButton:hover {{ color: {p["text_primary"]}; background-color: {p["overlay"]}; }}
+    QPushButton#SegmentButton:checked {{
+        background-color: {p["surface_hover"]};
+        color: {p["text_primary"]};
+        font-weight: 600;
+    }}
+    QPushButton#SegmentButton:focus {{ border: 1px solid {p["accent"]}; }}
+
+    /* ---------- Switches, stars, tool rows ---------- */
+    QCheckBox#Switch {{ spacing: 8px; color: {p["text_secondary"]}; font-size: {fs["caption"]}px; }}
+    QCheckBox#Switch::indicator {{
+        width: 34px;
+        height: 20px;
+        border: none;
+        background: transparent;
+        image: url({a}/switch-off.svg);
+    }}
+    QCheckBox#Switch::indicator:checked {{ image: url({a}/switch-on.svg); background: transparent; }}
+    QCheckBox#Switch::indicator:disabled {{ image: url({a}/switch-off.svg); }}
+    QPushButton#StarButton {{
+        background: transparent;
+        border: none;
+        padding: 0px 2px;
+        font-size: {fs["subtitle"]}px;
+        color: {p["text_muted"]};
+        min-width: 20px;
+    }}
+    QPushButton#StarButton[filled="true"] {{ color: {p["warning_text"]}; }}
+    QPushButton#StarButton:hover {{ color: {p["warning"]}; }}
+    QLabel#ToolTitle {{
+        font-size: {fs["body"]}px;
+        font-weight: 600;
+        color: {p["text_primary"]};
+    }}
+    QLabel#GroupLabel {{
+        font-size: {fs["caption"]}px;
+        font-weight: 600;
+        color: {p["text_muted"]};
+        padding: 8px 0px 0px 4px;
+    }}
+    QLabel#SavedIndicator {{ font-size: {fs["caption"]}px; color: {p["success_text"]}; }}
+
     /* ---------- Menus ---------- */
     QMenu {{
         background-color: {p["surface_raised"]};
@@ -410,6 +480,26 @@ def build_stylesheet() -> str:
         background-color: {p["warning_soft"]};
         border: 1px solid {p["warning_border"]};
         color: {p["warning_text"]};
+    }}
+    QLabel#Badge[tone="success"] {{
+        background-color: {p['success_soft']};
+        border-color: {p['success_border']};
+        color: {p['success_text']};
+    }}
+    QLabel#Badge[tone="warning"] {{
+        background-color: {p['warning_soft']};
+        border-color: {p['warning_border']};
+        color: {p['warning_text']};
+    }}
+    QLabel#Badge[tone="danger"] {{
+        background-color: {p['danger_soft']};
+        border-color: {p['danger_border']};
+        color: {p['danger_text']};
+    }}
+    QLabel#Badge[tone="info"] {{
+        background-color: {p['accent_soft']};
+        border-color: {p['accent_border']};
+        color: {p['accent_text']};
     }}
     QLabel#Pill {{
         border-radius: {r["sm"]}px;

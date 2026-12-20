@@ -51,7 +51,7 @@ from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
 from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
-from interface.components.icons import icon_pixmap, icon_size, make_icon
+from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.components.layout import divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
@@ -188,7 +188,7 @@ class ChatPage(QWidget):
         suggestion_layout.setContentsMargins(16, 8, 8, 8)
         suggestion_layout.setSpacing(8)
         suggestion_icon = QLabel(self._suggestion_bar)
-        suggestion_icon.setPixmap(icon_pixmap("memory", PALETTE["accent_text"], 16))
+        set_label_icon(suggestion_icon, "memory", "accent_text", 16)
         suggestion_layout.addWidget(suggestion_icon)
         self._suggestion_text = QLabel(self._suggestion_bar)
         self._suggestion_text.setObjectName("BodyText")
@@ -353,7 +353,7 @@ class ChatPage(QWidget):
         layout.setContentsMargins(16, 12, 12, 12)
         layout.setSpacing(12)
         icon = QLabel(self._error_banner)
-        icon.setPixmap(icon_pixmap("alert", PALETTE["danger_text"], 18))
+        set_label_icon(icon, "alert", "danger_text", 18)
         layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
         self._error_label = QLabel(self._error_banner)
         self._error_label.setObjectName("AlertBody")
@@ -517,16 +517,22 @@ class ChatPage(QWidget):
             importance=4,
             source="assistant_note",
         )
+        self._orchestrator.drop_memory_suggestion(content)
         self._show_notice(self._i18n.t("chat.memory_saved_notice", text=content[:65]), "success")
         self.memory_updated.emit()
-        self._hide_suggestion()
+        self._hide_suggestion(answered=True)
 
     def _dismiss_suggestion(self) -> None:
         if self._pending_suggestion is not None:
             self._dismissed_suggestions.add(self._pending_suggestion[0].lower())
-        self._hide_suggestion()
+            self._orchestrator.drop_memory_suggestion(self._pending_suggestion[0])
+        self._hide_suggestion(answered=True)
 
-    def _hide_suggestion(self) -> None:
+    def _hide_suggestion(self, answered: bool = False) -> None:
+        """Hide the offer; one the user did not answer waits in Memória › Sugestões."""
+        if self._pending_suggestion is not None and not answered:
+            self._orchestrator.add_memory_suggestion(*self._pending_suggestion)
+            self.memory_updated.emit()
         self._pending_suggestion = None
         self._suggestion_bar.setVisible(False)
 
@@ -1301,6 +1307,11 @@ class ChatPage(QWidget):
         self._messages_layout.removeWidget(widget)
         widget.hide()
         widget.deleteLater()
+
+    def refresh_theme(self) -> None:
+        """Redraw the messages in the new theme (their HTML carries the colours)."""
+        if not self._is_generating():
+            self._render_active_conversation()
 
     def _render_active_conversation(self) -> None:
         self._clear_message_widgets()

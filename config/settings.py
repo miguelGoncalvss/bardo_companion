@@ -152,6 +152,8 @@ class AppSettings(BaseModel):
     strong_model: str = Field(default="")
     # Memory contradictions the user said are both true (keys from memory.organizer.Conflict).
     dismissed_conflicts: list[str] = Field(default_factory=list)
+    # "Quer que eu lembre disso?" offers left unanswered in a chat: [{"text", "category"}].
+    memory_suggestions: list[dict] = Field(default_factory=list)
     # Day (ISO date) the mascot last told the daily briefing, so it speaks once a day.
     last_briefing_date: str = Field(default="")
     # Tool plugins the user switched on (file names in the plugins folder, without .py).

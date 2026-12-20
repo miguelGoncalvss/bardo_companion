@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -27,7 +26,8 @@ from interface.components.layout import (
     section_title,
 )
 from interface.components.metric_card import MetricCard
-from interface.styles.theme import PALETTE, set_tone
+from interface.components.stars import StarRating
+from interface.styles.theme import PALETTE, px, set_tone
 from memory.long_term import MemoryCategory, MemoryItem
 
 
@@ -36,20 +36,19 @@ class MemoryPage(QWidget):
 
     CATEGORIES: tuple[MemoryCategory, ...] = ("explicit", "preference", "fact", "context")
 
-    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None, embedded: bool = False) -> None:
+        """``embedded``: the "Todas" tab of the Memória page (which shows the title)."""
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
 
-        layout = scroll_page(self)
+        layout = scroll_page(self, max_width=px(860) if embedded else 1040, top=12 if embedded else 32)
 
         # Header
         self._header = PageHeader(self)
         self._title = self._header.title
         self._subtitle = self._header.subtitle
-        self._badge = QLabel(self._header)
-        self._badge.setObjectName("Badge")
-        self._header.add_trailing(self._badge)
+        self._header.setVisible(not embedded)
         layout.addWidget(self._header)
 
         # Summary cards
@@ -85,10 +84,7 @@ class MemoryPage(QWidget):
         self._imp_label = QLabel(add_card)
         self._imp_label.setObjectName("FieldLabel")
         controls_row.addWidget(self._imp_label)
-        self._imp_spin = QSpinBox(add_card)
-        self._imp_spin.setRange(1, 5)
-        self._imp_spin.setValue(4)
-        self._imp_spin.setFixedWidth(68)
+        self._imp_spin = StarRating(4, parent=add_card)
         controls_row.addWidget(self._imp_spin)
         controls_row.addSpacing(12)
 
@@ -347,7 +343,6 @@ class MemoryPage(QWidget):
     def retranslate(self) -> None:
         self._title.setText(self._i18n.t("memory.title"))
         self._subtitle.setText(self._i18n.t("memory.subtitle"))
-        self._badge.setText(self._i18n.t("memory.badge"))
 
         self._lt_card.set_title(self._i18n.t("memory.stat.long_term"))
         self._st_card.set_title(self._i18n.t("memory.stat.short_term"))
@@ -360,6 +355,7 @@ class MemoryPage(QWidget):
         self._tags_input.setPlaceholderText(self._i18n.t("memory.tags_placeholder"))
         self._cat_label.setText(self._i18n.t("memory.category.label"))
         self._imp_label.setText(self._i18n.t("memory.importance.label"))
+        self._imp_spin.set_tooltips(self._i18n.t("memory.importance.star"))
         self._add_btn.setText(self._i18n.t("memory.add_button"))
 
         self._search_input.setPlaceholderText(self._i18n.t("memory.search_placeholder"))

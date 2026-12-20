@@ -19,14 +19,14 @@ class Sidebar(QFrame):
     """Left navigation rail with brand identity, page buttons, and live AI status."""
 
     page_selected = Signal(int)
+    new_chat_requested = Signal()
+    theme_toggle_requested = Signal()
 
     NAV_ITEMS: ClassVar[list[tuple[str, str]]] = [
         ("home", "nav.home"),
         ("chat", "nav.chat"),
         ("memory", "nav.memory"),
-        ("user", "nav.profile"),
         ("book", "nav.knowledge"),
-        ("tools", "nav.tools"),
         ("settings", "nav.settings"),
     ]
 
@@ -68,7 +68,18 @@ class Sidebar(QFrame):
         brand.addLayout(brand_text, stretch=1)
         layout.addLayout(brand)
 
-        layout.addSpacing(28)
+        layout.addSpacing(24)
+
+        # One click from anywhere: a new chat.
+        self._new_chat_btn = QPushButton(self)
+        self._new_chat_btn.setObjectName("NewChatButton")
+        self._new_chat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._new_chat_btn.setIcon(make_icon("plus", PALETTE["accent_text"], 16))
+        self._new_chat_btn.setIconSize(icon_size(16))
+        self._new_chat_btn.setFixedHeight(px(36))
+        self._new_chat_btn.clicked.connect(self.new_chat_requested.emit)
+        layout.addWidget(self._new_chat_btn)
+        layout.addSpacing(12)
 
         self._buttons: list[QPushButton] = []
         for idx, (_icon, _key) in enumerate(self.NAV_ITEMS):
@@ -82,6 +93,16 @@ class Sidebar(QFrame):
             self._buttons.append(btn)
 
         layout.addStretch(1)
+
+        # One click from anywhere: dark ⇄ light.
+        self._theme_btn = QPushButton(self)
+        self._theme_btn.setObjectName("NavButton")
+        self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme_btn.setIconSize(icon_size(18))
+        self._theme_btn.setFixedHeight(px(36))
+        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
+        layout.addWidget(self._theme_btn)
+        layout.addSpacing(8)
 
         status_frame = QFrame(self)
         status_frame.setObjectName("SidebarStatus")
@@ -176,4 +197,23 @@ class Sidebar(QFrame):
             btn.setToolTip(label if self._compact else "")
             btn.setProperty("compact", self._compact)
             repolish(btn)
+        new_chat = self._i18n.t("chat.new_conversation")
+        self._new_chat_btn.setText("" if self._compact else f"  {new_chat}")
+        self._new_chat_btn.setToolTip(new_chat if self._compact else "")
+        self._new_chat_btn.setAccessibleName(new_chat)
+        self._new_chat_btn.setProperty("compact", self._compact)
+        repolish(self._new_chat_btn)
+        self._refresh_theme_button()
         self._status_indicator.retranslate()
+
+    def _refresh_theme_button(self) -> None:
+        from interface.styles import theme
+
+        to_light = theme.CURRENT_THEME == "dark"
+        label = self._i18n.t("sidebar.theme_light" if to_light else "sidebar.theme_dark")
+        self._theme_btn.setIcon(make_icon("sun" if to_light else "moon", PALETTE["text_muted"], 18))
+        self._theme_btn.setText("" if self._compact else f"  {label}")
+        self._theme_btn.setToolTip(label if self._compact else "")
+        self._theme_btn.setAccessibleName(label)
+        self._theme_btn.setProperty("compact", self._compact)
+        repolish(self._theme_btn)

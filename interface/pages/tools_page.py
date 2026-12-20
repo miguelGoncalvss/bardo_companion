@@ -22,10 +22,10 @@ from PySide6.QtWidgets import (
 
 from core.orchestrator import BardoOrchestrator
 from core.permissions import PermissionLevel, ToolAuditEntry
-from interface.components.icons import icon_pixmap, icon_size, make_icon
+from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
 from interface.plugin_examples import example_plugin_path
-from interface.styles.theme import PALETTE, set_tone
+from interface.styles.theme import PALETTE, px, set_tone
 
 _PERM_TONE: dict[PermissionLevel, str] = {
     PermissionLevel.SAFE_READ: "success",
@@ -41,24 +41,37 @@ _AUDIT_TONE: dict[str, str] = {
 }
 
 
-class ToolsPage(QWidget):
-    """Displays registered tools, editable security permissions, allowlists, and audit logs."""
+# What each tool is for, in the order people look for them (plugins come last).
+_TOOL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("system", ("get_system_info", "list_processes", "analyze_storage", "capture_screen", "read_clipboard")),
+    ("files", ("search_knowledge", "read_file", "search_files", "save_note")),
+    ("routine", ("set_reminder", "list_reminders", "cancel_reminder", "search_conversations")),
+    ("apps_web", ("open_application", "web_search")),
+)
 
-    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+
+def tool_group(tool_name: str, is_plugin: bool) -> str:
+    if is_plugin:
+        return "plugins"
+    return next((group for group, names in _TOOL_GROUPS if tool_name in names), "other")
+
+
+class ToolsPage(QWidget):
+    """What Bardo may do on this computer: tools by purpose, folders, apps and history."""
+
+    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None, embedded: bool = False) -> None:
+        """``embedded``: the "Ferramentas" tab of Configurações (which shows the title)."""
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
 
-        layout = scroll_page(self)
+        layout = scroll_page(self, max_width=px(780) if embedded else 1040, top=12 if embedded else 32)
 
         # Header
         self._header = PageHeader(self)
         self._title = self._header.title
         self._subtitle = self._header.subtitle
-        self._badge = QLabel(self._header)
-        self._badge.setObjectName("Badge")
-        set_tone(self._badge, "success")
-        self._header.add_trailing(self._badge)
+        self._header.setVisible(not embedded)
         layout.addWidget(self._header)
 
         # Security policy & master toggle banner
@@ -68,7 +81,7 @@ class ToolsPage(QWidget):
         sec_head = QHBoxLayout()
         sec_head.setSpacing(8)
         shield_icon = QLabel(sec_card)
-        shield_icon.setPixmap(icon_pixmap("shield", PALETTE["success_text"], 18))
+        set_label_icon(shield_icon, "shield", "success_text", 18)
         sec_head.addWidget(shield_icon)
         self._sec_title = QLabel(sec_card)
         self._sec_title.setObjectName("SecurityTitle")
@@ -83,6 +96,7 @@ class ToolsPage(QWidget):
         sec_layout.addWidget(divider(sec_card))
 
         self._master_toggle = QCheckBox(sec_card)
+        self._master_toggle.setObjectName("Switch")
         self._master_toggle.setChecked(self._orchestrator.permissions.tools_enabled)
         self._master_toggle.toggled.connect(self._on_master_toggled)
         sec_layout.addWidget(self._master_toggle)
@@ -263,57 +277,94 @@ class ToolsPage(QWidget):
                 widget.deleteLater()
 
     def _build_tool_cards(self) -> None:
-        """(Re)create one card per registered tool (plugins add and remove tools live)."""
+        """(Re)create the tool rows, one card per group (plugins add and remove tools live)."""
         self._clear_layout(self._tools_layout)
         self._tool_controls = []
+        self._tool_names: list[QLabel] = []
+        self._group_labels: list[tuple[QLabel, str]] = []
         plugins = self._orchestrator.plugins
+        order = [group for group, _ in _TOOL_GROUPS] + ["plugins", "other"]
+        by_group: dict[str, list] = {group: [] for group in order}
         for tool in self._orchestrator.tool_registry.list_tools():
-            t_card, t_vbox = card(self._tools_host)
-            t_vbox.setContentsMargins(16, 12, 16, 12)
-            row_layout = QHBoxLayout()
-            row_layout.setSpacing(12)
-            info_box = QVBoxLayout()
-            info_box.setSpacing(4)
-            name_lbl = QLabel(tool.name, t_card)
-            name_lbl.setObjectName("ToolName")
-            name_row = QHBoxLayout()
-            name_row.setSpacing(8)
-            name_row.addWidget(name_lbl)
-            plugin_name = plugins.is_plugin_tool(tool.name)
-            if plugin_name:
-                tag = QLabel(self._i18n.t("tools.plugin_tag", name=plugin_name), t_card)
-                tag.setObjectName("Badge")
-                set_tone(tag, "info")
-                name_row.addWidget(tag)
-            name_row.addStretch(1)
-            desc_lbl = QLabel(t_card)
-            desc_lbl.setObjectName("MutedText")
-            desc_lbl.setWordWrap(True)
-            desc_lbl.setProperty("fallback", tool.description)
-            info_box.addLayout(name_row)
-            info_box.addWidget(desc_lbl)
-            row_layout.addLayout(info_box, stretch=1)
-            perm_lbl = QLabel(t_card)
-            perm_lbl.setObjectName("Badge")
-            set_tone(perm_lbl, _PERM_TONE[tool.permission_level])
-            row_layout.addWidget(perm_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
-            enabled_chk = QCheckBox(t_card)
-            enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
-            enabled_chk.toggled.connect(lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked))
-            row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
-            t_vbox.addLayout(row_layout)
-            self._tools_layout.addWidget(t_card)
-            self._tool_controls.append((tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level))
+            by_group[tool_group(tool.name, bool(plugins.is_plugin_tool(tool.name)))].append(tool)
+        for group in order:
+            tools = by_group[group]
+            if not tools:
+                continue
+            group_label = QLabel(self._tools_host)
+            group_label.setObjectName("GroupLabel")
+            self._tools_layout.addWidget(group_label)
+            self._group_labels.append((group_label, group))
+            group_card, group_rows = card(self._tools_host)
+            group_rows.setContentsMargins(16, 4, 16, 4)
+            group_rows.setSpacing(0)
+            self._tools_layout.addWidget(group_card)
+            for index, tool in enumerate(tools):
+                if index:
+                    group_rows.addWidget(divider(group_card))
+                group_rows.addWidget(self._tool_row(group_card, tool, plugins))
         self._translate_tool_cards()
 
+    def _tool_row(self, t_card: QWidget, tool, plugins) -> QWidget:
+        row_host = QWidget(t_card)
+        t_vbox = QVBoxLayout(row_host)
+        t_vbox.setContentsMargins(0, 12, 0, 12)
+        row_layout = QHBoxLayout()
+        row_layout.setSpacing(12)
+        info_box = QVBoxLayout()
+        info_box.setSpacing(4)
+        name_lbl = QLabel(tool.name, t_card)
+        name_lbl.setObjectName("ToolTitle")
+        name_lbl.setToolTip(tool.name)  # the technical name, for the curious
+        name_lbl.setProperty("toolName", tool.name)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_row.addWidget(name_lbl)
+        plugin_name = plugins.is_plugin_tool(tool.name)
+        if plugin_name:
+            tag = QLabel(self._i18n.t("tools.plugin_tag", name=plugin_name), t_card)
+            tag.setObjectName("Badge")
+            set_tone(tag, "info")
+            name_row.addWidget(tag)
+        name_row.addStretch(1)
+        desc_lbl = QLabel(t_card)
+        desc_lbl.setObjectName("MutedText")
+        desc_lbl.setWordWrap(True)
+        desc_lbl.setProperty("fallback", tool.description)
+        info_box.addLayout(name_row)
+        info_box.addWidget(desc_lbl)
+        row_layout.addLayout(info_box, stretch=1)
+        perm_lbl = QLabel(t_card)
+        perm_lbl.setObjectName("Badge")
+        set_tone(perm_lbl, _PERM_TONE[tool.permission_level])
+        row_layout.addWidget(perm_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+        enabled_chk = QCheckBox(t_card)
+        enabled_chk.setObjectName("Switch")
+        enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
+        enabled_chk.toggled.connect(lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked))
+        row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
+        t_vbox.addLayout(row_layout)
+        self._tool_controls.append((tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level))
+        self._tool_names.append(name_lbl)
+        return row_host
+
     def _translate_tool_cards(self) -> None:
-        enabled_txt = self._i18n.t("tools.enabled")
+        t = self._i18n.t
+        for label, group in getattr(self, "_group_labels", []):
+            label.setText(t(f"tools.group.{group}"))
+        for name_lbl in getattr(self, "_tool_names", []):
+            name = name_lbl.property("toolName")
+            key = f"tools.item.{name}.name"
+            human = t(key)
+            name_lbl.setText(human if human != key else str(name).replace("_", " ").capitalize())
         for tool_name, desc_lbl, perm_lbl, chk, level in self._tool_controls:
             key = f"tools.item.{tool_name}.desc"
-            text = self._i18n.t(key)
+            text = t(key)
             desc_lbl.setText(desc_lbl.property("fallback") if text == key else text)  # plugins: own text
-            perm_lbl.setText(self._i18n.t(f"tools.perm.{level.value}"))
-            chk.setText(enabled_txt)
+            perm_lbl.setText(t(f"tools.perm.{level.value}"))
+            chk.setText("")
+            chk.setAccessibleName(t("tools.enabled"))
+            chk.setToolTip(t("tools.enabled"))
 
     # ----- plugins --------------------------------------------------------------------
 
@@ -348,7 +399,9 @@ class ToolsPage(QWidget):
             detail.setWordWrap(True)
             texts.addWidget(detail)
             row_layout.addLayout(texts, stretch=1)
-            toggle = QCheckBox(t("tools.enabled"))
+            toggle = QCheckBox()
+            toggle.setObjectName("Switch")
+            toggle.setAccessibleName(t("tools.enabled"))
             toggle.setChecked(plugin.enabled)
             toggle.toggled.connect(lambda checked, name=plugin.name: self._on_plugin_toggled(name, checked))
             row_layout.addWidget(toggle)
@@ -499,7 +552,6 @@ class ToolsPage(QWidget):
     def retranslate(self) -> None:
         self._title.setText(self._i18n.t("tools.title"))
         self._subtitle.setText(self._i18n.t("tools.subtitle"))
-        self._badge.setText(self._i18n.t("tools.badge"))
         self._sec_title.setText(self._i18n.t("tools.security_title"))
         self._sec_body.setText(self._i18n.t("tools.security_body"))
         self._master_toggle.setText(self._i18n.t("tools.master_toggle"))

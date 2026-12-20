@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from interface.attachments import display_name
-from interface.components.icons import icon_pixmap, icon_size, make_icon
+from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.styles.theme import PALETTE
 
 _KIND = {".pdf": "PDF", ".docx": "Word", ".md": "Markdown", ".markdown": "Markdown", ".txt": "Texto"}
@@ -29,7 +29,7 @@ class FileChip(QFrame):
         layout.setContentsMargins(12, 8, 8 if removable else 12, 8)
         layout.setSpacing(8)
         icon = QLabel(self)
-        icon.setPixmap(icon_pixmap("file", PALETTE["accent_text"], 22))
+        set_label_icon(icon, "file", "accent_text", 22)
         layout.addWidget(icon)
         texts = QLabel(self)
         kind = _KIND.get(suffix, suffix.lstrip(".").upper() or "Arquivo")

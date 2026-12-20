@@ -93,7 +93,8 @@ def test_keyboard_shortcuts(tmp_path: Path) -> None:
     _get_qapp()
     window = _window(tmp_path, [])
     keys = {s.key().toString() for s in window._shortcuts}
-    assert {"Ctrl+N", "Ctrl+L", "Ctrl+K", "Ctrl+R", "Ctrl+,", "F1", "Ctrl+1", "Ctrl+6"} <= keys
+    assert {"Ctrl+N", "Ctrl+L", "Ctrl+K", "Ctrl+R", "Ctrl+,", "F1", "Ctrl+1", "Ctrl+5"} <= keys
+    assert "Ctrl+6" not in keys  # five pages
     by_key = {s.key().toString(): s for s in window._shortcuts}
 
     by_key["Ctrl+3"].activated.emit()

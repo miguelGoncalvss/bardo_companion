@@ -20,7 +20,7 @@ from ai.schemas import HealthStatus
 from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
-from interface.components.icons import icon_pixmap, icon_size, make_icon
+from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.components.layout import PageHeader, ResponsiveGrid, clear_layout, divider, scroll_page, section_title
 from interface.components.metric_card import MetricCard
 from interface.styles.theme import PALETTE, px, repolish
@@ -96,7 +96,7 @@ class HomePage(QWidget):
         sys_alert_layout.setContentsMargins(16, 12, 16, 12)
         sys_alert_layout.setSpacing(12)
         sys_icon = QLabel(self._system_alert)
-        sys_icon.setPixmap(icon_pixmap("alert", PALETTE["warning_text"], 18))
+        set_label_icon(sys_icon, "alert", "warning_text", 18)
         sys_alert_layout.addWidget(sys_icon, alignment=Qt.AlignmentFlag.AlignTop)
         self._system_alert_text = QLabel(self._system_alert)
         self._system_alert_text.setObjectName("AlertBody")
@@ -257,8 +257,7 @@ class HomePage(QWidget):
             self._alert_banner.setVisible(True)
 
     def _set_alert_severity(self, severity: str) -> None:
-        color = PALETTE["warning_text"] if severity == "warning" else PALETTE["danger_text"]
-        self._alert_icon.setPixmap(icon_pixmap("alert", color, 18))
+        set_label_icon(self._alert_icon, "alert", "warning_text" if severity == "warning" else "danger_text", 18)
         for widget in (self._alert_banner, self._alert_title):
             widget.setProperty("severity", severity)
             repolish(widget)
@@ -282,7 +281,7 @@ class HomePage(QWidget):
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(12)
             icon = QLabel()
-            icon.setPixmap(icon_pixmap(self._BRIEFING_ICONS.get(entry.kind, "think"), PALETTE["accent_text"], 16))
+            set_label_icon(icon, self._BRIEFING_ICONS.get(entry.kind, "think"), "accent_text", 16)
             row_layout.addWidget(icon)
             text = QLabel(entry.text)
             text.setObjectName("BodyText")

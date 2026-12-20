@@ -233,6 +233,30 @@ class BardoOrchestrator:
         """Both memories are true (e.g. two homes): stop asking about this pair."""
         self.update_settings(dismissed_conflicts=sorted({*self.settings.dismissed_conflicts, conflict.key}))
 
+    # ----- memory suggestions left unanswered (Memória › Sugestões) -----------------------
+
+    MAX_MEMORY_SUGGESTIONS = 20
+
+    def memory_suggestions(self) -> list[tuple[str, str]]:
+        return [(str(s.get("text", "")), str(s.get("category", "fact"))) for s in self.settings.memory_suggestions]
+
+    def add_memory_suggestion(self, text: str, category: str) -> None:
+        """Keep an offer the user did not answer in the chat, to review later."""
+        text = " ".join(text.split())
+        if not text or any(s.get("text", "").lower() == text.lower() for s in self.settings.memory_suggestions):
+            return
+        kept = [*self.settings.memory_suggestions, {"text": text, "category": category}]
+        self.update_settings(memory_suggestions=kept[-self.MAX_MEMORY_SUGGESTIONS :])
+
+    def drop_memory_suggestion(self, text: str) -> None:
+        remaining = [s for s in self.settings.memory_suggestions if s.get("text", "").lower() != text.lower()]
+        if len(remaining) != len(self.settings.memory_suggestions):
+            self.update_settings(memory_suggestions=remaining)
+
+    def accept_memory_suggestion(self, text: str, category: str) -> None:
+        self.save_memory_item(content=text, category=category, importance=4, source="assistant_note")  # type: ignore[arg-type]
+        self.drop_memory_suggestion(text)
+
     def memory_profile(self) -> dict[str, list[MemoryItem]]:
         return group_profile(self.long_term.list_memories(limit=2000))
 

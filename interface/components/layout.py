@@ -27,7 +27,7 @@ CONTENT_MAX_WIDTH = 1040
 
 
 def band(window_width: int) -> str:
-    """"compact" (760–899 px), "medium" (900–1279 px) or "wide" (1280 px or more)."""
+    """ "compact" (760–899 px), "medium" (900–1279 px) or "wide" (1280 px or more)."""
     if window_width < COMPACT_BELOW:
         return "compact"
     return "medium" if window_width < WIDE_FROM else "wide"
@@ -39,10 +39,12 @@ def page_margin_x(window_width: int) -> int:
 
 
 class _PageViewport(QWidget):
-    """Scroll content whose side margins follow the window's width band."""
+    """Page content whose side margins follow the window's width band."""
 
-    def __init__(self) -> None:
+    def __init__(self, top: int = PAGE_MARGIN_TOP, bottom: int = PAGE_MARGIN_BOTTOM) -> None:
         super().__init__()
+        self._top = top
+        self._bottom = bottom
         self.row = QHBoxLayout(self)
         self.row.setSpacing(0)
         self._margin = -1
@@ -53,17 +55,36 @@ class _PageViewport(QWidget):
         margin = page_margin_x(window.width() if window is not self else 1240)
         if margin != self._margin:
             self._margin = margin
-            self.row.setContentsMargins(margin, PAGE_MARGIN_TOP, margin, PAGE_MARGIN_BOTTOM)
+            self.row.setContentsMargins(margin, self._top, margin, self._bottom)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._apply()
 
 
-def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH) -> QVBoxLayout:
+def _centred_column(viewport: _PageViewport, max_width: int) -> QVBoxLayout:
+    column = QWidget(viewport)
+    column.setMaximumWidth(max_width)
+    viewport.row.addStretch(0)
+    viewport.row.addWidget(column, stretch=1)
+    viewport.row.addStretch(0)
+    layout = QVBoxLayout(column)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(12)
+    return layout
+
+
+def page_top(max_width: int = CONTENT_MAX_WIDTH) -> tuple[QWidget, QVBoxLayout]:
+    """A fixed (non-scrolling) band for a page's title and tabs, aligned with its content."""
+    viewport = _PageViewport(top=PAGE_MARGIN_TOP, bottom=4)
+    return viewport, _centred_column(viewport, max_width)
+
+
+def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH, top: int = PAGE_MARGIN_TOP) -> QVBoxLayout:
     """Turn ``page`` into a scrollable page with a width-capped, centred content column.
 
-    Returns the vertical layout content should be added to.
+    Returns the vertical layout content should be added to. ``top`` is the space above
+    the content (smaller when a fixed ``page_top`` band sits above it).
     """
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)
@@ -74,20 +95,9 @@ def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH) -> QVBoxLayou
     scroll.setFrameShape(QFrame.Shape.NoFrame)
     outer.addWidget(scroll)
 
-    viewport = _PageViewport()
+    viewport = _PageViewport(top=top)
     scroll.setWidget(viewport)
-    row = viewport.row
-
-    column = QWidget(viewport)
-    column.setMaximumWidth(max_width)
-    row.addStretch(0)
-    row.addWidget(column, stretch=1)
-    row.addStretch(0)
-
-    layout = QVBoxLayout(column)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
-    return layout
+    return _centred_column(viewport, max_width)
 
 
 class PageHeader(QWidget):

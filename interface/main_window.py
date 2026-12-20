@@ -29,10 +29,8 @@ from interface.keyboard import RegionCycler, install_focus_policy
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
-from interface.pages.memory_page import MemoryPage
-from interface.pages.profile_page import ProfilePage
+from interface.pages.memory_hub import MemoryHubPage
 from interface.pages.settings_page import SettingsPage
-from interface.pages.tools_page import ToolsPage
 from interface.quick_window import QuickAskWindow
 from interface.styles.theme import build_stylesheet
 from interface.tray import TrayController
@@ -49,11 +47,9 @@ class MainWindow(QMainWindow):
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
-    PAGE_MEMORY = 2
-    PAGE_PROFILE = 3
-    PAGE_KNOWLEDGE = 4
-    PAGE_TOOLS = 5
-    PAGE_SETTINGS = 6
+    PAGE_MEMORY = 2  # tabs: Perfil · Todas · Sugestões
+    PAGE_KNOWLEDGE = 3
+    PAGE_SETTINGS = 4  # tabs: Básico · Avançado · Ferramentas
 
     def __init__(
         self,
@@ -88,6 +84,8 @@ class MainWindow(QMainWindow):
 
         self._sidebar = Sidebar(self._orchestrator.i18n, parent=root)
         self._sidebar.page_selected.connect(self._switch_page)
+        self._sidebar.new_chat_requested.connect(self._new_chat_from_sidebar)
+        self._sidebar.theme_toggle_requested.connect(self.toggle_theme)
         root_layout.addWidget(self._sidebar)
 
         self._stack = QStackedWidget(root)
@@ -95,27 +93,23 @@ class MainWindow(QMainWindow):
         self._alerts = SystemAlerts()
         self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
-        self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
-        self._profile_page = ProfilePage(self._orchestrator, parent=self._stack)
+        self._memory_hub = MemoryHubPage(self._orchestrator, parent=self._stack)
         self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
-        self._tools_page = ToolsPage(self._orchestrator, parent=self._stack)
         self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
+        # The former pages live on as tabs.
+        self._memory_page = self._memory_hub.all
+        self._profile_page = self._memory_hub.profile
+        self._tools_page = self._settings_page._tools_page
 
-        self._stack.addWidget(self._home_page)
-        self._stack.addWidget(self._chat_page)
-        self._stack.addWidget(self._memory_page)
-        self._stack.addWidget(self._profile_page)
-        self._stack.addWidget(self._knowledge_page)
-        self._stack.addWidget(self._tools_page)
-        self._stack.addWidget(self._settings_page)
+        for page in (self._home_page, self._chat_page, self._memory_hub, self._knowledge_page, self._settings_page):
+            self._stack.addWidget(page)
         root_layout.addWidget(self._stack, stretch=1)
 
         # Connect page signals
         self._home_page.quick_command_submitted.connect(self._on_quick_command)
         self._home_page.retry_connection_requested.connect(self.trigger_health_check)
         self._chat_page.retry_connection_requested.connect(self.trigger_health_check)
-        self._chat_page.memory_updated.connect(self._memory_page.refresh_memories)
-        self._profile_page.memory_changed.connect(self._memory_page.refresh_memories)
+        self._chat_page.memory_updated.connect(self._memory_hub.refresh)
         self._chat_page.mood_changed.connect(self._sidebar.set_mood)
         self._chat_page.topic_changed.connect(self._sidebar.set_accessory)
         self._chat_page.memory_updated.connect(self._refresh_model_residency)  # emitted after each reply
@@ -124,6 +118,7 @@ class MainWindow(QMainWindow):
         self._settings_page.refresh_connection_requested.connect(self.trigger_health_check)
         self._settings_page.settings_applied.connect(self._on_settings_applied)
         self._settings_page.restart_requested.connect(self.restart_app)
+        self._settings_page.theme_changed.connect(self.apply_theme)
 
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
@@ -222,8 +217,8 @@ class MainWindow(QMainWindow):
         if kind == "open_chat" and value:
             self._chat_page.open_conversation(value)
             self._switch_page(self.PAGE_CHAT)
-        elif kind == "profile":
-            self._switch_page(self.PAGE_PROFILE)
+        elif kind == "profile":  # memories to confirm
+            self.show_memory_tab(MemoryHubPage.TAB_SUGGESTIONS)
 
     # ----- desktop tools and reminders -------------------------------------------------
 
@@ -256,7 +251,7 @@ class MainWindow(QMainWindow):
         ("Ctrl+K", "search_chats"),
         ("Ctrl+R", "regenerate"),
         ("Esc", "stop"),
-        ("Ctrl+1 … Ctrl+7", "pages"),
+        ("Ctrl+1 … Ctrl+5", "pages"),
         ("Ctrl+,", "settings"),
         ("Ctrl+Alt+B", "quick"),
         ("F6", "regions"),
@@ -392,13 +387,45 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentIndex(index)
         self._sidebar.set_active_index(index)
         if index == self.PAGE_MEMORY:
-            self._memory_page.refresh_memories()
-        elif index == self.PAGE_PROFILE:
-            self._profile_page.refresh()
+            self._memory_hub.refresh()
         elif index == self.PAGE_KNOWLEDGE:
             self._knowledge_page.refresh()
-        elif index == self.PAGE_TOOLS:
-            self._tools_page.refresh_view()
+
+    def show_memory_tab(self, tab: int) -> None:
+        self._switch_page(self.PAGE_MEMORY)
+        self._memory_hub.show_tab(tab)
+
+    def show_settings_tab(self, tab: int) -> None:
+        self._switch_page(self.PAGE_SETTINGS)
+        self._settings_page.show_tab(tab)
+
+    def _new_chat_from_sidebar(self) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.new_conversation()
+
+    def toggle_theme(self) -> None:
+        """Dark ⇄ light from the sidebar (saved like any other setting)."""
+        from interface.styles import theme
+
+        new_theme = "light" if theme.CURRENT_THEME == "dark" else "dark"
+        self._orchestrator.update_settings(theme=new_theme)
+        self._settings_page.load_from_orchestrator()
+        self.apply_theme(new_theme)
+
+    def apply_theme(self, theme: str) -> None:
+        """Switch between dark and light while Bardo runs (no restart)."""
+        from interface.components.icons import refresh_label_icons
+        from interface.styles.theme import UI_SCALE, apply_appearance
+
+        apply_appearance(theme, UI_SCALE)
+        self.setStyleSheet(build_stylesheet())
+        self._quick.setStyleSheet(build_stylesheet())
+        for window in (self, self._quick):
+            refresh_label_icons(window)
+        self._chat_page.refresh_theme()
+        self._sidebar.retranslate()  # the sun/moon button flips
+        for widget in self.findChildren(QWidget):
+            widget.update()
 
     def _on_quick_command(self, prompt: str) -> None:
         self._switch_page(self.PAGE_CHAT)
@@ -418,7 +445,7 @@ class MainWindow(QMainWindow):
 
     def _on_settings_applied(self) -> None:
         self._chat_page.sync_settings()
-        self._memory_page.refresh_memories()
+        self._memory_hub.refresh()
         self._tools_page.refresh_view()
         self._home_page.update_health(self._orchestrator.last_health)
         self._apply_hotkey_setting()
@@ -430,10 +457,8 @@ class MainWindow(QMainWindow):
         self._sidebar.retranslate()
         self._home_page.retranslate()
         self._chat_page.retranslate()
-        self._memory_page.retranslate()
-        self._profile_page.retranslate()
+        self._memory_hub.retranslate()
         self._knowledge_page.retranslate()
-        self._tools_page.retranslate()
         self._settings_page.retranslate()
         hotkey_note = "Ctrl+Alt+B" if self._hotkey is not None and self._hotkey.registered else ""
         self._tray.retranslate(
