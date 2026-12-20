@@ -46,7 +46,8 @@ WORD_EXTENSIONS = {".docx"}
 SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | PDF_EXTENSIONS | WORD_EXTENSIONS
 
 SKIPPED_DIRECTORIES = {".git", "__pycache__", "node_modules", ".venv", "venv", "dist", "build", ".idea", ".vscode"}
-MAX_FILE_BYTES = 20 * 1024 * 1024
+# Big books (PDFs with images inside) easily pass 20 MB; only the text is read and stored.
+MAX_FILE_BYTES = 100 * 1024 * 1024
 
 
 @dataclass(frozen=True)

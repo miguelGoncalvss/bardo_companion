@@ -11,7 +11,8 @@ from config.settings import AppSettings, SettingsStore
 from core.context import ContextManager
 from core.orchestrator import BardoOrchestrator
 from core.permissions import PermissionManager
-from knowledge.documents import chunk_text, read_text
+from knowledge import documents
+from knowledge.documents import chunk_text, iter_supported_files, read_text
 from knowledge.knowledge_base import KnowledgeBase
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
@@ -25,9 +26,15 @@ class TopicEmbedder:
 
     model = "topic-embed"
     TOPICS: ClassVar[dict[str, list[int]]] = {
-        "brigadeiro": [1, 0, 0], "receita": [1, 0, 0], "doce": [1, 0, 0], "chocolate": [1, 0, 0],
-        "python": [0, 1, 0], "função": [0, 1, 0], "decorator": [0, 1, 0],
-        "viagem": [0, 0, 1], "praia": [0, 0, 1],
+        "brigadeiro": [1, 0, 0],
+        "receita": [1, 0, 0],
+        "doce": [1, 0, 0],
+        "chocolate": [1, 0, 0],
+        "python": [0, 1, 0],
+        "função": [0, 1, 0],
+        "decorator": [0, 1, 0],
+        "viagem": [0, 0, 1],
+        "praia": [0, 0, 1],
     }
 
     def __init__(self) -> None:
@@ -193,3 +200,12 @@ def test_list_processes_is_read_only_and_sorted() -> None:
     rows = result.data["processes"]
     assert result.success and 0 < len(rows) <= 5
     assert rows == sorted(rows, key=lambda r: r["memory_mb"], reverse=True)
+
+
+def test_big_books_fit_and_files_over_the_limit_are_skipped(tmp_path: Path, monkeypatch) -> None:
+    # A 30 MB book (scanned pages make PDFs big) is within the limit.
+    assert documents.MAX_FILE_BYTES >= 100 * 1024 * 1024
+    (tmp_path / "small.md").write_text("ok", encoding="utf-8")
+    (tmp_path / "big.md").write_text("x" * 2048, encoding="utf-8")
+    monkeypatch.setattr(documents, "MAX_FILE_BYTES", 1024)
+    assert [p.name for p in iter_supported_files(tmp_path)] == ["small.md"]
