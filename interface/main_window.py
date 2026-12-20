@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
     SHORTCUT_HELP: tuple[tuple[str, str], ...] = (
         ("Ctrl+N", "new_chat"),
         ("Ctrl+L", "focus_input"),
-        ("Ctrl+K", "search_chats"),
+        ("Ctrl+K", "palette"),
         ("Ctrl+R", "regenerate"),
         ("Esc", "stop"),
         ("Ctrl+1 … Ctrl+5", "pages"),
@@ -305,7 +305,7 @@ class MainWindow(QMainWindow):
         bindings: list[tuple[str, Callable[[], None]]] = [
             ("Ctrl+N", on_chat(chat.new_conversation)),
             ("Ctrl+L", on_chat(chat.focus_composer)),
-            ("Ctrl+K", on_chat(chat.focus_history_search)),
+            ("Ctrl+K", self.show_command_palette),
             ("Ctrl+R", on_chat(chat.regenerate_last)),
             ("Ctrl+,", lambda: self._switch_page(self.PAGE_SETTINGS)),
             ("F1", self.show_shortcuts),
@@ -327,6 +327,101 @@ class MainWindow(QMainWindow):
     def _on_escape(self) -> None:
         if self._chat_page.is_generating:
             self._chat_page.stop_generation()
+
+    def _palette_commands(self):
+        from interface.command_palette import Command
+        from interface.styles import theme
+
+        t = self._orchestrator.i18n.t
+        page, action = t("palette.group.page"), t("palette.group.action")
+        hub, settings = MemoryHubPage, self._settings_page
+        to_light = theme.CURRENT_THEME == "dark"
+        return [
+            Command(t("chat.new_conversation"), action, self._new_chat_from_sidebar, "plus", ["nova", "new", "chat"]),
+            Command(t("nav.home"), page, lambda: self._switch_page(self.PAGE_HOME), "home"),
+            Command(t("nav.chat"), page, lambda: self._switch_page(self.PAGE_CHAT), "chat"),
+            Command(
+                f"{t('nav.memory')} › {t('memory.tab.profile')}",
+                page,
+                lambda: self.show_memory_tab(hub.TAB_PROFILE),
+                "user",
+            ),
+            Command(
+                f"{t('nav.memory')} › {t('memory.tab.all')}", page, lambda: self.show_memory_tab(hub.TAB_ALL), "memory"
+            ),
+            Command(
+                f"{t('nav.memory')} › {t('memory.tab.suggestions')}",
+                page,
+                lambda: self.show_memory_tab(hub.TAB_SUGGESTIONS),
+                "memory",
+            ),
+            Command(t("nav.knowledge"), page, lambda: self._switch_page(self.PAGE_KNOWLEDGE), "book"),
+            Command(
+                f"{t('nav.settings')} › {t('settings.tab.basic')}",
+                page,
+                lambda: self.show_settings_tab(settings.TAB_BASIC),
+                "settings",
+            ),
+            Command(
+                f"{t('nav.settings')} › {t('settings.tab.advanced')}",
+                page,
+                lambda: self.show_settings_tab(settings.TAB_ADVANCED),
+                "settings",
+            ),
+            Command(
+                f"{t('nav.settings')} › {t('settings.tab.tools')}",
+                page,
+                lambda: self.show_settings_tab(settings.TAB_TOOLS),
+                "tools",
+                ["permissoes", "permissions"],
+            ),
+            Command(
+                t("sidebar.theme_light" if to_light else "sidebar.theme_dark"),
+                action,
+                self.toggle_theme,
+                "sun" if to_light else "moon",
+                ["tema", "theme", "claro", "escuro", "light", "dark"],
+            ),
+            Command(t("palette.index_now"), action, self._palette_index, "refresh", ["indexar", "index"]),
+            Command(t("palette.quick"), action, self.toggle_quick_window, "search", ["rapida", "quick"]),
+            Command(t("palette.shortcuts"), action, self.show_shortcuts, "think", ["atalhos", "teclado", "keys"]),
+        ]
+
+    def _palette_conversations(self, query: str):
+        from interface.command_palette import Command
+
+        t = self._orchestrator.i18n.t
+        context = self._orchestrator.context
+        found = context.search(query) if query.strip() else context.conversations[:5]
+        group = t("palette.group.chat")
+        return [
+            Command(conv.title or t("chat.untitled"), group, partial(self._palette_open_chat, conv.id), "chat")
+            for conv in found[:6]
+            if conv.messages or conv.title
+        ]
+
+    def _palette_open_chat(self, conversation_id: str) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.open_conversation(conversation_id)
+
+    def _palette_index(self) -> None:
+        self._switch_page(self.PAGE_KNOWLEDGE)
+        if self._knowledge_page._worker is None:
+            self._knowledge_page._on_index_clicked()
+
+    def show_command_palette(self) -> None:
+        """Ctrl+K: pages, actions and conversations in one field."""
+        from interface.command_palette import CommandPalette
+
+        t = self._orchestrator.i18n.t
+        self._palette = CommandPalette(
+            self,
+            self._palette_commands(),
+            self._palette_conversations,
+            t("palette.placeholder"),
+            t("palette.empty"),
+        )
+        self._palette.popup()
 
     def show_shortcuts(self) -> None:
         t = self._orchestrator.i18n.t

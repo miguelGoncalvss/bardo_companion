@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import date
 from pathlib import Path
 from typing import cast
 
@@ -113,6 +114,7 @@ class ChatPage(QWidget):
         self._history_forced: bool | None = None  # user's explicit show/hide, if any
         self._history_auto_visible = True
         self._band: str | None = None
+        self._last_day: date | None = None  # day of the last message shown (day separators)
         self._drawer = False  # compact band: the history floats over the chat
 
         self._idle_reset_timer = QTimer(self)
@@ -492,6 +494,7 @@ class ChatPage(QWidget):
         busy = self._is_generating() if generating is None else generating
         last_assistant = next((b for b in reversed(self._message_widgets) if b.role != "user"), None)
         for bubble in self._message_widgets:
+            bubble.set_actions_pinned(bubble is last_assistant and not busy)
             if bubble.regenerate_button is not None:
                 bubble.regenerate_button.setVisible(bubble is last_assistant and not busy)
             if bubble.edit_button is not None:
@@ -916,6 +919,7 @@ class ChatPage(QWidget):
         if not self._message_widgets:
             self._clear_message_widgets()  # remove the welcome view
 
+        self._maybe_day_separator(None)  # "Hoje", when the chat had stopped on another day
         self._insert_bubble(self._make_bubble("user", text, images=images, files=files or []))
         assistant_bubble = self._make_bubble("assistant", "...")
         self._active_assistant_bubble = assistant_bubble
@@ -1349,6 +1353,7 @@ class ChatPage(QWidget):
 
     def _clear_message_widgets(self) -> None:
         self._message_widgets.clear()
+        self._last_day = None
         while self._messages_layout.count() > 1:
             item = self._messages_layout.takeAt(0)
             widget = item.widget() if item is not None else None
@@ -1397,7 +1402,10 @@ class ChatPage(QWidget):
             return
 
         tool_images: list[str] = []  # e.g. screenshots, shown in the reply that follows
+        self._last_day = None
         for msg in conv.messages:
+            if msg.role != "tool":
+                self._maybe_day_separator(msg.timestamp)
             if msg.role == "tool":
                 tool_images.extend(msg.images)
                 continue
@@ -1420,6 +1428,40 @@ class ChatPage(QWidget):
         self._refresh_topic()
         self._refresh_header_title()
         QTimer.singleShot(25, self._scroll_to_bottom)
+
+    def _day_label(self, day) -> str:
+        from datetime import date, timedelta
+
+        today = date.today()
+        if day == today:
+            return self._i18n.t("chat.day.today")
+        if day == today - timedelta(days=1):
+            return self._i18n.t("chat.day.yesterday")
+        month = self._i18n.t(f"chat.month.{day.month}")
+        key = "chat.day.date" if day.year == today.year else "chat.day.date_year"
+        return self._i18n.t(key, day=day.day, month=month, year=day.year)
+
+    def _maybe_day_separator(self, timestamp) -> None:
+        """ "Hoje" / "Ontem" / "12 de março" where the day changes (and on top, unless today)."""
+        from datetime import date, datetime
+
+        day = (timestamp or datetime.now()).astimezone().date()
+        previous = getattr(self, "_last_day", None)
+        self._last_day = day
+        if day == previous or (previous is None and day == date.today()):
+            return
+        row = QWidget(self._messages_container)
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 12, 0, 4)
+        line.setSpacing(12)
+        for side in ("left", "right"):
+            rule = divider(row)
+            line.addWidget(rule, stretch=1)
+            if side == "left":
+                label = QLabel(self._day_label(day), row)
+                label.setObjectName("DaySeparator")
+                line.addWidget(label)
+        self._messages_layout.insertWidget(self._messages_layout.count() - 1, row)
 
     def _scroll_to_bottom(self) -> None:
         if not self._auto_scroll_action.isChecked():
