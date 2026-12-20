@@ -30,6 +30,7 @@ from memory.activity_store import SQLiteActivityStore
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
 from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemorySource
+from memory.organizer import Conflict, find_conflicts, find_duplicates, group_profile
 from memory.reminders import ReminderStore
 from memory.short_term import ShortTermMemory
 from monitoring.system_monitor import SystemMonitor
@@ -134,6 +135,7 @@ class BardoOrchestrator:
         self._last_health: HealthStatus | None = None
 
         self.activity_log.attach_store(SQLiteActivityStore(self.db))
+        self.organize_memories()
         self.activity_log.record("home.activity.app_started", BardoState.IDLE)
 
     @property
@@ -196,7 +198,41 @@ class BardoOrchestrator:
         )
         preview = item.content[:60] + ("..." if len(item.content) > 60 else "")
         self.activity_log.record("home.activity.memory_saved", BardoState.SUCCESS, text=preview)
+        self.organize_memories()
         return item
+
+    # ----- memory upkeep ---------------------------------------------------------
+
+    def organize_memories(self) -> int:
+        """Merge memories that say the same thing; returns how many were folded away."""
+        model = self.embedder.model if self.embedder is not None else None
+        merged = 0
+        try:
+            for merge in find_duplicates(self.long_term.list_memories(limit=2000), model):
+                self.long_term.merge_memories(merge.keep.id, [m.id for m in merge.remove])
+                merged += len(merge.remove)
+        except Exception as exc:
+            logger.warning("Memory organizing failed: %s", exc)
+        if merged:
+            self.activity_log.record("home.activity.memories_merged", BardoState.SUCCESS, count=merged)
+        return merged
+
+    def memory_conflicts(self) -> list[Conflict]:
+        return find_conflicts(self.long_term.list_memories(limit=2000), set(self.settings.dismissed_conflicts))
+
+    def resolve_conflict(self, conflict: Conflict, keep_id: str) -> None:
+        """Keep one memory of a contradiction and delete the others."""
+        for memory in conflict.memories:
+            if memory.id != keep_id:
+                self.long_term.delete_memory(memory.id)
+        self.activity_log.record("home.activity.conflict_resolved", BardoState.SUCCESS)
+
+    def dismiss_conflict(self, conflict: Conflict) -> None:
+        """Both memories are true (e.g. two homes): stop asking about this pair."""
+        self.update_settings(dismissed_conflicts=sorted({*self.settings.dismissed_conflicts, conflict.key}))
+
+    def memory_profile(self) -> dict[str, list[MemoryItem]]:
+        return group_profile(self.long_term.list_memories(limit=2000))
 
     def delete_memory_item(self, memory_id: str) -> bool:
         """Delete a single long-term memory item and record the action."""

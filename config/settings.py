@@ -148,6 +148,8 @@ class AppSettings(BaseModel):
     # to ``strong_model``; everything else to ``default_model``. Off until enabled.
     model_routing: bool = Field(default=False)
     strong_model: str = Field(default="")
+    # Memory contradictions the user said are both true (keys from memory.organizer.Conflict).
+    dismissed_conflicts: list[str] = Field(default_factory=list)
     # Tool plugins the user switched on (file names in the plugins folder, without .py).
     enabled_plugins: list[str] = Field(default_factory=list)
     # Appearance (applied at start-up): "dark" | "light", and text size 0.9–1.25.

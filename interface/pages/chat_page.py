@@ -879,6 +879,7 @@ class ChatPage(QWidget):
         self._scroll_to_bottom()
 
         if result.saved_memories:
+            self._orchestrator.organize_memories()  # fold a repeated "lembre que…" into the old one
             latest = result.saved_memories[-1]
             preview = latest.content[:65] + ("..." if len(latest.content) > 65 else "")
             self._memory_notice.setText(self._i18n.t("chat.memory_saved_notice", text=preview))

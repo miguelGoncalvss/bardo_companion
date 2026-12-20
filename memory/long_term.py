@@ -250,6 +250,27 @@ class LongTermMemory:
             logger.info("Deleted long-term memory %s", memory_id)
             return True
 
+    def merge_memories(self, keep_id: str, remove_ids: list[str]) -> MemoryItem | None:
+        """Fold duplicates into ``keep_id``: highest importance, all tags, summed use counts."""
+        with self._db.session() as session:
+            keep = session.get(LongTermMemoryRecord, keep_id)
+            if keep is None:
+                return None
+            tags = set(self._parse_tags(keep.tags_json))
+            for rec_id in remove_ids:
+                other = session.get(LongTermMemoryRecord, rec_id)
+                if other is None or other.id == keep_id:
+                    continue
+                keep.importance = max(keep.importance, other.importance)
+                keep.access_count += other.access_count
+                tags |= set(self._parse_tags(other.tags_json))
+                session.delete(other)
+            keep.tags_json = json.dumps(sorted(tags), ensure_ascii=False)
+            keep.updated_at = utc_now()
+            session.flush()
+            logger.info("Merged %d duplicate memories into %s", len(remove_ids), keep_id)
+            return self._to_domain(keep)
+
     def clear_all(self) -> int:
         """Delete all stored long-term memories and return count removed."""
         with self._db.session() as session:
