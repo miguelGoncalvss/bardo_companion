@@ -5,10 +5,11 @@ from __future__ import annotations
 import importlib
 import logging
 import math
+import time
 from collections.abc import Sequence
 from typing import Any
 
-from ai.ollama_client import OllamaClient
+from ai.ollama_client import OllamaClient, OllamaConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -94,5 +95,20 @@ class Embedder:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), self.BATCH_SIZE):
             batch = [doc_prefix + t for t in texts[start : start + self.BATCH_SIZE]]
-            vectors.extend(self._client.embed(batch, self.model, keep_alive=self._keep_alive))
+            vectors.extend(self._embed_batch(batch))
         return vectors
+
+    # A dropped connection (Ollama restarted, network hiccup) should not throw away a
+    # book's worth of work: each batch is retried after these pauses (seconds).
+    RETRY_DELAYS = (2.0, 5.0)
+
+    def _embed_batch(self, batch: list[str]) -> list[list[float]]:
+        for delay in (*self.RETRY_DELAYS, None):
+            try:
+                return self._client.embed(batch, self.model, keep_alive=self._keep_alive)
+            except OllamaConnectionError as exc:
+                if delay is None:
+                    raise
+                logger.warning("Embedding batch failed (%s); retrying in %.0f s", exc, delay)
+                time.sleep(delay)
+        raise AssertionError("unreachable")

@@ -72,6 +72,12 @@ class KnowledgeStats:
     last_indexed: datetime | None
 
 
+def _inside(path: str, roots: list[Path]) -> bool:
+    """Whether ``path`` (a resolved path string) is inside one of ``roots``."""
+    candidate = Path(path)
+    return any(candidate.is_relative_to(root) for root in roots)
+
+
 class KnowledgeBase:
     """Indexes user-chosen folders and answers semantic/keyword searches over them."""
 
@@ -101,8 +107,14 @@ class KnowledgeBase:
     ) -> IndexReport:
         """(Re)index ``directories``; returns what changed."""
         report = IndexReport()
-        roots = [Path(d).expanduser() for d in directories if d.strip()]
-        files = [p for root in roots if root.is_dir() for p in iter_supported_files(root)]
+        roots = [Path(d).expanduser().resolve() for d in directories if d.strip()]
+        # A folder inside another listed folder must not index its files twice.
+        unique: dict[str, Path] = {}
+        for root in roots:
+            if root.is_dir():
+                for path in iter_supported_files(root):
+                    unique.setdefault(str(path.resolve()), path)
+        files = list(unique.values())
         report.scanned = len(files)
         model = self._embedder.model if self._embedder else None
 
@@ -150,16 +162,45 @@ class KnowledgeBase:
             report.chunks += len(chunks)
 
         if not report.cancelled:
-            with self._db.session() as session:
-                for path_key, record in known.items():
-                    if path_key not in seen:
-                        session.execute(
-                            delete(KnowledgeChunkRecord).where(KnowledgeChunkRecord.document_id == record.id)
-                        )
-                        session.execute(delete(KnowledgeDocumentRecord).where(KnowledgeDocumentRecord.id == record.id))
-                        report.removed += 1
+            # Only documents whose file is gone (deleted, moved, or no longer readable
+            # inside a listed folder) leave the index here. Documents of a folder that is
+            # no longer listed stay until the user removes that folder (remove_folder),
+            # so editing the folder list never silently throws away hours of indexing.
+            stale = [
+                record
+                for path_key, record in known.items()
+                if path_key not in seen and (not Path(path_key).exists() or _inside(path_key, roots))
+            ]
+            report.removed += self._delete_documents(stale)
         self._cache = None
         return report
+
+    def documents_in(self, folder: str, keep: list[str] | None = None) -> int:
+        """How many indexed documents live under ``folder`` (and not under ``keep``)."""
+        return len(self._records_in(folder, keep))
+
+    def remove_folder(self, folder: str, keep: list[str] | None = None) -> int:
+        """Drop the documents under ``folder`` from the index, except those still under a
+        folder in ``keep``; returns how many were removed."""
+        removed = self._delete_documents(self._records_in(folder, keep))
+        self._cache = None
+        return removed
+
+    def _records_in(self, folder: str, keep: list[str] | None) -> list[KnowledgeDocumentRecord]:
+        root = [Path(folder).expanduser().resolve()]
+        kept = [Path(d).expanduser().resolve() for d in keep or [] if d.strip()]
+        with self._db.session() as session:
+            records = session.scalars(select(KnowledgeDocumentRecord)).all()
+            return [r for r in records if _inside(r.path, root) and not _inside(r.path, kept)]
+
+    def _delete_documents(self, records: list[KnowledgeDocumentRecord]) -> int:
+        if not records:
+            return 0
+        ids = [record.id for record in records]
+        with self._db.session() as session:
+            session.execute(delete(KnowledgeChunkRecord).where(KnowledgeChunkRecord.document_id.in_(ids)))
+            session.execute(delete(KnowledgeDocumentRecord).where(KnowledgeDocumentRecord.id.in_(ids)))
+        return len(ids)
 
     @staticmethod
     def _ocr_progress(progress: ProgressCallback | None, done: int, total: int, name: str):

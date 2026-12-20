@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -124,13 +126,31 @@ class KnowledgePage(QWidget):
 
     def _on_add_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, self._i18n.t("knowledge.choose_folder"))
-        if folder:
-            self._orchestrator.set_knowledge_directories([*self._orchestrator.settings.knowledge_directories, folder])
-            self.refresh()
+        if not folder:
+            return
+        covering = self._orchestrator.add_knowledge_directory(folder)
+        if covering is not None:
+            self._show_status(self._i18n.t("knowledge.already_included", folder=Path(covering).name), "info")
+        self.refresh()
 
     def _remove_folder(self, folder: str) -> None:
-        remaining = [d for d in self._orchestrator.settings.knowledge_directories if d != folder]
-        self._orchestrator.set_knowledge_directories(remaining)
+        t = self._i18n.t
+        if self._worker is not None:
+            self._show_status(t("knowledge.busy"), "warning")
+            return
+        count = self._orchestrator.knowledge_documents_in(folder)
+        if count:
+            reply = QMessageBox.question(
+                self,
+                t("knowledge.remove_title"),
+                t("knowledge.remove_body", folder=Path(folder).name, count=count),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        removed = self._orchestrator.remove_knowledge_directory(folder)
+        self._show_status(t("knowledge.folder_removed", count=removed), "success")
         self.refresh()
 
     # ----- indexing --------------------------------------------------------------

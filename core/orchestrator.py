@@ -419,6 +419,30 @@ class BardoOrchestrator:
         self.settings = self.settings.model_copy(update={"knowledge_directories": cleaned})
         self.settings_store.save(self.settings)
 
+    def knowledge_documents_in(self, folder: str) -> int:
+        """Indexed documents that removing ``folder`` would drop (not covered by another folder)."""
+        others = [d for d in self.settings.knowledge_directories if d != folder]
+        return self.knowledge.documents_in(folder, keep=others)
+
+    def remove_knowledge_directory(self, folder: str) -> int:
+        """Stop indexing ``folder`` and drop its documents; returns how many were dropped."""
+        others = [d for d in self.settings.knowledge_directories if d != folder]
+        removed = self.knowledge.remove_folder(folder, keep=others)
+        self.set_knowledge_directories(others)
+        return removed
+
+    def add_knowledge_directory(self, folder: str) -> str | None:
+        """Add ``folder``; returns the listed folder that already contains it (nothing added)."""
+        new = Path(folder).expanduser().resolve()
+        current = self.settings.knowledge_directories
+        for existing in current:
+            if new.is_relative_to(Path(existing).expanduser().resolve()):
+                return existing
+        # A parent folder replaces the listed folders inside it (they are covered).
+        kept = [d for d in current if not Path(d).expanduser().resolve().is_relative_to(new)]
+        self.set_knowledge_directories([*kept, str(new)])
+        return None
+
     def index_knowledge(self, progress=None, cancel=None) -> IndexReport:
         """(Re)index the knowledge folders; safe to call from a worker thread."""
         report = self.knowledge.index(self.settings.knowledge_directories, progress=progress, cancel=cancel)
