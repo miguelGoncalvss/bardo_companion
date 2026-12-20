@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
@@ -73,6 +73,7 @@ class HistoryPanel(QFrame):
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list.setWordWrap(False)
         self.list.currentItemChanged.connect(self._on_current_changed)
+        self.list.installEventFilter(self)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
         self._menu_labels: dict[str, str] = {}
@@ -106,6 +107,19 @@ class HistoryPanel(QFrame):
                 self.list.setCurrentRow(selected_row)
         finally:
             self._updating = False
+
+    def eventFilter(self, obj, event) -> bool:
+        """F2 renames and Delete removes the selected conversation (keyboard users)."""
+        if obj is self.list and event.type() == QEvent.Type.KeyPress:
+            item = self.list.currentItem()
+            if item is not None and event.key() in (Qt.Key.Key_F2, Qt.Key.Key_Delete):
+                conv_id = str(item.data(Qt.ItemDataRole.UserRole))
+                if event.key() == Qt.Key.Key_F2:
+                    self.rename_requested.emit(conv_id)
+                else:
+                    self.delete_one_requested.emit(conv_id)
+                return True
+        return super().eventFilter(obj, event)
 
     def set_busy(self, busy: bool) -> None:
         for widget in (self.new_button, self.delete_button, self.list):

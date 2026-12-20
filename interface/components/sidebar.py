@@ -37,6 +37,7 @@ class Sidebar(QFrame):
         self._i18n = i18n
         self._compact = False
         self.setObjectName("Sidebar")
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setFixedWidth(self.FULL_WIDTH)
 
         layout = QVBoxLayout(self)
@@ -94,6 +95,27 @@ class Sidebar(QFrame):
         self._active_index = 0
         self.set_active_index(0)
         self.retranslate()
+
+    def keyPressEvent(self, event) -> None:
+        """↑/↓ move between the navigation buttons; Enter/Space opens the page."""
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self._buttons:
+            focused = next((i for i, b in enumerate(self._buttons) if b.hasFocus()), self._active_index)
+            step = -1 if event.key() == Qt.Key.Key_Up else 1
+            self._buttons[(focused + step) % len(self._buttons)].setFocus(Qt.FocusReason.TabFocusReason)
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            chosen = next((i for i, b in enumerate(self._buttons) if b.hasFocus()), None)
+            if chosen is not None:
+                self._on_nav_clicked(chosen)
+                return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.focus_navigation()  # F6 lands here: put focus on the active page button
+
+    def focus_navigation(self) -> None:
+        self._buttons[self._active_index].setFocus(Qt.FocusReason.TabFocusReason)
 
     def _on_nav_clicked(self, index: int) -> None:
         self.set_active_index(index)

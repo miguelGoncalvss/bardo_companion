@@ -810,4 +810,25 @@ def build_stylesheet() -> str:
         height: 0px;
     }}
     QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
+
+    /* ---------- Keyboard focus (buttons only take focus from Tab) ---------- */
+    /* ID rules outrank a bare :focus, so every styled button needs its own focus selector. */
+    QPushButton:focus,
+    QToolButton:focus,
+    QPushButton#DangerButton:focus,
+    QPushButton#GhostButton:focus,
+    QPushButton#IconButton:focus,
+    QPushButton#NavButton:focus,
+    QPushButton#PrimaryButton:focus,
+    QPushButton#SecondaryButton:focus,
+    QPushButton#SendButton:focus,
+    QPushButton#SourceChip:focus,
+    QPushButton#StopButton:focus,
+    QPushButton#ThinkingToggle:focus,
+    QPushButton#ThumbRemove:focus,
+    QPushButton#ToggleChip:focus {{
+        border: 1px solid {p['accent']};
+    }}
+    QCheckBox:focus {{ color: {p['accent_text']}; }}
+    QListWidget:focus, QScrollArea#MessagesScroll:focus {{ border: 1px solid {p['accent_soft']}; }}
     """)

@@ -44,7 +44,13 @@ class ChatInputEdit(QPlainTextEdit):
             return
         super().insertFromMimeData(source)
 
+    page_requested = Signal(int)  # PageUp (-1) / PageDown (+1): scroll the messages
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            self.page_requested.emit(-1 if event.key() == Qt.Key.Key_PageUp else 1)
+            event.accept()
+            return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (
             event.modifiers() & Qt.KeyboardModifier.ShiftModifier
         ):

@@ -9,7 +9,7 @@ from functools import partial
 
 from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
 from ai.schemas import HealthStatus
 from config.settings import is_frozen
@@ -22,6 +22,7 @@ from interface.components.sidebar import Sidebar
 from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
+from interface.keyboard import RegionCycler, install_focus_policy
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
@@ -201,10 +202,29 @@ class MainWindow(QMainWindow):
         ("Ctrl+1 … Ctrl+6", "pages"),
         ("Ctrl+,", "settings"),
         ("Ctrl+Alt+B", "quick"),
+        ("F6", "regions"),
+        ("↑ ↓", "nav_arrows"),
+        ("F2 / Delete", "chat_list"),
+        ("PageUp / PageDown", "scroll"),
         ("F1", "help"),
     )
 
+    def _step_region(self, forward: bool) -> None:
+        self._regions.step(forward)
+
+    def _focus_regions(self) -> list[QWidget]:
+        regions: list[QWidget] = [self._sidebar]
+        if self._stack.currentIndex() == self.PAGE_CHAT:
+            regions += self._chat_page.focus_regions()
+        elif (page := self._stack.currentWidget()) is not None:
+            regions.append(page)
+        return regions
+
     def _install_shortcuts(self) -> None:
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            self._focus_filter = install_focus_policy(app)
+        self._regions = RegionCycler(self._focus_regions)
         chat = self._chat_page
 
         def on_chat(action: Callable[[], None]) -> Callable[[], None]:
@@ -221,6 +241,8 @@ class MainWindow(QMainWindow):
             ("Ctrl+R", on_chat(chat.regenerate_last)),
             ("Ctrl+,", lambda: self._switch_page(self.PAGE_SETTINGS)),
             ("F1", self.show_shortcuts),
+            ("F6", partial(self._step_region, True)),
+            ("Shift+F6", partial(self._step_region, False)),
         ]
         for index in range(self._stack.count()):
             bindings.append((f"Ctrl+{index + 1}", partial(self._switch_page, index)))

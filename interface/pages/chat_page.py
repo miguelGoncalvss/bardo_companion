@@ -145,6 +145,8 @@ class ChatPage(QWidget):
         self._scroll_area.setWidgetResizable(True)
         self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll_area.setObjectName("MessagesScroll")
+        self._scroll_area.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # PageUp/PageDown/arrows scroll
         # Messages sit in a centred reading column (long lines are hard to read on wide
         # windows); the outer container never asks for more width than the viewport.
         self._messages_outer = QWidget()
@@ -212,6 +214,7 @@ class ChatPage(QWidget):
         self._composer.think_button.toggled.connect(self._on_think_toggled)
         self._composer.attach_requested.connect(self._on_attach_clicked)
         self._composer.input.image_pasted.connect(self._attach_image)
+        self._composer.input.page_requested.connect(self.scroll_messages)
         self._setup_voice()
         self.setAcceptDrops(True)
         chat_col.addLayout(self._centered(self._composer))  # aligned with the message column
@@ -665,6 +668,14 @@ class ChatPage(QWidget):
         if not self._is_generating():
             self._create_new_conversation()
         self.focus_composer()
+
+    def focus_regions(self) -> list[QWidget]:
+        """Areas F6 cycles through, in reading order."""
+        return [self._history_panel.list, self._scroll_area, self._input_edit]
+
+    def scroll_messages(self, pages: int) -> None:
+        bar = self._scroll_area.verticalScrollBar()
+        bar.setValue(bar.value() + pages * bar.pageStep())
 
     def focus_composer(self) -> None:
         self._input_edit.setFocus()
