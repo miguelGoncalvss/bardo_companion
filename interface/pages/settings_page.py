@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai.model_manager import ModelManager
-from ai.prompts import PERSONALITY_PRESETS
+from ai.prompts import CUSTOM_PREFIX, PERSONALITY_PRESETS
 from ai.schemas import HealthStatus
 from config.settings import (
     APP_VERSION,
@@ -39,6 +39,7 @@ from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import PageHeader, card, scroll_page, section_title
 from interface.log_viewer import LogViewerDialog
+from interface.style_dialog import StyleDialog
 from interface.styles.theme import PALETTE, UI_SCALES, px, set_tone
 from interface.workers import VoiceDownloadWorker
 from voice.stt import MODEL_SIZES, stt_available
@@ -118,10 +119,25 @@ class SettingsPage(QWidget):
         personality_form = self._make_form(personality_card)
         self._preset_label = QLabel(personality_card)
         self._preset_combo = QComboBox(personality_card)
-        for preset in PERSONALITY_PRESETS:
-            self._preset_combo.addItem(preset, userData=preset)
+        self._preset_combo.setMinimumWidth(px(220))
         self._preset_combo.currentIndexChanged.connect(self._update_preset_hint)
-        personality_form.addRow(self._preset_label, self._preset_combo)
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(8)
+        preset_row.addWidget(self._preset_combo)
+        self._style_new_btn = QPushButton(personality_card)
+        self._style_edit_btn = QPushButton(personality_card)
+        self._style_delete_btn = QPushButton(personality_card)
+        for button, handler in (
+            (self._style_new_btn, self._on_new_style),
+            (self._style_edit_btn, self._on_edit_style),
+            (self._style_delete_btn, self._on_delete_style),
+        ):
+            button.setObjectName("GhostButton")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(handler)
+            preset_row.addWidget(button)
+        preset_row.addStretch(1)
+        personality_form.addRow(self._preset_label, preset_row)
         self._preset_hint = QLabel(personality_card)
         self._preset_hint.setObjectName("SectionHint")
         self._preset_hint.setWordWrap(True)
@@ -458,9 +474,66 @@ class SettingsPage(QWidget):
     def _on_show_logs(self) -> None:
         LogViewerDialog(get_default_data_dir() / "bardo.log", self._i18n, self).exec()
 
+    def _fill_presets(self, selected: str | None = None) -> None:
+        """Built-in styles, then the user's own (marked ★)."""
+        current = selected if selected is not None else (self._preset_combo.currentData() or "balanced")
+        self._preset_combo.blockSignals(True)
+        self._preset_combo.clear()
+        for preset in PERSONALITY_PRESETS:
+            self._preset_combo.addItem(self._i18n.t(f"settings.personality.{preset}"), userData=preset)
+        for style in self._orchestrator.settings.custom_styles:
+            self._preset_combo.addItem(f"★ {style['name']}", userData=CUSTOM_PREFIX + style["name"])
+        self._preset_combo.setCurrentIndex(max(0, self._preset_combo.findData(current)))
+        self._preset_combo.blockSignals(False)
+        self._update_preset_hint()
+
+    def _selected_custom_style(self) -> dict | None:
+        preset = str(self._preset_combo.currentData() or "")
+        if not preset.startswith(CUSTOM_PREFIX):
+            return None
+        name = preset[len(CUSTOM_PREFIX) :]
+        return next((s for s in self._orchestrator.settings.custom_styles if s.get("name") == name), None)
+
     def _update_preset_hint(self) -> None:
-        preset = self._preset_combo.currentData() or "balanced"
-        self._preset_hint.setText(self._i18n.t(f"settings.personality.{preset}_hint"))
+        style = self._selected_custom_style()
+        if style is not None:
+            self._preset_hint.setText(style.get("description") or "; ".join(style.get("traits", [])[:3]))
+        else:
+            preset = self._preset_combo.currentData() or "balanced"
+            self._preset_hint.setText(self._i18n.t(f"settings.personality.{preset}_hint"))
+        is_custom = style is not None
+        self._style_edit_btn.setEnabled(is_custom)
+        self._style_delete_btn.setEnabled(is_custom)
+
+    def _on_new_style(self) -> None:
+        dialog = StyleDialog(self._i18n, parent=self)
+        if dialog.exec() and dialog.result_style:
+            self._orchestrator.save_custom_style(dialog.result_style)
+            self._fill_presets(CUSTOM_PREFIX + dialog.result_style["name"])
+
+    def _on_edit_style(self) -> None:
+        style = self._selected_custom_style()
+        if style is None:
+            return
+        dialog = StyleDialog(self._i18n, style, parent=self)
+        if dialog.exec() and dialog.result_style:
+            self._orchestrator.save_custom_style(dialog.result_style, replaces=style["name"])
+            self._fill_presets(CUSTOM_PREFIX + dialog.result_style["name"])
+
+    def _on_delete_style(self) -> None:
+        style = self._selected_custom_style()
+        if style is None:
+            return
+        reply = QMessageBox.question(
+            self,
+            self._i18n.t("style.delete_title"),
+            self._i18n.t("style.delete_body", name=style["name"]),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._orchestrator.delete_custom_style(style["name"])
+            self._fill_presets(self._orchestrator.settings.personality_preset)
 
     # Below this page width labels move above their fields.
     STACK_FORMS_BELOW = 720
@@ -504,8 +577,7 @@ class SettingsPage(QWidget):
         scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
         self._scale_combo.setCurrentIndex(scale_index)
         self._notify_check.setChecked(settings.notify_on_reply)
-        preset_index = self._preset_combo.findData(settings.personality_preset)
-        self._preset_combo.setCurrentIndex(max(0, preset_index))
+        self._fill_presets(settings.personality_preset)
         self._instructions_edit.setPlainText(settings.personality_instructions)
         self._url_input.setText(settings.ollama_base_url)
         self._populate_models(
@@ -680,10 +752,10 @@ class SettingsPage(QWidget):
         self._preset_label.setText(self._i18n.t("settings.personality.preset"))
         self._instructions_label.setText(self._i18n.t("settings.personality.instructions"))
         self._instructions_edit.setPlaceholderText(self._i18n.t("settings.personality.instructions_placeholder"))
-        for index in range(self._preset_combo.count()):
-            preset = self._preset_combo.itemData(index)
-            self._preset_combo.setItemText(index, self._i18n.t(f"settings.personality.{preset}"))
-        self._update_preset_hint()
+        self._style_new_btn.setText(self._i18n.t("style.new"))
+        self._style_edit_btn.setText(self._i18n.t("style.edit"))
+        self._style_delete_btn.setText(self._i18n.t("style.delete"))
+        self._fill_presets()
         self._sec_ai.setText(self._i18n.t("settings.section.ai"))
         self._sec_inference.setText(self._i18n.t("settings.section.inference"))
 

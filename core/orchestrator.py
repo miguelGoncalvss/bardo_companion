@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ai.model_manager import ModelManager
 from ai.ollama_client import OllamaClient
-from ai.prompts import PersonalityProfile, PromptBuilder
+from ai.prompts import CUSTOM_PREFIX, PersonalityProfile, PromptBuilder
 from ai.schemas import ChatOptions, HealthStatus
 from config.settings import (
     AppSettings,
@@ -111,7 +111,9 @@ class BardoOrchestrator:
             active_model=self.settings.default_model,
         )
         self.prompt_builder = PromptBuilder(
-            PersonalityProfile.from_preset(self.settings.personality_preset, self.settings.personality_instructions)
+            PersonalityProfile.from_preset(
+                self.settings.personality_preset, self.settings.personality_instructions, self.settings.custom_styles
+            )
         )
         self.assistant = BardoAssistant(
             client=self.client,
@@ -305,6 +307,29 @@ class BardoOrchestrator:
         self.settings = AppSettings.model_validate({**self.settings.model_dump(), **changes})
         self.settings_store.save(self.settings)
 
+    def save_custom_style(self, style: dict, replaces: str | None = None) -> None:
+        """Add or update a user-made personality style (``replaces`` = its old name)."""
+        styles = [s for s in self.settings.custom_styles if s.get("name") not in {style["name"], replaces}]
+        updates: dict = {"custom_styles": [*styles, style]}
+        if replaces and self.settings.personality_preset == CUSTOM_PREFIX + replaces:
+            updates["personality_preset"] = CUSTOM_PREFIX + style["name"]  # renamed while in use
+        self.update_settings(**updates)
+        self.refresh_personality()
+
+    def delete_custom_style(self, name: str) -> None:
+        updates: dict = {"custom_styles": [s for s in self.settings.custom_styles if s.get("name") != name]}
+        if self.settings.personality_preset == CUSTOM_PREFIX + name:
+            updates["personality_preset"] = "balanced"
+        self.update_settings(**updates)
+        self.refresh_personality()
+
+    def refresh_personality(self) -> None:
+        self.prompt_builder.set_profile(
+            PersonalityProfile.from_preset(
+                self.settings.personality_preset, self.settings.personality_instructions, self.settings.custom_styles
+            )
+        )
+
     def set_think_enabled(self, enabled: bool) -> None:
         """Persist the chat's "Pensar" toggle without re-applying every other setting."""
         if self.settings.think_enabled == enabled:
@@ -404,7 +429,9 @@ class BardoOrchestrator:
         self.permissions.set_disabled_tools(self._effective_disabled_tools(new_settings))
         self.model_manager.extra_models = [new_settings.strong_model.strip()]
         self.prompt_builder.set_profile(
-            PersonalityProfile.from_preset(new_settings.personality_preset, new_settings.personality_instructions)
+            PersonalityProfile.from_preset(
+                new_settings.personality_preset, new_settings.personality_instructions, new_settings.custom_styles
+            )
         )
         self._configure_embedder()
         self.activity_log.record("home.activity.settings_saved", BardoState.SUCCESS)

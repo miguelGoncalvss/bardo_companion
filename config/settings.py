@@ -134,6 +134,8 @@ class AppSettings(BaseModel):
     # Tone preset (see ai/prompts.PERSONALITY_PRESETS) and the user's own instructions.
     personality_preset: str = Field(default="balanced")
     personality_instructions: str = Field(default="", max_length=1500)
+    # Styles the user made: [{"name", "description", "traits": [..]}]; preset "custom:<name>".
+    custom_styles: list[dict] = Field(default_factory=list)
     # Ctrl+Alt+B opens the quick-ask box from any app (Windows).
     global_hotkey_enabled: bool = Field(default=True)
     # Desktop notification when a reply finishes while Bardo is not in focus.

@@ -36,6 +36,23 @@ PERSONALITY_PRESETS: dict[str, list[str]] = {
 }
 
 
+# Prefix of preset ids that refer to a user-made style (settings.custom_styles).
+CUSTOM_PREFIX = "custom:"
+MAX_CUSTOM_TRAITS = 12
+
+
+def clean_style(name: str, description: str, traits_text: str) -> dict:
+    """Normalize a user-made style; raises ValueError when it is unusable."""
+    clean_name = " ".join(name.split())[:40]
+    traits = [line.strip(" -•*\t") for line in traits_text.splitlines()]
+    traits = [t[:200] for t in traits if t][:MAX_CUSTOM_TRAITS]
+    if not clean_name:
+        raise ValueError("name")
+    if not traits:
+        raise ValueError("traits")
+    return {"name": clean_name, "description": " ".join(description.split())[:160], "traits": traits}
+
+
 class PersonalityProfile(BaseModel):
     """Configurable personality profile for Bardo (extensible in future versions)."""
 
@@ -71,10 +88,23 @@ class PersonalityProfile(BaseModel):
     custom_instructions: str = ""
 
     @classmethod
-    def from_preset(cls, preset: str, custom_instructions: str = "") -> PersonalityProfile:
-        """Build a profile from one of PERSONALITY_PRESETS plus the user's own instructions."""
-        traits = PERSONALITY_PRESETS.get(preset, PERSONALITY_PRESETS["balanced"])
-        return cls(traits=list(traits), custom_instructions=custom_instructions.strip())
+    def from_preset(
+        cls,
+        preset: str,
+        custom_instructions: str = "",
+        custom_styles: list[dict] | None = None,
+    ) -> PersonalityProfile:
+        """Build a profile from a built-in preset or one of the user's own styles
+        (``preset`` = "custom:<name>"), plus the user's extra instructions."""
+        traits: list[str] | None = None
+        if preset.startswith(CUSTOM_PREFIX):
+            name = preset[len(CUSTOM_PREFIX):]
+            style = next((s for s in custom_styles or [] if s.get("name") == name), None)
+            if style:
+                traits = [str(t).strip() for t in style.get("traits", []) if str(t).strip()]
+        if not traits:
+            traits = list(PERSONALITY_PRESETS.get(preset, PERSONALITY_PRESETS["balanced"]))
+        return cls(traits=traits, custom_instructions=custom_instructions.strip())
 
 
 class PromptBuilder:
