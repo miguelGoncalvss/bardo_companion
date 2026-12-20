@@ -51,7 +51,9 @@ def test_markdown_export() -> None:
 
     conv = Conversation(title="Bolo")
     conv.add_message(ChatMessage(role="user", content="receita?"))
-    conv.add_message(ChatMessage(role="assistant", content="Use **cenoura**.", sources=[Source(title="r.md", target="C:/r.md")]))
+    conv.add_message(
+        ChatMessage(role="assistant", content="Use **cenoura**.", sources=[Source(title="r.md", target="C:/r.md")])
+    )
     conv.add_message(ChatMessage(role="tool", content="{}"))
     md = conversation_to_markdown(conv, "Você", "Bardo", "Sem título")
     assert md.startswith("# Bolo\n")

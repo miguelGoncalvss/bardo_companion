@@ -29,7 +29,9 @@ def _make_streaming_client(chunks: list[str]) -> tuple[OllamaClient, list[dict]]
                 json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": text}, "done": False})
                 for text in chunks
             ]
-            lines.append(json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": ""}, "done": True}))
+            lines.append(
+                json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": ""}, "done": True})
+            )
             return httpx.Response(200, content=("\n".join(lines) + "\n").encode("utf-8"))
         return httpx.Response(404)
 
@@ -154,14 +156,18 @@ def test_assistant_reports_generation_stats_from_ollama_counters(tmp_path: Path)
             json.dumps({"model": "qwen3:4b", "message": {"role": "assistant", "content": t}, "done": False})
             for t in ["Olá", " mundo"]
         ]
-        lines.append(json.dumps({
-            "model": "qwen3:4b",
-            "message": {"role": "assistant", "content": ""},
-            "done": True,
-            "eval_count": 120,
-            "eval_duration": 3_000_000_000,
-            "prompt_eval_count": 45,
-        }))
+        lines.append(
+            json.dumps(
+                {
+                    "model": "qwen3:4b",
+                    "message": {"role": "assistant", "content": ""},
+                    "done": True,
+                    "eval_count": 120,
+                    "eval_duration": 3_000_000_000,
+                    "prompt_eval_count": 45,
+                }
+            )
+        )
         return httpx.Response(200, content=("\n".join(lines) + "\n").encode("utf-8"))
 
     http_client = httpx.Client(base_url="http://localhost:11434", transport=httpx.MockTransport(handler))

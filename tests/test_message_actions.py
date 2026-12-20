@@ -34,13 +34,17 @@ def _window(tmp_path: Path, replies: list[str]) -> MainWindow:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/chat":
             text = replies.pop(0) if replies else "ok"
-            lines = [json.dumps({"message": {"role": "assistant", "content": text}, "done": False}),
-                     json.dumps({"message": {"role": "assistant", "content": ""}, "done": True})]
+            lines = [
+                json.dumps({"message": {"role": "assistant", "content": text}, "done": False}),
+                json.dumps({"message": {"role": "assistant", "content": ""}, "done": True}),
+            ]
             return httpx.Response(200, content=("\n".join(lines) + "\n").encode())
         raise httpx.ConnectError("offline", request=request)
 
     client = OllamaClient(http_client=httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler)))
-    orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), client=client, db_path=tmp_path / "a.db")
+    orch = BardoOrchestrator(
+        settings_store=SettingsStore(path=tmp_path / "s.json"), client=client, db_path=tmp_path / "a.db"
+    )
     orch.update_settings(first_run_done=True)
     return MainWindow(orch)
 
@@ -89,7 +93,8 @@ def test_keyboard_shortcuts(tmp_path: Path) -> None:
     _get_qapp()
     window = _window(tmp_path, [])
     keys = {s.key().toString() for s in window._shortcuts}
-    assert {"Ctrl+N", "Ctrl+L", "Ctrl+K", "Ctrl+R", "Ctrl+,", "F1", "Ctrl+1", "Ctrl+6"} <= keys
+    assert {"Ctrl+N", "Ctrl+L", "Ctrl+K", "Ctrl+R", "Ctrl+,", "F1", "Ctrl+1", "Ctrl+5"} <= keys
+    assert "Ctrl+6" not in keys  # five pages
     by_key = {s.key().toString(): s for s in window._shortcuts}
 
     by_key["Ctrl+3"].activated.emit()

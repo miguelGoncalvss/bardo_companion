@@ -35,6 +35,7 @@ class ContextMeter(QWidget):
         super().__init__(parent)
         self._i18n = i18n
         self._usage: ContextUsage | None = None
+        self._fits = True  # the header has room for it (it is the first thing to go)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(8)
@@ -48,6 +49,15 @@ class ContextMeter(QWidget):
         self._label.setObjectName("ContextLabel")
         layout.addWidget(self._label)
         self.setVisible(False)
+
+    @property
+    def has_usage(self) -> bool:
+        return self._usage is not None and self._usage.used > 0
+
+    def set_fits(self, fits: bool) -> None:
+        """Hide while the header is too narrow (keeps its data for when it fits again)."""
+        self._fits = fits
+        self.setVisible(fits and self.has_usage)
 
     def set_usage(self, usage: ContextUsage | None) -> None:
         self._usage = usage
@@ -83,7 +93,7 @@ class ContextMeter(QWidget):
             lines.append(t("context.all_fits"))
         lines.append(t("context.hint"))
         self.setToolTip("\n".join(lines))
-        self.setVisible(True)
+        self.setVisible(self._fits)
 
     def retranslate(self) -> None:
         self.set_usage(self._usage)

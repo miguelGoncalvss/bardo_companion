@@ -19,14 +19,14 @@ class Sidebar(QFrame):
     """Left navigation rail with brand identity, page buttons, and live AI status."""
 
     page_selected = Signal(int)
+    new_chat_requested = Signal()
+    theme_toggle_requested = Signal()
 
     NAV_ITEMS: ClassVar[list[tuple[str, str]]] = [
         ("home", "nav.home"),
         ("chat", "nav.chat"),
         ("memory", "nav.memory"),
-        ("user", "nav.profile"),
         ("book", "nav.knowledge"),
-        ("tools", "nav.tools"),
         ("settings", "nav.settings"),
     ]
 
@@ -43,14 +43,14 @@ class Sidebar(QFrame):
 
         layout = QVBoxLayout(self)
         self._layout = layout
-        layout.setContentsMargins(14, 20, 14, 16)
-        layout.setSpacing(2)
+        layout.setContentsMargins(16, 20, 16, 16)
+        layout.setSpacing(4)
 
         # Brand header: logo mark + name + version
         brand = QHBoxLayout()
         self._brand_layout = brand
-        brand.setContentsMargins(6, 0, 0, 0)
-        brand.setSpacing(10)
+        brand.setContentsMargins(8, 0, 0, 0)
+        brand.setSpacing(12)
         mark = QLabel(self)
         mark.setPixmap(mascot_pixmap(height=30, head_only=True))
         mark.setFixedSize(30, 30)
@@ -68,7 +68,18 @@ class Sidebar(QFrame):
         brand.addLayout(brand_text, stretch=1)
         layout.addLayout(brand)
 
-        layout.addSpacing(26)
+        layout.addSpacing(24)
+
+        # One click from anywhere: a new chat.
+        self._new_chat_btn = QPushButton(self)
+        self._new_chat_btn.setObjectName("NewChatButton")
+        self._new_chat_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._new_chat_btn.setIcon(make_icon("plus", PALETTE["accent_text"], 16))
+        self._new_chat_btn.setIconSize(icon_size(16))
+        self._new_chat_btn.setFixedHeight(px(36))
+        self._new_chat_btn.clicked.connect(self.new_chat_requested.emit)
+        layout.addWidget(self._new_chat_btn)
+        layout.addSpacing(12)
 
         self._buttons: list[QPushButton] = []
         for idx, (_icon, _key) in enumerate(self.NAV_ITEMS):
@@ -83,12 +94,22 @@ class Sidebar(QFrame):
 
         layout.addStretch(1)
 
+        # One click from anywhere: dark ⇄ light.
+        self._theme_btn = QPushButton(self)
+        self._theme_btn.setObjectName("NavButton")
+        self._theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._theme_btn.setIconSize(icon_size(18))
+        self._theme_btn.setFixedHeight(px(36))
+        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
+        layout.addWidget(self._theme_btn)
+        layout.addSpacing(8)
+
         status_frame = QFrame(self)
         status_frame.setObjectName("SidebarStatus")
         status_layout = QVBoxLayout(status_frame)
         self._status_frame = status_frame
         self._status_layout = status_layout
-        status_layout.setContentsMargins(12, 10, 12, 10)
+        status_layout.setContentsMargins(12, 12, 12, 12)
         self._status_indicator = StatusIndicator(i18n=self._i18n, orb_size=40, parent=status_frame)
         status_layout.addWidget(self._status_indicator)
         layout.addWidget(status_frame)
@@ -137,8 +158,8 @@ class Sidebar(QFrame):
             return
         self._compact = compact
         self.setFixedWidth(self.COMPACT_WIDTH if compact else self.FULL_WIDTH)
-        self._layout.setContentsMargins(*((10, 20, 10, 16) if compact else (14, 20, 14, 16)))
-        self._brand_layout.setContentsMargins(*((9, 0, 0, 0) if compact else (6, 0, 0, 0)))
+        self._layout.setContentsMargins(*((12, 20, 12, 16) if compact else (16, 20, 16, 16)))
+        self._brand_layout.setContentsMargins(8, 0, 0, 0)
         self._brand_title.setVisible(not compact)
         self._version_badge.setVisible(not compact)
         self._status_layout.setContentsMargins(*((4, 8, 4, 8) if compact else (12, 10, 12, 10)))
@@ -174,5 +195,25 @@ class Sidebar(QFrame):
             label = self._i18n.t(key)
             btn.setText("" if self._compact else f"  {label}")
             btn.setToolTip(label if self._compact else "")
-            btn.setStyleSheet("text-align: center; padding: 8px 0px;" if self._compact else "")
+            btn.setProperty("compact", self._compact)
+            repolish(btn)
+        new_chat = self._i18n.t("chat.new_conversation")
+        self._new_chat_btn.setText("" if self._compact else f"  {new_chat}")
+        self._new_chat_btn.setToolTip(new_chat if self._compact else "")
+        self._new_chat_btn.setAccessibleName(new_chat)
+        self._new_chat_btn.setProperty("compact", self._compact)
+        repolish(self._new_chat_btn)
+        self._refresh_theme_button()
         self._status_indicator.retranslate()
+
+    def _refresh_theme_button(self) -> None:
+        from interface.styles import theme
+
+        to_light = theme.CURRENT_THEME == "dark"
+        label = self._i18n.t("sidebar.theme_light" if to_light else "sidebar.theme_dark")
+        self._theme_btn.setIcon(make_icon("sun" if to_light else "moon", PALETTE["text_muted"], 18))
+        self._theme_btn.setText("" if self._compact else f"  {label}")
+        self._theme_btn.setToolTip(label if self._compact else "")
+        self._theme_btn.setAccessibleName(label)
+        self._theme_btn.setProperty("compact", self._compact)
+        repolish(self._theme_btn)

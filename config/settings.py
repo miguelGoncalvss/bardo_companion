@@ -152,6 +152,8 @@ class AppSettings(BaseModel):
     strong_model: str = Field(default="")
     # Memory contradictions the user said are both true (keys from memory.organizer.Conflict).
     dismissed_conflicts: list[str] = Field(default_factory=list)
+    # "Quer que eu lembre disso?" offers left unanswered in a chat: [{"text", "category"}].
+    memory_suggestions: list[dict] = Field(default_factory=list)
     # Day (ISO date) the mascot last told the daily briefing, so it speaks once a day.
     last_briefing_date: str = Field(default="")
     # Tool plugins the user switched on (file names in the plugins folder, without .py).
@@ -159,6 +161,8 @@ class AppSettings(BaseModel):
     # Appearance (applied at start-up): "dark" | "light", and text size 0.9–1.25.
     theme: str = Field(default="dark")
     ui_scale: float = Field(default=1.0, ge=0.8, le=1.5)
+    # No transitions or mascot animation (Configurações › Aparência › Reduzir movimento).
+    reduce_motion: bool = Field(default=False)
     # The first-run assistant is shown once, only if Ollama or a model is missing.
     first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).

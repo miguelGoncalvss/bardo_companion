@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray, QSize, Qt
-from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QGuiApplication, QIcon, QIconEngine, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QLabel, QWidget
+
+from interface.styles.theme import PALETTE
 
 # 24x24 line icons. Each value is the inner SVG markup; stroke colour is injected.
 _ICONS: dict[str, str] = {
@@ -17,10 +20,7 @@ _ICONS: dict[str, str] = {
         '<path d="M5 6v12c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75V6"/>'
         '<path d="M5 12c0 1.5 3.1 2.75 7 2.75s7-1.25 7-2.75"/>'
     ),
-    "tools": (
-        '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>'
-        '<path d="M7.5 9.5 10 12l-2.5 2.5M12.5 14.5h4"/>'
-    ),
+    "tools": ('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M7.5 9.5 10 12l-2.5 2.5M12.5 14.5h4"/>'),
     "settings": (
         '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/>'
         '<circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>'
@@ -66,6 +66,14 @@ _ICONS: dict[str, str] = {
     "chevron-down": '<path d="m6 9.5 6 6 6-6"/>',
     "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
     "sidebar": '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
+    "sun": (
+        '<circle cx="12" cy="12" r="4"/>'
+        '<path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'
+    ),
+    "moon": '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+    "more": '<circle cx="6" cy="12" r="1.2" fill="{color}"/><circle cx="12" cy="12" r="1.2" fill="{color}"/>'
+    '<circle cx="18" cy="12" r="1.2" fill="{color}"/>',
+    "download": '<path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14"/>',
     "erase": '<path d="M5 7h14M9 7V5h6v2M7 7l1 12.5h8L17 7"/>',
 }
 
@@ -79,7 +87,7 @@ def _svg_markup(name: str, color: str, stroke_width: float) -> bytes:
     ).encode()
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def icon_pixmap(name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> QPixmap:
     """Render a named icon into a device-pixel-ratio aware pixmap."""
     app = QGuiApplication.instance()
@@ -95,9 +103,85 @@ def icon_pixmap(name: str, color: str, size: int = 18, stroke_width: float = 1.7
     return pixmap
 
 
+def _role_of(color: str) -> str | None:
+    """The palette role whose current value is ``color`` (so the icon can follow the theme)."""
+    if color in PALETTE:
+        return color
+    wanted = color.lower()
+    return next((role for role, value in PALETTE.items() if value.lower() == wanted), None)
+
+
+class _ThemedIconEngine(QIconEngine):
+    """Draws the SVG in the palette role's *current* colour each time it is painted.
+
+    Buttons keep the same QIcon across a theme change; their next repaint shows the new
+    colour. Colours that are no palette role stay as given.
+    """
+
+    def __init__(self, name: str, role: str | None, color: str, stroke_width: float) -> None:
+        super().__init__()
+        self._name = name
+        self._role = role
+        self._color = color
+        self._stroke = stroke_width
+        self._cache: dict[tuple[int, int, int, str], QPixmap] = {}
+
+    def _current_color(self) -> str:
+        return PALETTE.get(self._role, self._color) if self._role else self._color
+
+    def paint(self, painter: QPainter, rect: QRect, mode: QIcon.Mode, state: QIcon.State) -> None:
+        renderer = QSvgRenderer(QByteArray(_svg_markup(self._name, self._current_color(), self._stroke)))
+        if mode == QIcon.Mode.Disabled:
+            painter.setOpacity(0.4)
+        renderer.render(painter, QRectF(rect))
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode, state: QIcon.State) -> QPixmap:
+        key = (size.width(), size.height(), int(mode.value), self._current_color())
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        pixmap = QPixmap(size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.paint(painter, QRect(0, 0, size.width(), size.height()), mode, state)
+        painter.end()
+        if len(self._cache) > 16:
+            self._cache.clear()
+        self._cache[key] = pixmap
+        return pixmap
+
+    def clone(self) -> QIconEngine:
+        return _ThemedIconEngine(self._name, self._role, self._color, self._stroke)
+
+
 def make_icon(name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> QIcon:
-    """Return a QIcon for buttons; size is the logical icon size in pixels."""
-    return QIcon(icon_pixmap(name, color, size, stroke_width))
+    """A QIcon for buttons that follows the theme when ``color`` is a palette colour."""
+    del size  # the engine renders at whatever size the button asks for
+    return QIcon(_ThemedIconEngine(name, _role_of(color), color, stroke_width))
+
+
+_LABEL_ICON = "bardoIcon"
+
+
+def set_label_icon(label: QLabel, name: str, color: str, size: int = 18, stroke_width: float = 1.75) -> None:
+    """Show an icon in a QLabel; ``color`` is a palette role ("accent_text") or a colour.
+
+    The label remembers what it shows, so :func:`refresh_label_icons` can redraw it in
+    a new theme.
+    """
+    role = _role_of(color)
+    label.setProperty(_LABEL_ICON, f"{name}|{role or color}|{size}|{stroke_width}")
+    label.setPixmap(icon_pixmap(name, PALETTE.get(role, color) if role else color, size, stroke_width))
+
+
+def refresh_label_icons(root: QWidget) -> None:
+    """Redraw every label icon under ``root`` with the current palette."""
+    for label in root.findChildren(QLabel):
+        spec = label.property(_LABEL_ICON)
+        if isinstance(spec, str) and spec:
+            name, color, size, stroke = spec.split("|")
+            set_label_icon(label, name, color, int(size), float(stroke))
 
 
 def icon_size(size: int = 18) -> QSize:

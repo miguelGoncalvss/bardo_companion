@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStackedWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -37,10 +39,13 @@ from config.settings import (
 from core.backup import create_backup, inspect_backup, stage_restore
 from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
-from interface.components.layout import PageHeader, card, scroll_page, section_title
+from interface.components.layout import PageHeader, card, page_top, scroll_page
+from interface.components.tabs import SegmentedTabs
 from interface.log_viewer import LogViewerDialog
+from interface.pages.tools_page import ToolsPage
 from interface.style_dialog import StyleDialog
 from interface.styles.theme import PALETTE, UI_SCALES, px, set_tone
+from interface.undo import pending_deletes
 from interface.workers import VoiceDownloadWorker
 from voice.stt import MODEL_SIZES, stt_available
 from voice.tts import TextToSpeech, tts_available
@@ -51,22 +56,70 @@ class SettingsPage(QWidget):
 
     settings_applied = Signal()
     refresh_connection_requested = Signal()
-    restart_requested = Signal()  # a restore was staged: the app must restart to apply it
+    restart_requested = Signal()  # a restore was staged, or the text size changed
+    theme_changed = Signal(str)  # applied live by the main window
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
 
-        layout = scroll_page(self, max_width=px(780))
+        self._loading = True
+        self._sections: list[tuple[str, QWidget, QLabel]] = []  # (tab, container, title)
+        self._current_section: QVBoxLayout | None = None
 
-        self._header = PageHeader(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        top, top_layout = page_top(max_width=px(780))
+        self._header = PageHeader(top)
         self._title = self._header.title
         self._subtitle = self._header.subtitle
-        layout.addWidget(self._header)
+        self._saved_label = QLabel(top)
+        self._saved_label.setObjectName("SavedIndicator")
+        self._saved_label.setVisible(False)
+        self._header.add_trailing(self._saved_label)
+        top_layout.addWidget(self._header)
+        controls = QHBoxLayout()
+        controls.setSpacing(12)
+        self._tabs = SegmentedTabs(top)
+        self._tabs.changed.connect(self.show_tab)
+        controls.addWidget(self._tabs)
+        controls.addStretch(1)
+        self._search = QLineEdit(top)
+        self._search.setObjectName("SettingsSearch")
+        self._search.setClearButtonEnabled(True)
+        self._search.setMaximumWidth(px(260))
+        self._search.addAction(make_icon("search", PALETTE["text_muted"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        self._search.textChanged.connect(self._on_search)
+        controls.addWidget(self._search, stretch=1)
+        top_layout.addLayout(controls)
+        self._save_feedback = QLabel("", top)
+        self._save_feedback.setObjectName("Feedback")
+        self._save_feedback.setWordWrap(True)
+        self._save_feedback.setVisible(False)
+        top_layout.addWidget(self._save_feedback)
+        self._restart_notice = self._build_restart_notice(top)
+        top_layout.addWidget(self._restart_notice)
+        outer.addWidget(top)
+
+        self._stack = QStackedWidget(self)
+        outer.addWidget(self._stack, stretch=1)
+        self._form_page = QWidget()
+        layout = scroll_page(self._form_page, max_width=px(780), top=12)
+        self._form_layout = layout
+        self._tools_page = ToolsPage(orchestrator, embedded=True)
+        self._stack.addWidget(self._form_page)
+        self._stack.addWidget(self._tools_page)
+        self._no_results = QLabel(self._form_page)
+        self._no_results.setObjectName("MutedText")
+        self._no_results.setVisible(False)
+        layout.addWidget(self._no_results)
+        self._tools_result = self._build_tools_result(self._form_page)
+        layout.addWidget(self._tools_result)
 
         # General & Language section
-        self._sec_general = section_title(self, layout, spacing_before=12)
+        self._sec_general = self._open_section(layout, "basic")
 
         general_card = QFrame(self)
         general_card.setObjectName("Card")
@@ -89,10 +142,10 @@ class SettingsPage(QWidget):
         general_form.addRow("", self._hotkey_check)
         self._notify_check = QCheckBox(general_card)
         general_form.addRow("", self._notify_check)
-        layout.addWidget(general_card)
+        self._section_body(general_card)
 
         # Appearance section (applies on restart: colours and sizes are baked into widgets)
-        self._sec_appearance = section_title(self, layout)
+        self._sec_appearance = self._open_section(layout, "basic")
         appearance_card = QFrame(self)
         appearance_card.setObjectName("Card")
         appearance_form = self._make_form(appearance_card)
@@ -106,14 +159,16 @@ class SettingsPage(QWidget):
         for scale in UI_SCALES:
             self._scale_combo.addItem(f"{round(scale * 100)}%", userData=scale)
         appearance_form.addRow(self._scale_label, self._scale_combo)
+        self._reduce_motion_check = QCheckBox(appearance_card)
+        appearance_form.addRow("", self._reduce_motion_check)
         self._appearance_hint = QLabel(appearance_card)
         self._appearance_hint.setObjectName("SectionHint")
         self._appearance_hint.setWordWrap(True)
         appearance_form.addRow("", self._appearance_hint)
-        layout.addWidget(appearance_card)
+        self._section_body(appearance_card)
 
         # Personality section
-        self._sec_personality = section_title(self, layout)
+        self._sec_personality = self._open_section(layout, "basic")
         personality_card = QFrame(self)
         personality_card.setObjectName("Card")
         personality_form = self._make_form(personality_card)
@@ -146,10 +201,11 @@ class SettingsPage(QWidget):
         self._instructions_edit = QPlainTextEdit(personality_card)
         self._instructions_edit.setFixedHeight(px(84))
         personality_form.addRow(self._instructions_label, self._instructions_edit)
-        layout.addWidget(personality_card)
+        self._section_body(personality_card)
 
         # Voice section
-        self._sec_voice = section_title(self, layout)
+        self._sec_voice = self._open_section(layout, "basic")
+        self._voice_container = self._sections[-1][1]
         voice_card = QFrame(self)
         voice_card.setObjectName("Card")
         voice_form = self._make_form(voice_card)
@@ -177,12 +233,12 @@ class SettingsPage(QWidget):
         self._voice_hint.setObjectName("SectionHint")
         self._voice_hint.setWordWrap(True)
         voice_form.addRow("", self._voice_hint)
-        voice_card.setVisible(stt_available() or tts_available())
+        self._voice_available = stt_available() or tts_available()
         self._voice_worker: VoiceDownloadWorker | None = None
-        layout.addWidget(voice_card)
+        self._section_body(voice_card)
 
         # Data section: backup / restore / logs
-        self._sec_data = section_title(self, layout)
+        self._sec_data = self._open_section(layout, "basic")
         data_card, data_layout = card(self)
         data_buttons = QHBoxLayout()
         data_buttons.setSpacing(8)
@@ -209,10 +265,10 @@ class SettingsPage(QWidget):
         self._data_hint.setObjectName("SectionHint")
         self._data_hint.setWordWrap(True)
         data_layout.addWidget(self._data_hint)
-        layout.addWidget(data_card)
+        self._section_body(data_card)
 
         # AI Engine section
-        self._sec_ai = section_title(self, layout)
+        self._sec_ai = self._open_section(layout, "advanced")
 
         ai_card = QFrame(self)
         ai_card.setObjectName("Card")
@@ -262,10 +318,10 @@ class SettingsPage(QWidget):
         self._conn_feedback.setWordWrap(True)
         self._conn_feedback.setVisible(False)
         ai_form.addRow("", self._conn_feedback)
-        layout.addWidget(ai_card)
+        self._section_body(ai_card)
 
         # Inference parameters section
-        self._sec_inference = section_title(self, layout)
+        self._sec_inference = self._open_section(layout, "advanced")
 
         inf_card = QFrame(self)
         inf_card.setObjectName("Card")
@@ -314,32 +370,30 @@ class SettingsPage(QWidget):
         self._keep_spin = QSpinBox(inf_card)
         self._keep_spin.setRange(0, 1440)
         inf_form.addRow(self._keep_label, self._keep_spin)
-        layout.addWidget(inf_card)
+        self._section_body(inf_card)
 
-        # Action row
-        layout.addSpacing(12)
-        actions = QHBoxLayout()
-        actions.setSpacing(10)
-
-        self._save_btn = QPushButton(self)
-        self._save_btn.setObjectName("PrimaryButton")
-        self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._save_btn.clicked.connect(self._save_settings)
-        actions.addWidget(self._save_btn)
-
-        self._reset_btn = QPushButton(self)
-        self._reset_btn.setObjectName("GhostButton")
+        # Advanced: back to the defaults (asks first: it undoes every change).
+        reset_host = QWidget(self._form_page)
+        reset_row = QHBoxLayout(reset_host)
+        reset_row.setContentsMargins(0, 12, 0, 0)
+        self._reset_btn = QPushButton(reset_host)
+        self._reset_btn.setObjectName("SecondaryButton")
         self._reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._reset_btn.clicked.connect(self._reset_defaults)
-        actions.addWidget(self._reset_btn)
-
-        self._save_feedback = QLabel("", self)
-        self._save_feedback.setObjectName("Feedback")
-        actions.addWidget(self._save_feedback)
-        actions.addStretch(1)
-        layout.addLayout(actions)
+        reset_row.addWidget(self._reset_btn)
+        reset_row.addStretch(1)
+        layout.addWidget(reset_host)
+        self._sections.append(("advanced", reset_host, QLabel()))
 
         layout.addStretch(1)
+
+        # Saving: every change is applied a moment after it is made.
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.timeout.connect(self._save_settings)
+        self._saved_timer = QTimer(self)
+        self._saved_timer.setSingleShot(True)
+        self._saved_timer.timeout.connect(lambda: self._saved_label.setVisible(False))
 
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
@@ -364,9 +418,10 @@ class SettingsPage(QWidget):
             self._strong_label,
         ]
         self._stacked_forms: bool | None = None
+        self._stack_tab = self.TAB_BASIC
         for label in self._field_labels:
             label.setObjectName("FieldLabel")
-            label.setMinimumWidth(px(240))
+            label.setMinimumWidth(px(200))
         for hint in (
             self._lang_hint,
             self._conn_feedback,
@@ -380,7 +435,178 @@ class SettingsPage(QWidget):
         self._lang_combo.setMinimumWidth(260)
 
         self.load_from_orchestrator()
+        self._connect_autosave()
         self.retranslate()
+        self.show_tab(self.TAB_BASIC)
+
+    # ----- sections, tabs and search ---------------------------------------------------
+
+    TAB_BASIC, TAB_ADVANCED, TAB_TOOLS = 0, 1, 2
+    _TAB_KEYS = ("basic", "advanced")
+
+    def _open_section(self, layout: QVBoxLayout, tab: str) -> QLabel:
+        """Start a section (title + card) that belongs to ``tab``; returns its title label."""
+        container = QWidget(self._form_page)
+        box = QVBoxLayout(container)
+        box.setContentsMargins(0, 16, 0, 0)
+        box.setSpacing(8)
+        title = QLabel(container)
+        title.setObjectName("SectionTitle")
+        box.addWidget(title)
+        layout.addWidget(container)
+        self._sections.append((tab, container, title))
+        self._current_section = box
+        return title
+
+    def _section_body(self, widget: QWidget) -> None:
+        assert self._current_section is not None
+        self._current_section.addWidget(widget)
+
+    def _build_tools_result(self, parent: QWidget) -> QFrame:
+        frame, rows = card(parent)
+        row = QHBoxLayout()
+        self._tools_result_text = QLabel(frame)
+        self._tools_result_text.setObjectName("BodyText")
+        self._tools_result_text.setWordWrap(True)
+        row.addWidget(self._tools_result_text, stretch=1)
+        self._tools_result_btn = QPushButton(frame)
+        self._tools_result_btn.setObjectName("SecondaryButton")
+        self._tools_result_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tools_result_btn.clicked.connect(lambda: self.show_tab(self.TAB_TOOLS))
+        row.addWidget(self._tools_result_btn)
+        rows.addLayout(row)
+        frame.setVisible(False)
+        return frame
+
+    def _build_restart_notice(self, parent: QWidget) -> QFrame:
+        frame = QFrame(parent)
+        frame.setObjectName("AlertBanner")
+        frame.setProperty("severity", "warning")
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(16, 8, 8, 8)
+        self._restart_text = QLabel(frame)
+        self._restart_text.setObjectName("AlertBody")
+        self._restart_text.setWordWrap(True)
+        row.addWidget(self._restart_text, stretch=1)
+        self._restart_btn = QPushButton(frame)
+        self._restart_btn.setObjectName("SecondaryButton")
+        self._restart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._restart_btn.clicked.connect(self.restart_requested.emit)
+        row.addWidget(self._restart_btn)
+        frame.setVisible(False)
+        return frame
+
+    def current_tab(self) -> int:
+        return self._stack_tab
+
+    def show_tab(self, index: int) -> None:
+        self._stack_tab = index
+        self._tabs.set_current(index, emit=False)
+        if self._search.text():
+            self._search.blockSignals(True)
+            self._search.clear()
+            self._search.blockSignals(False)
+        self._no_results.setVisible(False)
+        self._tools_result.setVisible(False)
+        if index == self.TAB_TOOLS:
+            self._stack.setCurrentWidget(self._tools_page)
+            self._tools_page.refresh_view()
+            return
+        self._stack.setCurrentWidget(self._form_page)
+        for tab, container, _title in self._sections:
+            container.setVisible(tab == self._TAB_KEYS[index] and self._section_allowed(container))
+
+    def _section_allowed(self, container: QWidget) -> bool:
+        return container is not self._voice_container or self._voice_available
+
+    @staticmethod
+    def _fold(text: str) -> str:
+        import unicodedata
+
+        plain = unicodedata.normalize("NFKD", text.lower())
+        return "".join(ch for ch in plain if not unicodedata.combining(ch))
+
+    def _haystack(self, widget: QWidget) -> str:
+        parts: list[str] = []
+        for child in [widget, *widget.findChildren(QWidget)]:
+            if isinstance(child, (QLabel, QCheckBox, QPushButton)):
+                parts.append(child.text())
+            elif isinstance(child, QComboBox):
+                parts += [child.itemText(i) for i in range(child.count())]
+            elif isinstance(child, (QLineEdit, QPlainTextEdit)):
+                parts.append(child.placeholderText())
+        return self._fold(" ".join(parts))
+
+    @classmethod
+    def _matches(cls, query: str, haystack: str) -> bool:
+        """Every word of the query starts some word of the text ("tema" ≠ "sistema")."""
+        import re
+
+        words = re.findall(r"\w+", haystack)
+        return all(any(word.startswith(part) for word in words) for part in re.findall(r"\w+", query))
+
+    def _on_search(self, text: str) -> None:
+        """Show the matching sections of every tab (and a shortcut to Ferramentas)."""
+        query = self._fold(text.strip())
+        if not query:
+            self.show_tab(self._stack_tab)
+            return
+        self._tabs.clear_selection()
+        self._stack.setCurrentWidget(self._form_page)
+        found = 0
+        for _tab, container, _title in self._sections:
+            match = self._section_allowed(container) and self._matches(query, self._haystack(container))
+            container.setVisible(match)
+            found += match
+        tools_match = self._matches(query, self._fold(self._i18n.t("settings.tab.tools"))) or self._matches(
+            query, self._haystack(self._tools_page)
+        )
+        self._tools_result.setVisible(tools_match)
+        self._no_results.setText(self._i18n.t("settings.search_empty", query=text.strip()))
+        self._no_results.setVisible(not found and not tools_match)
+
+    # ----- saving ------------------------------------------------------------------------
+
+    def _connect_autosave(self) -> None:
+        def later(*_args, delay: int = 600) -> None:
+            if not self._loading:
+                self._save_timer.start(delay)
+
+        for combo in (
+            self._lang_combo,
+            self._theme_combo,
+            self._scale_combo,
+            self._preset_combo,
+            self._stt_combo,
+            self._model_combo,
+            self._strong_combo,
+            self._window_combo,
+        ):
+            combo.currentIndexChanged.connect(later)
+        for check in (
+            self._auto_scroll_check,
+            self._hotkey_check,
+            self._notify_check,
+            self._auto_speak_check,
+            self._auto_send_check,
+            self._routing_check,
+            self._enable_memory_check,
+            self._reduce_motion_check,
+        ):
+            check.toggled.connect(later)
+        for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
+            spin.valueChanged.connect(later)
+        for line in (self._url_input, self._db_path_input):
+            line.editingFinished.connect(later)
+        model_edit = self._model_combo.lineEdit()
+        if model_edit is not None:
+            model_edit.editingFinished.connect(later)
+        self._instructions_edit.textChanged.connect(lambda: later(delay=1200))
+
+    def _show_saved(self) -> None:
+        self._saved_label.setText(f"✓ {self._i18n.t('settings.saved_short')}")
+        self._saved_label.setVisible(True)
+        self._saved_timer.start(2400)
 
     def _tts(self) -> TextToSpeech:
         return TextToSpeech(get_user_data_dir() / "voices", self._orchestrator.settings.language)
@@ -524,23 +750,25 @@ class SettingsPage(QWidget):
         style = self._selected_custom_style()
         if style is None:
             return
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("style.delete_title"),
-            self._i18n.t("style.delete_body", name=style["name"]),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            self._orchestrator.delete_custom_style(style["name"])
+        was_selected = self._orchestrator.settings.personality_preset == CUSTOM_PREFIX + style["name"]
+        self._orchestrator.delete_custom_style(style["name"])
+        self._fill_presets(self._orchestrator.settings.personality_preset)
+
+        def undo() -> None:
+            self._orchestrator.save_custom_style(style)
+            if was_selected:
+                self._orchestrator.update_settings(personality_preset=CUSTOM_PREFIX + style["name"])
+                self._orchestrator.refresh_personality()
             self._fill_presets(self._orchestrator.settings.personality_preset)
 
+        pending_deletes().offer_undo(self._i18n.t("undo.style_deleted", name=style["name"]), undo)
+
     # Below this page width labels move above their fields.
-    STACK_FORMS_BELOW = 720
+    STACK_FORMS_BELOW = 860
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        stacked = self.width() < self.STACK_FORMS_BELOW
+        stacked = self.width() < px(self.STACK_FORMS_BELOW)
         if stacked == self._stacked_forms:
             return
         self._stacked_forms = stacked
@@ -549,20 +777,27 @@ class SettingsPage(QWidget):
             form.setRowWrapPolicy(policy)
             form.setVerticalSpacing(10 if stacked else 14)
         for label in self._field_labels:
-            label.setMinimumWidth(0 if stacked else px(240))
+            label.setMinimumWidth(0 if stacked else px(200))
 
     @staticmethod
     def _make_form(card_widget: QFrame) -> QFormLayout:
         form = QFormLayout(card_widget)
-        form.setContentsMargins(20, 18, 20, 18)
+        form.setContentsMargins(20, 20, 20, 20)
         form.setHorizontalSpacing(28)
-        form.setVerticalSpacing(14)
+        form.setVerticalSpacing(16)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
         return form
 
     def load_from_orchestrator(self) -> None:
+        self._loading = True
+        try:
+            self._load_fields()
+        finally:
+            self._loading = False
+
+    def _load_fields(self) -> None:
         settings = self._orchestrator.settings
         lang_idx = self._lang_combo.findData(settings.language)
         if lang_idx >= 0:
@@ -577,6 +812,7 @@ class SettingsPage(QWidget):
         scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
         self._scale_combo.setCurrentIndex(scale_index)
         self._notify_check.setChecked(settings.notify_on_reply)
+        self._reduce_motion_check.setChecked(settings.reduce_motion)
         self._fill_presets(settings.personality_preset)
         self._instructions_edit.setPlainText(settings.personality_instructions)
         self._url_input.setText(settings.ollama_base_url)
@@ -683,6 +919,7 @@ class SettingsPage(QWidget):
                         strong_model=str(self._strong_combo.currentData() or ""),
                         ui_scale=float(self._scale_combo.currentData() or 1.0),
                         notify_on_reply=self._notify_check.isChecked(),
+                        reduce_motion=self._reduce_motion_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
                         personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                     ),
@@ -690,32 +927,38 @@ class SettingsPage(QWidget):
             )
         except Exception as exc:
             set_tone(self._save_feedback, "danger")
-            self._save_feedback.setText(str(exc))
+            self._save_feedback.setText(self._i18n.t("settings.invalid_value", error=str(exc).splitlines()[0][:160]))
+            self._save_feedback.setVisible(True)
             return
 
+        if new_settings == self._orchestrator.settings:
+            return
         old = self._orchestrator.settings
-        appearance_changed = (old.theme, old.ui_scale) != (new_settings.theme, new_settings.ui_scale)
+        theme_changed = old.theme != new_settings.theme
+        scale_changed = old.ui_scale != new_settings.ui_scale
         self._orchestrator.apply_settings(new_settings)
-        set_tone(self._save_feedback, "success")
-        self._save_feedback.setText(self._i18n.t("settings.saved_feedback"))
+        self._save_feedback.setVisible(False)
+        self._show_saved()
         self.settings_applied.emit()
-        if appearance_changed:
-            reply = QMessageBox.question(
-                self,
-                self._i18n.t("settings.appearance_restart_title"),
-                self._i18n.t("settings.appearance_restart_body"),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                self.restart_requested.emit()
+        if theme_changed:
+            self.theme_changed.emit(new_settings.theme)
+        if scale_changed:
+            self._restart_notice.setVisible(True)
 
     def _reset_defaults(self) -> None:
+        reply = QMessageBox.question(
+            self,
+            self._i18n.t("settings.reset_confirm_title"),
+            self._i18n.t("settings.reset_confirm_body"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         defaults = AppSettings()
         self._orchestrator.apply_settings(defaults)
         self.load_from_orchestrator()
-        set_tone(self._save_feedback, "success")
-        self._save_feedback.setText(self._i18n.t("settings.saved_feedback"))
+        self._show_saved()
         self.settings_applied.emit()
 
     def retranslate(self) -> None:
@@ -764,6 +1007,7 @@ class SettingsPage(QWidget):
         self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
         self._hotkey_check.setText(self._i18n.t("settings.global_hotkey"))
         self._notify_check.setText(self._i18n.t("settings.notify_on_reply"))
+        self._reduce_motion_check.setText(self._i18n.t("settings.reduce_motion"))
 
         self._url_label.setText(self._i18n.t("settings.ollama_url"))
         self._model_label.setText(self._i18n.t("settings.model"))
@@ -781,5 +1025,17 @@ class SettingsPage(QWidget):
         self._keep_label.setText(self._i18n.t("settings.keep_alive"))
         self._keep_spin.setSuffix(self._i18n.t("settings.minutes_suffix"))
 
-        self._save_btn.setText(self._i18n.t("settings.save"))
         self._reset_btn.setText(self._i18n.t("settings.reset"))
+        self._tabs.set_labels(
+            [
+                self._i18n.t("settings.tab.basic"),
+                self._i18n.t("settings.tab.advanced"),
+                self._i18n.t("settings.tab.tools"),
+            ]
+        )
+        self._search.setPlaceholderText(self._i18n.t("settings.search_placeholder"))
+        self._tools_result_text.setText(self._i18n.t("settings.tools_result"))
+        self._tools_result_btn.setText(self._i18n.t("settings.open_tools"))
+        self._restart_text.setText(self._i18n.t("settings.restart_notice"))
+        self._restart_btn.setText(self._i18n.t("settings.restart_now"))
+        self._tools_page.retranslate()

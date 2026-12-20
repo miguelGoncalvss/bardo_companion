@@ -60,7 +60,7 @@ class ThinkingBlock(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
 
         self._toggle = QPushButton(self)
         self._toggle.setObjectName("ThinkingToggle")
@@ -72,7 +72,7 @@ class ThinkingBlock(QWidget):
         self._body = QFrame(self)
         self._body.setObjectName("ThinkingBody")
         body_layout = QVBoxLayout(self._body)
-        body_layout.setContentsMargins(12, 2, 4, 2)
+        body_layout.setContentsMargins(12, 4, 4, 4)
         self._view = _ReasoningView(self.LIVE_MAX_HEIGHT, self._body)
         body_layout.addWidget(self._view)
         layout.addWidget(self._body)

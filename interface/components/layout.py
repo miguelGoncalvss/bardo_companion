@@ -19,10 +19,72 @@ PAGE_MARGIN_BOTTOM = 36
 SECTION_SPACING = 28
 
 
-def scroll_page(page: QWidget, max_width: int = 1080) -> QVBoxLayout:
-    """Turn ``page`` into a scrollable page with a width-capped content column.
+# Window widths that separate the compact, medium and wide layouts (see ``band``).
+COMPACT_BELOW = 900
+WIDE_FROM = 1280
+# Page content never grows wider than this (comfortable to scan on big screens).
+CONTENT_MAX_WIDTH = 1040
 
-    Returns the vertical layout content should be added to.
+
+def band(window_width: int) -> str:
+    """ "compact" (760–899 px), "medium" (900–1279 px) or "wide" (1280 px or more)."""
+    if window_width < COMPACT_BELOW:
+        return "compact"
+    return "medium" if window_width < WIDE_FROM else "wide"
+
+
+def page_margin_x(window_width: int) -> int:
+    """Side margin of page content: 16 px when compact, 32 px otherwise."""
+    return 16 if band(window_width) == "compact" else 32
+
+
+class _PageViewport(QWidget):
+    """Page content whose side margins follow the window's width band."""
+
+    def __init__(self, top: int = PAGE_MARGIN_TOP, bottom: int = PAGE_MARGIN_BOTTOM) -> None:
+        super().__init__()
+        self._top = top
+        self._bottom = bottom
+        self.row = QHBoxLayout(self)
+        self.row.setSpacing(0)
+        self._margin = -1
+        self._apply()
+
+    def _apply(self) -> None:
+        window = self.window()
+        margin = page_margin_x(window.width() if window is not self else 1240)
+        if margin != self._margin:
+            self._margin = margin
+            self.row.setContentsMargins(margin, self._top, margin, self._bottom)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply()
+
+
+def _centred_column(viewport: _PageViewport, max_width: int) -> QVBoxLayout:
+    column = QWidget(viewport)
+    column.setMaximumWidth(max_width)
+    viewport.row.addStretch(0)
+    viewport.row.addWidget(column, stretch=1)
+    viewport.row.addStretch(0)
+    layout = QVBoxLayout(column)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(12)
+    return layout
+
+
+def page_top(max_width: int = CONTENT_MAX_WIDTH) -> tuple[QWidget, QVBoxLayout]:
+    """A fixed (non-scrolling) band for a page's title and tabs, aligned with its content."""
+    viewport = _PageViewport(top=PAGE_MARGIN_TOP, bottom=4)
+    return viewport, _centred_column(viewport, max_width)
+
+
+def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH, top: int = PAGE_MARGIN_TOP) -> QVBoxLayout:
+    """Turn ``page`` into a scrollable page with a width-capped, centred content column.
+
+    Returns the vertical layout content should be added to. ``top`` is the space above
+    the content (smaller when a fixed ``page_top`` band sits above it).
     """
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)
@@ -33,21 +95,9 @@ def scroll_page(page: QWidget, max_width: int = 1080) -> QVBoxLayout:
     scroll.setFrameShape(QFrame.Shape.NoFrame)
     outer.addWidget(scroll)
 
-    viewport = QWidget()
+    viewport = _PageViewport(top=top)
     scroll.setWidget(viewport)
-    row = QHBoxLayout(viewport)
-    row.setContentsMargins(PAGE_MARGIN_X, PAGE_MARGIN_TOP, PAGE_MARGIN_X, PAGE_MARGIN_BOTTOM)
-    row.setSpacing(0)
-
-    column = QWidget(viewport)
-    column.setMaximumWidth(max_width)
-    row.addWidget(column, stretch=1)
-    row.addStretch(0)
-
-    layout = QVBoxLayout(column)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
-    return layout
+    return _centred_column(viewport, max_width)
 
 
 class PageHeader(QWidget):
@@ -87,6 +137,26 @@ def section_title(parent: QWidget, layout: QVBoxLayout, spacing_before: int = SE
     return label
 
 
+def clear_layout(layout) -> None:
+    """Remove every item from ``layout`` now.
+
+    Widgets are hidden and detached before ``deleteLater``: otherwise they stay on screen
+    (and in the layout's place) until the event loop deletes them, so a list refilled in
+    the same turn briefly shows old and new rows side by side.
+    """
+    while layout.count():
+        item = layout.takeAt(0)
+        if item is None:
+            continue
+        widget = item.widget()
+        if widget is not None:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+        elif item.layout() is not None:
+            clear_layout(item.layout())
+
+
 def divider(parent: QWidget | None = None) -> QFrame:
     line = QFrame(parent)
     line.setObjectName("Divider")
@@ -102,7 +172,7 @@ def card(
     frame.setObjectName("Card")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(*margins)
-    lay.setSpacing(10)
+    lay.setSpacing(12)
     return frame, lay
 
 
@@ -136,12 +206,15 @@ class ResponsiveGrid(QWidget):
         self._relayout(force=True)
 
     def columns_for(self, width: int) -> int:
+        """As many columns as fit, balanced: 4 cards become 2 × 2 rather than 3 + 1."""
         spacing = self._grid.horizontalSpacing()
         fit = max(1, (width + spacing) // (self._min_col + spacing))
-        limit = len(self._items) or 1
-        if self._max_cols:
-            limit = min(limit, self._max_cols)
-        return max(1, min(fit, limit))
+        count = len(self._items) or 1
+        limit = min(count, self._max_cols) if self._max_cols else count
+        fit = max(1, min(fit, limit))
+        rows = -(-count // fit)
+        # Fewest rows first; among those, the fewest empty cells.
+        return min(range(1, fit + 1), key=lambda c: (-(-count // c), -(-count // c) * c - count, -c)) if rows else fit
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

@@ -105,7 +105,9 @@ def test_long_term_memory_crud_deduplication_and_filtering(tmp_path: Path) -> No
 
     m1 = ltm.add_memory("Prefiro respostas técnicas diretas", category="preference", importance=5, tags=["estilo"])
     # Duplicate with accent/case variation should update existing rather than duplicate
-    m1_dup = ltm.add_memory("  prefiro respostas tecnicas diretas ", category="preference", importance=4, tags=["python"])
+    m1_dup = ltm.add_memory(
+        "  prefiro respostas tecnicas diretas ", category="preference", importance=4, tags=["python"]
+    )
     assert m1_dup.id == m1.id
     assert m1_dup.importance == 5
     assert set(m1_dup.tags) == {"estilo", "python"}
@@ -148,9 +150,7 @@ def test_explicit_memory_detection_ignores_normal_chat() -> None:
     assert res_pt_anote[0].startswith("estamos no ano de 2026")
 
     # English explicit requests
-    res_en = LongTermMemory.detect_explicit_memory_request(
-        "Please remember that my main GPU is an RTX 4070"
-    )
+    res_en = LongTermMemory.detect_explicit_memory_request("Please remember that my main GPU is an RTX 4070")
     assert res_en is not None
     assert "RTX 4070" in res_en[0]
 

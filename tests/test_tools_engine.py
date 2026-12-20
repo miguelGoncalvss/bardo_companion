@@ -184,9 +184,7 @@ def test_assistant_executes_structured_tool_call_and_synthesizes_reply(tmp_path:
                     "message": {
                         "role": "assistant",
                         "content": "",
-                        "tool_calls": [
-                            {"function": {"name": "get_system_info", "arguments": {}}}
-                        ],
+                        "tool_calls": [{"function": {"name": "get_system_info", "arguments": {}}}],
                     },
                     "done": True,
                 }

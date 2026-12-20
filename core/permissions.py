@@ -165,9 +165,7 @@ class PermissionManager:
     def remove_authorized_directory(self, directory: str) -> bool:
         target = str(Path(directory).expanduser().resolve()).lower()
         before = len(self._authorized_directories)
-        self._authorized_directories = [
-            p for p in self._authorized_directories if str(p).lower() != target
-        ]
+        self._authorized_directories = [p for p in self._authorized_directories if str(p).lower() != target]
         return len(self._authorized_directories) < before
 
     def set_allowed_applications(self, apps: dict[str, str]) -> None:

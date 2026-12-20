@@ -90,12 +90,16 @@ class Embedder:
         query_prefix, _ = _prefixes(self.model)
         return self._client.embed([query_prefix + text], self.model, keep_alive=self._keep_alive)[0]
 
-    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed_documents(self, texts: Sequence[str], on_batch=None) -> list[list[float]]:
+        """``on_batch(done, total)`` after each batch (progress for long documents)."""
         _, doc_prefix = _prefixes(self.model)
         vectors: list[list[float]] = []
-        for start in range(0, len(texts), self.BATCH_SIZE):
+        total = -(-len(texts) // self.BATCH_SIZE)
+        for number, start in enumerate(range(0, len(texts), self.BATCH_SIZE), start=1):
             batch = [doc_prefix + t for t in texts[start : start + self.BATCH_SIZE]]
             vectors.extend(self._embed_batch(batch))
+            if on_batch is not None:
+                on_batch(number, total)
         return vectors
 
     # A dropped connection (Ollama restarted, network hiccup) should not throw away a

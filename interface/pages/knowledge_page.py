@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from core.orchestrator import BardoOrchestrator
 from interface.components.icons import icon_size, make_icon
+from interface.components.index_queue import IndexQueue
 from interface.components.layout import PageHeader, ResponsiveGrid, card, divider, scroll_page, section_title
 from interface.components.metric_card import MetricCard
 from interface.styles.theme import PALETTE, set_tone
@@ -39,6 +40,8 @@ def _clear(layout: QVBoxLayout) -> None:
 
 class KnowledgePage(QWidget):
     """Local knowledge base: the files Bardo can consult (and cite) when answering."""
+
+    indexing_finished = Signal(object)  # IndexReport (the window notifies the user)
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +99,10 @@ class KnowledgePage(QWidget):
         folders_layout.addWidget(self._hint)
         layout.addWidget(folders_card)
 
+        # Every file of the run, with its state and the time left.
+        self._queue = IndexQueue(self._i18n, self)
+        layout.addWidget(self._queue)
+
         # Try a search
         self._search_title = section_title(self, layout)
         search_card, search_layout = card(self)
@@ -115,7 +122,7 @@ class KnowledgePage(QWidget):
         docs_card = QFrame(self)
         docs_card.setObjectName("Card")
         self._docs_layout = QVBoxLayout(docs_card)
-        self._docs_layout.setContentsMargins(18, 4, 18, 4)
+        self._docs_layout.setContentsMargins(20, 4, 20, 4)
         self._docs_layout.setSpacing(0)
         layout.addWidget(docs_card)
         layout.addStretch(1)
@@ -164,7 +171,9 @@ class KnowledgePage(QWidget):
             return
         self._worker = KnowledgeIndexWorker(self._orchestrator.index_knowledge, parent=self)
         self._worker.progress.connect(self._on_progress)
+        self._worker.file_event.connect(self._queue.handle)
         self._worker.completed.connect(self._on_index_done)
+        self._queue.start()
         self._worker.failed.connect(lambda message: self._show_status(message, "danger"))
         self._worker.finished.connect(self._on_worker_finished)
         self._progress.setRange(0, 0)
@@ -180,6 +189,8 @@ class KnowledgePage(QWidget):
 
     def _on_index_done(self, report: IndexReport) -> None:
         self._last_report = report
+        self._queue.finish(cancelled=report.cancelled)
+        self.indexing_finished.emit(report)
         key = "knowledge.cancelled" if report.cancelled else "knowledge.done"
         message = self._i18n.t(
             key, indexed=report.indexed, unchanged=report.unchanged, removed=report.removed, chunks=report.chunks
@@ -217,7 +228,7 @@ class KnowledgePage(QWidget):
         if not hits:
             empty = QLabel(self._i18n.t("knowledge.no_results"))
             empty.setObjectName("MutedText")
-            empty.setContentsMargins(0, 10, 0, 4)
+            empty.setContentsMargins(0, 12, 0, 4)
             self._results.addWidget(empty)
             return
         for index, hit in enumerate(hits):
@@ -225,8 +236,8 @@ class KnowledgePage(QWidget):
                 self._results.addWidget(divider())
             row = QWidget()
             row_layout = QVBoxLayout(row)
-            row_layout.setContentsMargins(0, 10, 0, 10)
-            row_layout.setSpacing(3)
+            row_layout.setContentsMargins(0, 12, 0, 12)
+            row_layout.setSpacing(4)
             title = QLabel(f"{hit.title}  ·  {hit.score:.2f}")
             title.setObjectName("ToolName")
             snippet = QLabel(" ".join(hit.text.split())[:280] + ("…" if len(hit.text) > 280 else ""))
@@ -291,7 +302,7 @@ class KnowledgePage(QWidget):
                 self._docs_layout.addWidget(divider())
             row = QWidget()
             row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 9, 0, 9)
+            row_layout.setContentsMargins(0, 8, 0, 8)
             name = QLabel(title)
             name.setObjectName("ActivityText")
             name.setToolTip(path)

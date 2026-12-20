@@ -9,9 +9,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -27,7 +25,9 @@ from interface.components.layout import (
     section_title,
 )
 from interface.components.metric_card import MetricCard
-from interface.styles.theme import PALETTE, scale_css, set_tone
+from interface.components.stars import StarRating
+from interface.styles.theme import PALETTE, px, set_tone
+from interface.undo import pending_deletes
 from memory.long_term import MemoryCategory, MemoryItem
 
 
@@ -36,20 +36,19 @@ class MemoryPage(QWidget):
 
     CATEGORIES: tuple[MemoryCategory, ...] = ("explicit", "preference", "fact", "context")
 
-    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None, embedded: bool = False) -> None:
+        """``embedded``: the "Todas" tab of the Memória page (which shows the title)."""
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
 
-        layout = scroll_page(self)
+        layout = scroll_page(self, max_width=px(860) if embedded else 1040, top=12 if embedded else 32)
 
         # Header
         self._header = PageHeader(self)
         self._title = self._header.title
         self._subtitle = self._header.subtitle
-        self._badge = QLabel(self._header)
-        self._badge.setObjectName("Badge")
-        self._header.add_trailing(self._badge)
+        self._header.setVisible(not embedded)
         layout.addWidget(self._header)
 
         # Summary cards
@@ -80,17 +79,14 @@ class MemoryPage(QWidget):
         self._add_cat_combo = QComboBox(add_card)
         self._add_cat_combo.setMinimumWidth(140)
         controls_row.addWidget(self._add_cat_combo)
-        controls_row.addSpacing(10)
+        controls_row.addSpacing(12)
 
         self._imp_label = QLabel(add_card)
         self._imp_label.setObjectName("FieldLabel")
         controls_row.addWidget(self._imp_label)
-        self._imp_spin = QSpinBox(add_card)
-        self._imp_spin.setRange(1, 5)
-        self._imp_spin.setValue(4)
-        self._imp_spin.setFixedWidth(68)
+        self._imp_spin = StarRating(4, parent=add_card)
         controls_row.addWidget(self._imp_spin)
-        controls_row.addSpacing(10)
+        controls_row.addSpacing(12)
 
         controls_row.addStretch(1)
 
@@ -146,7 +142,7 @@ class MemoryPage(QWidget):
         self._list_container = QFrame(self)
         self._list_container.setObjectName("Card")
         self._list_layout = QVBoxLayout(self._list_container)
-        self._list_layout.setContentsMargins(18, 4, 10, 4)
+        self._list_layout.setContentsMargins(20, 4, 12, 4)
         self._list_layout.setSpacing(0)
         layout.addWidget(self._list_container)
 
@@ -155,6 +151,7 @@ class MemoryPage(QWidget):
         self._populate_category_combos()
         self.retranslate()
         self.refresh_memories()
+        pending_deletes().changed.connect(self.refresh_memories)
 
     def _populate_category_combos(self) -> None:
         prev_add = self._add_cat_combo.currentData() or "explicit"
@@ -204,18 +201,16 @@ class MemoryPage(QWidget):
         self.refresh_memories()
 
     def _on_delete_memory(self, memory_id: str) -> None:
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("memory.confirm_delete_title"),
-            self._i18n.t("memory.confirm_delete_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        self._orchestrator.delete_memory_item(memory_id)
+        """Gone at once, with "Desfazer" for a few seconds (no "Tem certeza?")."""
         self._feedback_label.setVisible(False)
-        self.refresh_memories()
+        pending_deletes().schedule(
+            f"memory:{memory_id}",
+            self._i18n.t("undo.memory_deleted"),
+            lambda: self._delete_now(memory_id),
+        )
+
+    def _delete_now(self, memory_id: str) -> None:
+        self._orchestrator.delete_memory_item(memory_id)
 
     def refresh_memories(self) -> None:
         """Reload statistics and filtered memory cards from SQLite."""
@@ -239,10 +234,13 @@ class MemoryPage(QWidget):
 
         selected_cat: MemoryCategory | None = self._filter_cat_combo.currentData()
         query = self._search_input.text().strip()
-        items = self._orchestrator.long_term.list_memories(
-            category=selected_cat,
-            search_query=query or None,
-        )
+        hidden = pending_deletes().pending_with_prefix("memory:")
+        items = [
+            item
+            for item in self._orchestrator.long_term.list_memories(category=selected_cat, search_query=query or None)
+            if item.id not in hidden
+        ]
+        total_memories -= len(hidden)
         self._render_memory_cards(items, total_memories=total_memories)
 
     def _render_memory_cards(self, items: list[MemoryItem], total_memories: int) -> None:
@@ -256,8 +254,8 @@ class MemoryPage(QWidget):
         if not items:
             empty = QWidget(self._list_container)
             e_layout = QVBoxLayout(empty)
-            e_layout.setContentsMargins(0, 22, 0, 22)
-            e_layout.setSpacing(6)
+            e_layout.setContentsMargins(0, 24, 0, 24)
+            e_layout.setSpacing(8)
             if total_memories == 0:
                 title = QLabel(self._i18n.t("memory.empty_title"), empty)
                 title.setObjectName("EmptyTitle")
@@ -281,21 +279,21 @@ class MemoryPage(QWidget):
     def _build_memory_card(self, item: MemoryItem) -> QWidget:
         row_widget = QWidget(self._list_container)
         row = QHBoxLayout(row_widget)
-        row.setContentsMargins(0, 14, 0, 14)
-        row.setSpacing(14)
+        row.setContentsMargins(0, 16, 0, 16)
+        row.setSpacing(16)
 
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(8)
 
         content_lbl = QLabel(item.content, row_widget)
         content_lbl.setWordWrap(True)
         content_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         content_lbl.setObjectName("ActivityText")
-        content_lbl.setStyleSheet(scale_css("font-size: 13.5px;"))
+        content_lbl.setObjectName("MemoryText")
         left.addWidget(content_lbl)
 
         meta = QHBoxLayout()
-        meta.setSpacing(10)
+        meta.setSpacing(12)
 
         cat_pill = QLabel(self._i18n.t(f"memory.category.{item.category}"), row_widget)
         cat_pill.setObjectName("Pill")
@@ -347,7 +345,6 @@ class MemoryPage(QWidget):
     def retranslate(self) -> None:
         self._title.setText(self._i18n.t("memory.title"))
         self._subtitle.setText(self._i18n.t("memory.subtitle"))
-        self._badge.setText(self._i18n.t("memory.badge"))
 
         self._lt_card.set_title(self._i18n.t("memory.stat.long_term"))
         self._st_card.set_title(self._i18n.t("memory.stat.short_term"))
@@ -360,6 +357,7 @@ class MemoryPage(QWidget):
         self._tags_input.setPlaceholderText(self._i18n.t("memory.tags_placeholder"))
         self._cat_label.setText(self._i18n.t("memory.category.label"))
         self._imp_label.setText(self._i18n.t("memory.importance.label"))
+        self._imp_spin.set_tooltips(self._i18n.t("memory.importance.star"))
         self._add_btn.setText(self._i18n.t("memory.add_button"))
 
         self._search_input.setPlaceholderText(self._i18n.t("memory.search_placeholder"))

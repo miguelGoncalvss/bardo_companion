@@ -88,8 +88,14 @@ def test_chat_reports_mascot_moods_in_order(tmp_path: Path) -> None:
     import time
 
     app = _get_qapp()
-    pieces = [("thinking", "Hmm, "), ("content", "Veja: "), ("content", "```py\n"),
-              ("content", "print(1)\n"), ("content", "```"), ("content", " pronto.")]
+    pieces = [
+        ("thinking", "Hmm, "),
+        ("content", "Veja: "),
+        ("content", "```py\n"),
+        ("content", "print(1)\n"),
+        ("content", "```"),
+        ("content", " pronto."),
+    ]
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/chat":
@@ -133,7 +139,9 @@ def test_quick_window_streams_the_answer_and_skips_notification(tmp_path: Path) 
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/chat":
-            lines = [json.dumps({"message": {"role": "assistant", "content": t}, "done": False}) for t in ["8 + 8 ", "= 16"]]
+            lines = [
+                json.dumps({"message": {"role": "assistant", "content": t}, "done": False}) for t in ["8 + 8 ", "= 16"]
+            ]
             lines.append(json.dumps({"message": {"role": "assistant", "content": ""}, "done": True}))
             return httpx.Response(200, content=("\n".join(lines) + "\n").encode())
         raise httpx.ConnectError("offline", request=request)

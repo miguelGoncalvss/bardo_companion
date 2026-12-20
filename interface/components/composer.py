@@ -76,7 +76,7 @@ class Composer(QFrame):
         self.setObjectName("Composer")
         self._attachments: list[str] = []
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 8, 8, 8)
+        outer.setContentsMargins(16, 8, 8, 8)
         outer.setSpacing(4)
 
         # Images waiting to be sent with the next message.
@@ -116,7 +116,7 @@ class Composer(QFrame):
         bar.addWidget(self.attach_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         self.extra_left = QHBoxLayout()
-        self.extra_left.setSpacing(6)
+        self.extra_left.setSpacing(8)
         bar.addLayout(self.extra_left)
         bar.addStretch(1)
 

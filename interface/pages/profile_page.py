@@ -6,32 +6,74 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core.orchestrator import BardoOrchestrator
-from interface.components.icons import icon_pixmap, icon_size, make_icon
-from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
+from interface.components.icons import icon_size, make_icon, set_label_icon
+from interface.components.layout import PageHeader, card, clear_layout, divider, scroll_page
 from interface.styles.theme import PALETTE, px, set_tone
+from interface.undo import pending_deletes
 from memory.organizer import PROFILE_GROUPS, Conflict
 
 _GROUP_ICONS = {"personal": "home", "work": "tools", "health": "shield", "preferences": "think", "other": "memory"}
 
 
-def _clear(layout: QVBoxLayout) -> None:
-    while layout.count():
-        item = layout.takeAt(0)
-        widget = item.widget() if item is not None else None
-        if widget is not None:
-            widget.hide()
-            widget.deleteLater()
+def conflict_card(i18n, conflict: Conflict, on_keep, on_both_true) -> QFrame:
+    """ "These memories don't match. Which one holds?" with a button per memory."""
+    t = i18n.t
+    frame = QFrame()
+    frame.setObjectName("AlertBanner")
+    frame.setProperty("severity", "warning")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(16, 12, 16, 12)
+    layout.setSpacing(8)
+    title_row = QHBoxLayout()
+    icon = QLabel()
+    set_label_icon(icon, "alert", "warning_text", 18)
+    title_row.addWidget(icon)
+    title = QLabel(t("profile.conflict_title"))
+    title.setObjectName("AlertTitle")
+    title.setProperty("severity", "warning")
+    title_row.addWidget(title, stretch=1)
+    layout.addLayout(title_row)
+    for memory in conflict.memories:
+        option = QHBoxLayout()
+        when = memory.updated_at.astimezone().strftime("%d/%m/%Y")
+        text = QLabel(f"“{memory.content}”  ·  {when}")
+        text.setObjectName("AlertBody")
+        text.setWordWrap(True)
+        option.addWidget(text, stretch=1)
+        keep = QPushButton(t("profile.keep_this"))
+        keep.setObjectName("SecondaryButton")
+        keep.setCursor(Qt.CursorShape.PointingHandCursor)
+        keep.clicked.connect(lambda _c=False, c=conflict, mid=memory.id: on_keep(c, mid))
+        option.addWidget(keep)
+        layout.addLayout(option)
+    both = QPushButton(t("profile.both_true"))
+    both.setObjectName("GhostButton")
+    both.setCursor(Qt.CursorShape.PointingHandCursor)
+    both.clicked.connect(lambda _c=False, c=conflict: on_both_true(c))
+    layout.addWidget(both, alignment=Qt.AlignmentFlag.AlignLeft)
+    return frame
 
 
 class ProfilePage(QWidget):
     memory_changed = Signal()
 
-    def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        orchestrator: BardoOrchestrator,
+        parent: QWidget | None = None,
+        embedded: bool = False,
+        show_conflicts: bool = True,
+    ) -> None:
+        """``embedded``: a tab of the Memória page (its title comes from there);
+        ``show_conflicts``: off when the Sugestões tab handles them."""
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
-        layout = scroll_page(self, max_width=px(860))
+        self._embedded = embedded
+        self._show_conflicts = show_conflicts
+        layout = scroll_page(self, max_width=px(860), top=12 if embedded else 32)
         self._header = PageHeader(self)
+        self._header.title.setVisible(not embedded)
         self._organize_btn = QPushButton(self._header)
         self._organize_btn.setObjectName("SecondaryButton")
         self._organize_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -47,13 +89,14 @@ class ProfilePage(QWidget):
         layout.addWidget(self._feedback)
 
         self._conflicts = QVBoxLayout()
-        self._conflicts.setSpacing(10)
+        self._conflicts.setSpacing(12)
         layout.addLayout(self._conflicts)
         self._groups = QVBoxLayout()
         self._groups.setSpacing(0)
         layout.addLayout(self._groups)
         layout.addStretch(1)
         self.retranslate()
+        pending_deletes().changed.connect(self.refresh)
 
     # ----- actions -----------------------------------------------------------------
 
@@ -74,9 +117,13 @@ class ProfilePage(QWidget):
         self.refresh()
 
     def _delete(self, memory_id: str) -> None:
-        self._orchestrator.delete_memory_item(memory_id)
-        self.memory_changed.emit()
-        self.refresh()
+        """Gone at once, with "Desfazer" for a few seconds."""
+
+        def commit() -> None:
+            self._orchestrator.delete_memory_item(memory_id)
+            self.memory_changed.emit()
+
+        pending_deletes().schedule(f"memory:{memory_id}", self._i18n.t("undo.memory_deleted"), commit)
 
     def _message(self, text: str, tone: str) -> None:
         self._feedback.setText(text)
@@ -87,12 +134,17 @@ class ProfilePage(QWidget):
 
     def refresh(self) -> None:
         t = self._i18n.t
-        _clear(self._conflicts)
-        for conflict in self._orchestrator.memory_conflicts():
-            self._conflicts.addWidget(self._conflict_card(conflict))
+        clear_layout(self._conflicts)
+        if self._show_conflicts:
+            for conflict in self._orchestrator.memory_conflicts():
+                self._conflicts.addWidget(conflict_card(self._i18n, conflict, self._keep, self._both_true))
 
-        _clear(self._groups)
-        groups = self._orchestrator.memory_profile()
+        clear_layout(self._groups)
+        hidden = pending_deletes().pending_with_prefix("memory:")
+        groups = {
+            group: [m for m in items if m.id not in hidden]
+            for group, items in self._orchestrator.memory_profile().items()
+        }
         if not any(groups.values()):
             empty, empty_layout = card(self)
             text = QLabel(t("profile.empty"))
@@ -105,16 +157,22 @@ class ProfilePage(QWidget):
             items = groups.get(group, [])
             if not items:
                 continue
+            # The group's icon sits once, by its title (not repeated on every row).
             title_host = QWidget()
-            title_layout = QVBoxLayout(title_host)
-            title_layout.setContentsMargins(0, 0, 0, 0)
-            section = section_title(title_host, title_layout)
-            section.setText(f"{t(f'profile.group.{group}')}  ·  {len(items)}")
+            title_row = QHBoxLayout(title_host)
+            title_row.setContentsMargins(4, 24, 0, 8)
+            title_row.setSpacing(8)
+            group_icon = QLabel()
+            set_label_icon(group_icon, _GROUP_ICONS[group], "accent_text", 16)
+            title_row.addWidget(group_icon)
+            section = QLabel(f"{t(f'profile.group.{group}')}  ·  {len(items)}")
+            section.setObjectName("SectionTitle")
+            title_row.addWidget(section, stretch=1)
             self._groups.addWidget(title_host)
             group_card = QFrame()
             group_card.setObjectName("Card")
             rows = QVBoxLayout(group_card)
-            rows.setContentsMargins(18, 4, 10, 4)
+            rows.setContentsMargins(20, 4, 12, 4)
             rows.setSpacing(0)
             for index, memory in enumerate(items):
                 if index:
@@ -125,16 +183,13 @@ class ProfilePage(QWidget):
     def _memory_row(self, memory, group: str) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 9, 0, 9)
+        layout.setContentsMargins(0, 8, 0, 8)
         layout.setSpacing(12)
-        icon = QLabel()
-        icon.setPixmap(icon_pixmap(_GROUP_ICONS[group], PALETTE["accent_text"], 16))
-        layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
         text = QLabel(memory.content)
         text.setObjectName("BodyText")
         text.setWordWrap(True)
         text.setToolTip(self._i18n.t("profile.saved_on", date=memory.created_at.astimezone().strftime("%d/%m/%Y")))
-        layout.addWidget(text, stretch=1)
+        layout.addWidget(text, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
         remove = QPushButton()
         remove.setObjectName("IconButton")
         remove.setProperty("danger", True)
@@ -144,49 +199,12 @@ class ProfilePage(QWidget):
         remove.setFixedSize(px(28), px(28))
         remove.setToolTip(self._i18n.t("profile.forget"))
         remove.clicked.connect(lambda _c=False, mid=memory.id: self._delete(mid))
-        layout.addWidget(remove, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(remove, alignment=Qt.AlignmentFlag.AlignVCenter)
         return row
-
-    def _conflict_card(self, conflict: Conflict) -> QFrame:
-        t = self._i18n.t
-        frame = QFrame()
-        frame.setObjectName("AlertBanner")
-        frame.setProperty("severity", "warning")
-        layout = QVBoxLayout(frame)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(8)
-        title_row = QHBoxLayout()
-        icon = QLabel()
-        icon.setPixmap(icon_pixmap("alert", PALETTE["warning_text"], 18))
-        title_row.addWidget(icon)
-        title = QLabel(t("profile.conflict_title"))
-        title.setObjectName("AlertTitle")
-        title.setProperty("severity", "warning")
-        title_row.addWidget(title, stretch=1)
-        layout.addLayout(title_row)
-        for memory in conflict.memories:
-            option = QHBoxLayout()
-            when = memory.updated_at.astimezone().strftime("%d/%m/%Y")
-            text = QLabel(f"“{memory.content}”  ·  {when}")
-            text.setObjectName("AlertBody")
-            text.setWordWrap(True)
-            option.addWidget(text, stretch=1)
-            keep = QPushButton(t("profile.keep_this"))
-            keep.setObjectName("SecondaryButton")
-            keep.setCursor(Qt.CursorShape.PointingHandCursor)
-            keep.clicked.connect(lambda _c=False, c=conflict, mid=memory.id: self._keep(c, mid))
-            option.addWidget(keep)
-            layout.addLayout(option)
-        both = QPushButton(t("profile.both_true"))
-        both.setObjectName("GhostButton")
-        both.setCursor(Qt.CursorShape.PointingHandCursor)
-        both.clicked.connect(lambda _c=False, c=conflict: self._both_true(c))
-        layout.addWidget(both, alignment=Qt.AlignmentFlag.AlignLeft)
-        return frame
 
     def retranslate(self) -> None:
         t = self._i18n.t
         self._header.title.setText(t("profile.title"))
-        self._header.subtitle.setText(t("profile.subtitle"))
+        self._header.subtitle.setText(t("profile.subtitle_tab" if self._embedded else "profile.subtitle"))
         self._organize_btn.setText(f" {t('profile.organize')}")
         self.refresh()

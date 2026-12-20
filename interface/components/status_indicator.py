@@ -11,22 +11,15 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from core.states import BardoState
 from interface.components.mascot import MascotWidget
-from interface.styles.theme import PALETTE, STATE_COLORS, scale_css
+from interface.styles.theme import STATE_COLORS
 from localization.i18n import TranslationManager
-
-_STATE_COLORS: dict[BardoState, str] = {
-    BardoState.IDLE: STATE_COLORS["idle"],
-    BardoState.THINKING: STATE_COLORS["thinking"],
-    BardoState.EXECUTING: STATE_COLORS["executing"],
-    BardoState.SUCCESS: STATE_COLORS["success"],
-    BardoState.ERROR: STATE_COLORS["error"],
-}
 
 _BUSY_STATES = (BardoState.THINKING, BardoState.EXECUTING)
 
 
 def state_color(state: BardoState) -> str:
-    return _STATE_COLORS.get(state, STATE_COLORS["idle"])
+    """The state's colour in the current theme (read at call time: themes can change)."""
+    return STATE_COLORS.get(state.value, STATE_COLORS["idle"])
 
 
 class StatusOrb(QWidget):
@@ -120,7 +113,7 @@ class StatusIndicator(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
 
         # The animated mascot replaces the old orb; it reacts to every state.
         self._orb = MascotWidget(height=orb_size, parent=self)
@@ -128,13 +121,14 @@ class StatusIndicator(QWidget):
 
         text_box = QVBoxLayout()
         text_box.setContentsMargins(0, 0, 0, 0)
-        text_box.setSpacing(1)
+        text_box.setSpacing(0)
 
         self._title_label = QLabel(self)
+        self._title_label.setObjectName("StatusTitle")
         text_box.addWidget(self._title_label)
 
         self._desc_label = QLabel(self)
-        self._desc_label.setStyleSheet(scale_css(f"font-size: 11.5px; color: {PALETTE['text_muted']};"))
+        self._desc_label.setObjectName("StatusDesc")
         self._desc_label.setVisible(show_description)
         text_box.addWidget(self._desc_label)
 
@@ -157,9 +151,6 @@ class StatusIndicator(QWidget):
         self._state = state
         if self._mood is None:
             self._orb.set_state(state)
-        self._title_label.setStyleSheet(
-            scale_css(f"font-size: 12.5px; font-weight: 600; color: {PALETTE['text_primary']};")
-        )
         self._restart_sleep_timer()
         self.retranslate()
 

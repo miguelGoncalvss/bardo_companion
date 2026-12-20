@@ -13,15 +13,16 @@ import threading
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -51,12 +52,14 @@ from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
 from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
-from interface.components.icons import icon_pixmap, icon_size, make_icon
-from interface.components.layout import divider
+from interface.components.icons import icon_size, make_icon, set_label_icon
+from interface.components.layout import band, divider
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.export_pdf import markdown_to_pdf
-from interface.styles.theme import PALETTE, px, repolish, scale_css, set_tone
+from interface.motion import slide_in
+from interface.styles.theme import PALETTE, px, repolish, set_tone
+from interface.undo import pending_deletes
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
 from memory.long_term import MemoryCategory
@@ -83,7 +86,7 @@ class ChatPage(QWidget):
     reply_failed = Signal(str)  # error message
 
     # Maximum width of the message column (comfortable line length on wide windows).
-    READING_WIDTH = 820
+    READING_WIDTH = 760
 
     def _centered(self, widget: QWidget) -> QHBoxLayout:
         """Row that lets ``widget`` grow up to the reading width, centred."""
@@ -95,9 +98,6 @@ class ChatPage(QWidget):
         row.addWidget(widget, stretch=100)
         row.addStretch(1)
         return row
-
-    # Below this page width the conversation list hides unless the user opens it.
-    HISTORY_AUTO_HIDE_BELOW = 760
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -112,6 +112,8 @@ class ChatPage(QWidget):
         self._mood: tuple[str | None, str] = (None, "")
         self._history_forced: bool | None = None  # user's explicit show/hide, if any
         self._history_auto_visible = True
+        self._band: str | None = None
+        self._drawer = False  # compact band: the history floats over the chat
 
         self._idle_reset_timer = QTimer(self)
         self._idle_reset_timer.setSingleShot(True)
@@ -136,11 +138,19 @@ class ChatPage(QWidget):
         self._history_panel.export_requested.connect(self._export_conversation)
         self._history_panel.delete_one_requested.connect(self._delete_conversation_by_id)
         root_layout.addWidget(self._history_panel)
+        self._root_layout = root_layout
+        # Behind the history drawer: dims the chat; a click closes the drawer.
+        self._scrim = QPushButton(self)
+        self._scrim.setObjectName("Scrim")
+        self._scrim.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._scrim.clicked.connect(self._close_drawer)
+        self._scrim.hide()
 
         chat_col = QVBoxLayout()
-        chat_col.setContentsMargins(28, 18, 28, 20)
-        chat_col.setSpacing(10)
-        chat_col.addLayout(self._build_header())
+        self._chat_col = chat_col
+        chat_col.setContentsMargins(28, 20, 28, 20)
+        chat_col.setSpacing(12)
+        chat_col.addWidget(self._build_header())
         chat_col.addWidget(divider(self))
         chat_col.addWidget(self._build_error_banner())
 
@@ -163,8 +173,8 @@ class ChatPage(QWidget):
         outer_row.addWidget(self._messages_container, stretch=100)
         outer_row.addStretch(1)
         self._messages_layout = QVBoxLayout(self._messages_container)
-        self._messages_layout.setContentsMargins(0, 8, 14, 8)
-        self._messages_layout.setSpacing(6)
+        self._messages_layout.setContentsMargins(0, 8, 16, 8)
+        self._messages_layout.setSpacing(8)
         self._messages_layout.addStretch(1)
         self._scroll_area.setWidget(self._messages_outer)
         chat_col.addWidget(self._scroll_area, stretch=1)
@@ -185,10 +195,10 @@ class ChatPage(QWidget):
         self._suggestion_bar = QFrame(self)
         self._suggestion_bar.setObjectName("SuggestionBar")
         suggestion_layout = QHBoxLayout(self._suggestion_bar)
-        suggestion_layout.setContentsMargins(14, 8, 8, 8)
+        suggestion_layout.setContentsMargins(16, 8, 8, 8)
         suggestion_layout.setSpacing(8)
         suggestion_icon = QLabel(self._suggestion_bar)
-        suggestion_icon.setPixmap(icon_pixmap("memory", PALETTE["accent_text"], 16))
+        set_label_icon(suggestion_icon, "memory", "accent_text", 16)
         suggestion_layout.addWidget(suggestion_icon)
         self._suggestion_text = QLabel(self._suggestion_bar)
         self._suggestion_text.setObjectName("BodyText")
@@ -226,9 +236,8 @@ class ChatPage(QWidget):
         self._think_btn = self._composer.think_button
 
         self._composer_hint = QLabel(self)
-        self._composer_hint.setObjectName("MutedText")
+        self._composer_hint.setObjectName("ComposerHint")
         self._composer_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._composer_hint.setStyleSheet(scale_css("font-size: 11px;"))
         chat_col.addWidget(self._composer_hint)
 
         root_layout.addLayout(chat_col, stretch=1)
@@ -236,53 +245,127 @@ class ChatPage(QWidget):
         self.retranslate()
         self._refresh_history_list()
         self._render_active_conversation()
+        pending_deletes().changed.connect(self._on_pending_changed)
 
     # ----- layout pieces ---------------------------------------------------------
 
-    def _build_header(self) -> QHBoxLayout:
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        self._history_toggle = QPushButton(self)
+    def _build_header(self) -> QWidget:
+        """History toggle, conversation title, model, context meter and the "⋯" menu.
+
+        When the column is narrow the context meter goes first, then the model; the
+        title is elided, never cut (``_fit_header``).
+        """
+        self._header_bar = QWidget(self)
+        self._header_bar.installEventFilter(self)  # refit whenever its width changes
+        bar = QHBoxLayout(self._header_bar)
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(8)
+        self._header_layout = bar
+        self._history_toggle = QPushButton(self._header_bar)
         self._history_toggle.setObjectName("IconButton")
         self._history_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._history_toggle.setFixedSize(px(30), px(30))
+        self._history_toggle.setFixedSize(px(32), px(32))
         self._history_toggle.setIcon(make_icon("sidebar", PALETTE["text_secondary"], 17))
         self._history_toggle.setIconSize(icon_size(17))
         self._history_toggle.clicked.connect(self._toggle_history)
         bar.addWidget(self._history_toggle)
 
-        self._title_label = QLabel(self)
-        self._title_label.setObjectName("SectionTitle")
-        self._title_label.setStyleSheet(scale_css("font-size: 15px; padding-top: 0px;"))
-        bar.addWidget(self._title_label)
-        self._model_badge = QLabel(self)
+        # The title is the conversation's own; a click renames it.
+        self._title_label = QPushButton(self._header_bar)
+        self._title_label.setObjectName("ChatTitleButton")
+        self._title_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._title_label.clicked.connect(self._rename_active_conversation)
+        self._title_full = ""
+        bar.addWidget(self._title_label, stretch=1)
+        self._model_badge = QLabel(self._header_bar)
         self._model_badge.setObjectName("Badge")
         bar.addWidget(self._model_badge)
-        self._context_meter = ContextMeter(self._i18n, self)
+        self._context_meter = ContextMeter(self._i18n, self._header_bar)
         bar.addWidget(self._context_meter)
-        bar.addStretch(1)
 
-        self._auto_scroll_check = QCheckBox(self)
-        self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
-        bar.addWidget(self._auto_scroll_check)
-        bar.addSpacing(6)
-        self._clear_btn = QPushButton(self)
-        self._clear_btn.setObjectName("GhostButton")
-        self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setIcon(make_icon("erase", PALETTE["text_secondary"], 16))
-        self._clear_btn.setIconSize(icon_size(16))
-        self._clear_btn.clicked.connect(self._clear_current_conversation)
-        bar.addWidget(self._clear_btn)
-        return bar
+        self._more_btn = QPushButton(self._header_bar)
+        self._more_btn.setObjectName("IconButton")
+        self._more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._more_btn.setFixedSize(px(32), px(32))
+        self._more_btn.setIcon(make_icon("more", PALETTE["text_secondary"], 18))
+        self._more_btn.setIconSize(icon_size(18))
+        self._more_menu = QMenu(self._more_btn)
+        self._auto_scroll_action = self._more_menu.addAction("")
+        self._auto_scroll_action.setCheckable(True)
+        self._auto_scroll_action.setChecked(self._orchestrator.settings.auto_scroll)
+        self._auto_scroll_action.toggled.connect(self._on_auto_scroll_toggled)
+        self._more_menu.addSeparator()
+        self._export_md_action = self._more_menu.addAction("", lambda: self._export_active("md"))
+        self._export_pdf_action = self._more_menu.addAction("", lambda: self._export_active("pdf"))
+        self._more_menu.addSeparator()
+        self._clear_action = self._more_menu.addAction("", self._clear_current_conversation)
+        self._delete_action = self._more_menu.addAction("", self._delete_active_conversation)
+        self._more_btn.clicked.connect(self._show_more_menu)
+        bar.addWidget(self._more_btn)
+        return self._header_bar
+
+    def _show_more_menu(self) -> None:
+        has_messages = bool(self._orchestrator.context.active_conversation.messages)
+        for action in (self._export_md_action, self._export_pdf_action, self._clear_action, self._delete_action):
+            action.setEnabled(has_messages and not self._is_generating())
+        self._more_menu.popup(self._more_btn.mapToGlobal(self._more_btn.rect().bottomRight()) - QPoint(220, 0))
+
+    def _on_auto_scroll_toggled(self, checked: bool) -> None:
+        if checked != self._orchestrator.settings.auto_scroll:
+            self._orchestrator.update_settings(auto_scroll=checked)
+
+    def _export_active(self, fmt: str) -> None:
+        self._export_conversation(self._orchestrator.context.active_conversation.id, fmt)
+
+    def _rename_active_conversation(self) -> None:
+        conv = self._orchestrator.context.active_conversation
+        if conv.messages and not self._is_generating():
+            self._rename_conversation(conv.id)
+            self._refresh_header_title()
+
+    def _refresh_header_title(self) -> None:
+        conv = self._orchestrator.context.active_conversation
+        has_title = bool(conv.messages and conv.title)
+        self._title_full = conv.title if has_title else self._i18n.t("chat.title")
+        self._title_label.setToolTip(self._i18n.t("chat.rename_hint") if has_title else "")
+        self._fit_header()
+
+    # Width the title keeps before the model and the meter are dropped.
+    HEADER_MIN_TITLE = 120
+
+    def _fit_header(self) -> None:
+        """Drop the context meter, then the model, before anything is cut; elide the title."""
+        bar = self._header_bar
+        if not bar.isVisible():  # not laid out yet: nothing to measure, so drop nothing
+            self._context_meter.set_fits(True)
+            self._model_badge.setVisible(bool(self._model_badge.text()))
+            self._title_label.setText(self._title_full)
+            return
+        spacing = self._header_layout.spacing()
+        fixed = self._history_toggle.width() + self._more_btn.width() + spacing * 4
+        badge_w = self._model_badge.sizeHint().width() if self._model_badge.text() else 0
+        meter_w = self._context_meter.sizeHint().width() if self._context_meter.has_usage else 0
+        metrics = self._title_label.fontMetrics()
+        title_need = min(metrics.horizontalAdvance(self._title_full) + 24, self.HEADER_MIN_TITLE)
+        room = bar.width() - fixed - title_need
+        show_meter = meter_w > 0 and room - badge_w - meter_w >= 0
+        show_badge = badge_w > 0 and room - badge_w - (meter_w if show_meter else 0) >= 0
+        self._context_meter.set_fits(show_meter)
+        self._model_badge.setVisible(show_badge)
+        title_room = bar.width() - fixed - (badge_w if show_badge else 0) - (meter_w if show_meter else 0) - 24
+        self._title_label.setText(
+            metrics.elidedText(self._title_full, Qt.TextElideMode.ElideRight, max(40, title_room))
+        )
 
     def _build_error_banner(self) -> QFrame:
         self._error_banner = QFrame(self)
         self._error_banner.setObjectName("AlertBanner")
         layout = QHBoxLayout(self._error_banner)
-        layout.setContentsMargins(14, 10, 10, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 12, 12, 12)
+        layout.setSpacing(12)
         icon = QLabel(self._error_banner)
-        icon.setPixmap(icon_pixmap("alert", PALETTE["danger_text"], 18))
+        set_label_icon(icon, "alert", "danger_text", 18)
         layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
         self._error_label = QLabel(self._error_banner)
         self._error_label.setObjectName("AlertBody")
@@ -298,13 +381,44 @@ class ChatPage(QWidget):
 
     # ----- responsive history panel ------------------------------------------
 
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "_header_bar", None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._fit_header()
+        return super().eventFilter(watched, event)
+
     def resizeEvent(self, event) -> None:
+        """Wide: history beside the chat · medium: closed, opens beside · compact: a drawer."""
         super().resizeEvent(event)
-        auto_visible = self.width() >= self.HISTORY_AUTO_HIDE_BELOW
-        if auto_visible != self._history_auto_visible:
-            # Crossing the breakpoint resets any manual choice.
-            self._history_auto_visible = auto_visible
+        current = band(self.window().width() if self.window() is not self else self.width())
+        if current != self._band:
+            # Crossing a breakpoint resets any manual choice.
+            self._band = current
             self._history_forced = None
+            self._history_auto_visible = current == "wide"
+            self._set_drawer(current == "compact")
+            side = 16 if current == "compact" else 32
+            self._chat_col.setContentsMargins(side, 20, side, 20)
+        self._apply_history_visibility()
+
+    def _set_drawer(self, drawer: bool) -> None:
+        if drawer == self._drawer:
+            return
+        self._drawer = drawer
+        panel = self._history_panel
+        if drawer:
+            self._root_layout.removeWidget(panel)
+            shadow = QGraphicsDropShadowEffect(panel)
+            shadow.setBlurRadius(32)
+            shadow.setOffset(4, 0)
+            shadow.setColor(QColor(0, 0, 0, 110))
+            panel.setGraphicsEffect(shadow)
+        else:
+            panel.setGraphicsEffect(None)  # type: ignore[arg-type]
+            self._root_layout.insertWidget(0, panel)
+            self._scrim.hide()
+
+    def _close_drawer(self) -> None:
+        self._history_forced = False
         self._apply_history_visibility()
 
     def _toggle_history(self) -> None:
@@ -313,7 +427,16 @@ class ChatPage(QWidget):
 
     def _apply_history_visibility(self) -> None:
         visible = self._history_forced if self._history_forced is not None else self._history_auto_visible
-        self._history_panel.setVisible(visible)
+        panel = self._history_panel
+        if self._drawer:
+            self._scrim.setVisible(visible)
+            if visible:
+                self._scrim.setGeometry(self.rect())
+                panel.setGeometry(0, 0, panel.WIDTH, self.height())
+                self._scrim.raise_()
+                panel.raise_()
+                slide_in(panel, panel.WIDTH)
+        panel.setVisible(visible)
 
     # ----- "Pensar" (reasoning) toggle -----------------------------------------
 
@@ -441,16 +564,22 @@ class ChatPage(QWidget):
             importance=4,
             source="assistant_note",
         )
+        self._orchestrator.drop_memory_suggestion(content)
         self._show_notice(self._i18n.t("chat.memory_saved_notice", text=content[:65]), "success")
         self.memory_updated.emit()
-        self._hide_suggestion()
+        self._hide_suggestion(answered=True)
 
     def _dismiss_suggestion(self) -> None:
         if self._pending_suggestion is not None:
             self._dismissed_suggestions.add(self._pending_suggestion[0].lower())
-        self._hide_suggestion()
+            self._orchestrator.drop_memory_suggestion(self._pending_suggestion[0])
+        self._hide_suggestion(answered=True)
 
-    def _hide_suggestion(self) -> None:
+    def _hide_suggestion(self, answered: bool = False) -> None:
+        """Hide the offer; one the user did not answer waits in Memória › Sugestões."""
+        if self._pending_suggestion is not None and not answered:
+            self._orchestrator.add_memory_suggestion(*self._pending_suggestion)
+            self.memory_updated.emit()
         self._pending_suggestion = None
         self._suggestion_bar.setVisible(False)
 
@@ -754,7 +883,7 @@ class ChatPage(QWidget):
         self.sync_voice_settings()
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
         self._refresh_context_meter()
-        self._auto_scroll_check.setChecked(self._orchestrator.settings.auto_scroll)
+        self._auto_scroll_action.setChecked(self._orchestrator.settings.auto_scroll)
         if not self._orchestrator.context.active_conversation.messages:
             self._render_active_conversation()
 
@@ -774,6 +903,7 @@ class ChatPage(QWidget):
 
     def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Show the user's message and stream Bardo's reply to it."""
+        self._commit_pending_clear()  # the new message must not be cleared with the old ones
         self._refresh_topic(pending_text=text)
         self._idle_reset_timer.stop()
         self._hide_suggestion()
@@ -974,6 +1104,7 @@ class ChatPage(QWidget):
             self._context_meter.set_usage(self._orchestrator.context_usage())
         except Exception:  # the meter must never break the chat
             self._context_meter.set_usage(None)
+        self._fit_header()
 
     def _on_summary_done(self) -> None:
         self._refresh_context_meter()
@@ -1047,40 +1178,52 @@ class ChatPage(QWidget):
         self._composer.set_generating(generating)
         self._refresh_message_actions(generating)
         self._history_panel.set_busy(generating)
-        self._clear_btn.setEnabled(not generating)
+        self._title_label.setEnabled(not generating)
         # Progress lives in the reply's own stats line.
         self._stream_status.setVisible(False)
 
     def _create_new_conversation(self) -> None:
+        if self._drawer:
+            self._close_drawer()
+        self._commit_pending_clear()
         self._orchestrator.context.create_conversation(persist=False)
         self._error_banner.setVisible(False)
         self._refresh_history_list()
         self._render_active_conversation()
 
     def _clear_current_conversation(self) -> None:
-        if not self._orchestrator.context.active_conversation.messages:
+        """The messages vanish at once; "Desfazer" brings them back for a few seconds."""
+        conv = self._orchestrator.context.active_conversation
+        if not conv.messages:
             return
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("chat.confirm_clear_title"),
-            self._i18n.t("chat.confirm_clear_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            self._orchestrator.context.clear_active_conversation()
-            self._error_banner.setVisible(False)
+
+        def commit() -> None:
+            if self._orchestrator.context.active_conversation.id == conv.id:
+                self._orchestrator.context.clear_active_conversation()
             self._refresh_history_list()
-            self._render_active_conversation()
+
+        self._error_banner.setVisible(False)
+        pending_deletes().schedule(f"clear:{conv.id}", self._i18n.t("undo.chat_cleared"), commit)
+
+    def _commit_pending_clear(self) -> None:
+        """Sending, switching or leaving a chat makes a pending "Limpar" final first."""
+        conv_id = self._orchestrator.context.active_conversation.id
+        pending_deletes().commit_now(f"clear:{conv_id}")
 
     def _delete_active_conversation(self) -> None:
         active = self._orchestrator.context.active_conversation
+        if active.messages:
+            self._delete_conversation_by_id(active.id)
+            return
         self._orchestrator.context.delete_conversation(active.id)
         self._error_banner.setVisible(False)
         self._refresh_history_list()
         self._render_active_conversation()
 
     def _on_conversation_selected(self, conversation_id: str) -> None:
+        if self._drawer:
+            self._close_drawer()  # the drawer did its job
+        self._commit_pending_clear()
         try:
             self._orchestrator.context.select_conversation(conversation_id)
         except KeyError:
@@ -1092,8 +1235,10 @@ class ChatPage(QWidget):
         context = self._orchestrator.context
         untitled = self._i18n.t("chat.untitled")
         conversations = context.search(self._history_query) if self._history_query else context.conversations
-        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations]
+        hidden = pending_deletes().pending_with_prefix("conversation:")
+        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations if conv.id not in hidden]
         self._history_panel.set_conversations(items, context.active_conversation.id)
+        self._refresh_header_title()  # the first message names the conversation
 
     # ----- history: search, rename, pin, export, delete -----------------------------------
 
@@ -1140,19 +1285,18 @@ class ChatPage(QWidget):
         self._show_notice(t("chat.exported", path=path), "success")
 
     def _delete_conversation_by_id(self, conversation_id: str) -> None:
-        reply = QMessageBox.question(
-            self,
-            self._i18n.t("chat.delete_confirm_title"),
-            self._i18n.t("chat.delete_confirm_body"),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        """Out of the list at once, deleted a few seconds later unless "Desfazer"."""
+        if self._is_generating() and conversation_id == self._orchestrator.context.active_conversation.id:
             return
-        self._orchestrator.context.delete_conversation(conversation_id)
+        if conversation_id == self._orchestrator.context.active_conversation.id:
+            self._create_new_conversation()  # never keep showing what is being deleted
+
+        def commit() -> None:
+            self._orchestrator.context.delete_conversation(conversation_id)
+            self._refresh_history_list()
+
         self._error_banner.setVisible(False)
-        self._refresh_history_list()
-        self._render_active_conversation()
+        pending_deletes().schedule(f"conversation:{conversation_id}", self._i18n.t("undo.chat_deleted"), commit)
 
     # ----- message view ---------------------------------------------------------------
 
@@ -1224,10 +1368,24 @@ class ChatPage(QWidget):
         widget.hide()
         widget.deleteLater()
 
+    def _on_pending_changed(self) -> None:
+        self._refresh_history_list()
+        if not self._is_generating():
+            self._render_active_conversation()
+
+    def refresh_theme(self) -> None:
+        """Redraw the messages in the new theme (their HTML carries the colours)."""
+        if not self._is_generating():
+            self._render_active_conversation()
+
+    def _hidden_by_pending_clear(self) -> bool:
+        conv_id = self._orchestrator.context.active_conversation.id
+        return pending_deletes().is_pending(f"clear:{conv_id}")
+
     def _render_active_conversation(self) -> None:
         self._clear_message_widgets()
         conv = self._orchestrator.context.active_conversation
-        if not conv.messages:
+        if not conv.messages or self._hidden_by_pending_clear():
             welcome = build_welcome(
                 self._messages_container,
                 self._i18n.t("chat.welcome_title"),
@@ -1260,10 +1418,11 @@ class ChatPage(QWidget):
         self._refresh_message_actions()
         self._refresh_context_meter()
         self._refresh_topic()
+        self._refresh_header_title()
         QTimer.singleShot(25, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
-        if not self._auto_scroll_check.isChecked():
+        if not self._auto_scroll_action.isChecked():
             return
         scrollbar = self._scroll_area.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
@@ -1283,10 +1442,15 @@ class ChatPage(QWidget):
         self._history_panel.retranslate(
             t("chat.new_conversation"), t("chat.history_header"), t("chat.delete_conversation")
         )
-        self._title_label.setText(t("chat.title"))
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
-        self._auto_scroll_check.setText(t("chat.auto_scroll"))
-        self._clear_btn.setText(f" {t('chat.clear_conversation')}")
+        self._auto_scroll_action.setText(t("chat.auto_scroll"))
+        self._export_md_action.setText(t("chat.menu.export_md"))
+        self._export_pdf_action.setText(t("chat.menu.export_pdf"))
+        self._clear_action.setText(t("chat.clear_conversation"))
+        self._delete_action.setText(t("chat.delete_conversation"))
+        self._more_btn.setToolTip(t("chat.more_actions"))
+        self._more_btn.setAccessibleName(t("chat.more_actions"))
+        self._refresh_header_title()
         self._error_retry_btn.setText(t("connection.retry"))
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))

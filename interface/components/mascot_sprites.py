@@ -68,144 +68,207 @@ def _patch(base: list[str], changes: dict[int, str]) -> list[str]:
 
 
 IDLE = _BASE
-BLINK = _patch(_BASE, {
-    10: "...oSSSSSSSSSSo...",
-    11: "...oSSeeSSeeSSo...",
-})
+BLINK = _patch(
+    _BASE,
+    {
+        10: "...oSSSSSSSSSSo...",
+        11: "...oSSeeSSeeSSo...",
+    },
+)
 # Glances up with a little thought bubble beside the beret.
-THINK_A = _patch(_BASE, {
-    1: ".q........FFFf....",
-    2: "qqq......FFFf.....",
-    3: ".q....oooFFfoo....",
-    10: "...oSSweSSweSSo...",
-    13: "...oSSSSSmSSSSo.n.",
-})
-THINK_B = _patch(THINK_A, {
-    0: ".qq........FF.....",
-    1: "qqqq......FFFf....",
-    2: ".qq......FFFf.....",
-    3: "......oooFFfoo....",
-})
+THINK_A = _patch(
+    _BASE,
+    {
+        1: ".q........FFFf....",
+        2: "qqq......FFFf.....",
+        3: ".q....oooFFfoo....",
+        10: "...oSSweSSweSSo...",
+        13: "...oSSSSSmSSSSo.n.",
+    },
+)
+THINK_B = _patch(
+    THINK_A,
+    {
+        0: ".qq........FF.....",
+        1: "qqqq......FFFf....",
+        2: ".qq......FFFf.....",
+        3: "......oooFFfoo....",
+    },
+)
 # Strumming: mouth opens to sing and a note floats off the lute.
-PLAY_A = _patch(_BASE, {
-    13: "...oSSSmmmSSSSo.n.",
-    15: "....ooTTTTTToon.q.",
-})
-PLAY_B = _patch(_BASE, {
-    12: "...oScSSSSSScSo.q.",
-    13: "...oSSSmmSSSSSo.nq",
-    17: "..oTTTtggtTLLLrL..",
-    18: "..oTTTTTTTLLrLLL..",
-})
+PLAY_A = _patch(
+    _BASE,
+    {
+        13: "...oSSSmmmSSSSo.n.",
+        15: "....ooTTTTTToon.q.",
+    },
+)
+PLAY_B = _patch(
+    _BASE,
+    {
+        12: "...oScSSSSSScSo.q.",
+        13: "...oSSSmmSSSSSo.nq",
+        17: "..oTTTtggtTLLLrL..",
+        18: "..oTTTTTTTLLrLLL..",
+    },
+)
 # Happy: "^ ^" eyes and a wide grin.
-HAPPY = _patch(_BASE, {
-    10: "...oSSeSSSSeSSo...",
-    11: "...oSeSeSSeSeSo...",
-    13: "...oSSSmmmmSSSo.n.",
-})
+HAPPY = _patch(
+    _BASE,
+    {
+        10: "...oSSeSSSSeSSo...",
+        11: "...oSeSeSSeSeSo...",
+        13: "...oSSSmmmmSSSo.n.",
+    },
+)
 # Error: dizzy "x x" eyes and a wobbly mouth.
-ERROR = _patch(_BASE, {
-    10: "...oSxSxSSxSxSo...",
-    11: "...oSSxSSSSxSSo...",
-    12: "...oSxSxSSxSxSo...",
-    13: "...oSSSmSmSmSSo.n.",
-})
+ERROR = _patch(
+    _BASE,
+    {
+        10: "...oSxSxSSxSxSo...",
+        11: "...oSSxSSSSxSSo...",
+        12: "...oSxSxSSxSxSo...",
+        13: "...oSSSmSmSmSSo.n.",
+    },
+)
 
 # Nerd (writing code): big glasses, "< >" blinking by the beret, a glint on the lens.
-NERD_A = _patch(_BASE, {
-    0: ".q.q.......FF.....",
-    1: "q...q.....FFFf....",
-    2: ".q.q.....FFFf.....",
-    9: "...oSGGGSSGGGSo...",
-    10: "...oGSewGGewSGo...",
-    11: "...oGSeeSSeeSGo...",
-    12: "...oSGGGSSGGGSo...",
-    13: "...oSSSSmmSSSSo.n.",
-})
-NERD_B = _patch(NERD_A, {
-    0: "...........FF.....",
-    1: "..........FFFf....",
-    2: ".........FFFf.....",
-    9: "...oSGGqSSGGGSo...",
-})
+NERD_A = _patch(
+    _BASE,
+    {
+        0: ".q.q.......FF.....",
+        1: "q...q.....FFFf....",
+        2: ".q.q.....FFFf.....",
+        9: "...oSGGGSSGGGSo...",
+        10: "...oGSewGGewSGo...",
+        11: "...oGSeeSSeeSGo...",
+        12: "...oSGGGSSGGGSo...",
+        13: "...oSSSSmmSSSSo.n.",
+    },
+)
+NERD_B = _patch(
+    NERD_A,
+    {
+        0: "...........FF.....",
+        1: "..........FFFf....",
+        2: ".........FFFf.....",
+        9: "...oSGGqSSGGGSo...",
+    },
+)
 # Writing an answer: talks (mouth opens and closes).
-TALK_A = _patch(_BASE, {
-    13: "...oSSSSmmSSSSo.n.",
-})
-TALK_B = _patch(_BASE, {
-    13: "...oSSSmmmmSSSo.n.",
-    14: "....osSSmmSSso.n..",
-})
+TALK_A = _patch(
+    _BASE,
+    {
+        13: "...oSSSSmmSSSSo.n.",
+    },
+)
+TALK_B = _patch(
+    _BASE,
+    {
+        13: "...oSSSmmmmSSSo.n.",
+        14: "....osSSmmSSso.n..",
+    },
+)
 # Listening while the user types: raised brows, sound waves by the ear.
-LISTEN_A = _patch(_BASE, {
-    9: "...oSSooSSooSSo...",
-    10: ".q.oSSewSSewSSo...",
-    11: "q..oSSeeSSeeSSo...",
-    12: ".q.oScSSSSSScSo...",
-})
-LISTEN_B = _patch(LISTEN_A, {
-    10: "...oSSewSSewSSo...",
-    11: ".q.oSSeeSSeeSSo...",
-    12: "...oScSSSSSScSo...",
-})
+LISTEN_A = _patch(
+    _BASE,
+    {
+        9: "...oSSooSSooSSo...",
+        10: ".q.oSSewSSewSSo...",
+        11: "q..oSSeeSSeeSSo...",
+        12: ".q.oScSSSSSScSo...",
+    },
+)
+LISTEN_B = _patch(
+    LISTEN_A,
+    {
+        10: "...oSSewSSewSSo...",
+        11: ".q.oSSeeSSeeSSo...",
+        12: "...oScSSSSSScSo...",
+    },
+)
 # Dozing after a long idle: eyes closed, "z" drifting up.
-SLEEP_A = _patch(_BASE, {
-    0: "qqqqq......FF.....",
-    1: "...q......FFFf....",
-    2: ".q.......FFFf.....",
-    3: "qqqqq.oooFFfoo....",
-    10: "...oSSSSSSSSSSo...",
-    11: "...oSSeeSSeeSSo...",
-    13: "...oSSSSSmSSSSo.n.",
-})
-SLEEP_B = _patch(SLEEP_A, {
-    0: "...........FF.....",
-    1: "qqqq......FFFf....",
-    2: "..q......FFFf.....",
-    3: "qqqq..oooFFfoo....",
-})
+SLEEP_A = _patch(
+    _BASE,
+    {
+        0: "qqqqq......FF.....",
+        1: "...q......FFFf....",
+        2: ".q.......FFFf.....",
+        3: "qqqqq.oooFFfoo....",
+        10: "...oSSSSSSSSSSo...",
+        11: "...oSSeeSSeeSSo...",
+        13: "...oSSSSSmSSSSo.n.",
+    },
+)
+SLEEP_B = _patch(
+    SLEEP_A,
+    {
+        0: "...........FF.....",
+        1: "qqqq......FFFf....",
+        2: "..q......FFFf.....",
+        3: "qqqq..oooFFfoo....",
+    },
+)
 
 # Waving hello: a little hand pops up beside the face.
-WAVE_A = _patch(HAPPY, {
-    9: ".S.oSSSSSSSSSSo...",
-    10: "SSSoSSeSSSSeSSo...",
-    11: ".SSoSeSeSSeSeSo...",
-})
-WAVE_B = _patch(HAPPY, {
-    8: "S..oSSSSSSSSSSo...",
-    9: "SS.oSSSSSSSSSSo...",
-    10: ".SSoSSeSSSSeSSo...",
-})
+WAVE_A = _patch(
+    HAPPY,
+    {
+        9: ".S.oSSSSSSSSSSo...",
+        10: "SSSoSSeSSSSeSSo...",
+        11: ".SSoSeSeSSeSeSo...",
+    },
+)
+WAVE_B = _patch(
+    HAPPY,
+    {
+        8: "S..oSSSSSSSSSSo...",
+        9: "SS.oSSSSSSSSSSo...",
+        10: ".SSoSSeSSSSeSSo...",
+    },
+)
 # Saved something to memory: big smile and a heart.
-MEMORY_A = _patch(HAPPY, {
-    0: ".k.k.......FF.....",
-    1: "kkkkk.....FFFf....",
-    2: ".kkk.....FFFf.....",
-    3: "..k...oooFFfoo....",
-})
-MEMORY_B = _patch(HAPPY, {
-    0: "...........FF.....",
-    1: ".k.k......FFFf....",
-    2: "kkkkk....FFFf.....",
-    3: ".kkk..oooFFfoo....",
-})
+MEMORY_A = _patch(
+    HAPPY,
+    {
+        0: ".k.k.......FF.....",
+        1: "kkkkk.....FFFf....",
+        2: ".kkk.....FFFf.....",
+        3: "..k...oooFFfoo....",
+    },
+)
+MEMORY_B = _patch(
+    HAPPY,
+    {
+        0: "...........FF.....",
+        1: ".k.k......FFFf....",
+        2: "kkkkk....FFFf.....",
+        3: ".kkk..oooFFfoo....",
+    },
+)
 # Searching the knowledge base: eyes to the side, a magnifying glass.
-SEARCH_A = _patch(_BASE, {
-    0: ".GGG.......FF.....",
-    1: "G.w.G.....FFFf....",
-    2: "G...G....FFFf.....",
-    3: ".GGG..oooFFfoo....",
-    4: "G...ooHHHHHHHHo...",
-    10: "...oSSweSSweSSo...",
-    13: "...oSSSSSmSSSSo.n.",
-})
-SEARCH_B = _patch(SEARCH_A, {
-    0: "..GGG......FF.....",
-    1: ".G.w.G....FFFf....",
-    2: ".G...G...FFFf.....",
-    3: "..GGG.oooFFfoo....",
-    4: ".G..ooHHHHHHHHo...",
-})
+SEARCH_A = _patch(
+    _BASE,
+    {
+        0: ".GGG.......FF.....",
+        1: "G.w.G.....FFFf....",
+        2: "G...G....FFFf.....",
+        3: ".GGG..oooFFfoo....",
+        4: "G...ooHHHHHHHHo...",
+        10: "...oSSweSSweSSo...",
+        13: "...oSSSSSmSSSSo.n.",
+    },
+)
+SEARCH_B = _patch(
+    SEARCH_A,
+    {
+        0: "..GGG......FF.....",
+        1: ".G.w.G....FFFf....",
+        2: ".G...G...FFFf.....",
+        3: "..GGG.oooFFfoo....",
+        4: ".G..ooHHHHHHHHo...",
+    },
+)
 
 FRAMES: dict[str, list[list[str]]] = {
     "idle": [IDLE, IDLE, IDLE, IDLE, IDLE, IDLE, BLINK],
