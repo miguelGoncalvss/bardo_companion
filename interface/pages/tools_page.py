@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -21,6 +24,7 @@ from core.orchestrator import BardoOrchestrator
 from core.permissions import PermissionLevel, ToolAuditEntry
 from interface.components.icons import icon_pixmap, icon_size, make_icon
 from interface.components.layout import PageHeader, card, divider, scroll_page, section_title
+from interface.plugin_examples import example_plugin_path
 from interface.styles.theme import PALETTE, scale_css, set_tone
 
 _PERM_TONE: dict[PermissionLevel, str] = {
@@ -89,41 +93,42 @@ class ToolsPage(QWidget):
         # Registered tools section
         self._sec_registered = section_title(self, layout)
         self._tool_controls: list[tuple[str, QLabel, QLabel, QCheckBox, PermissionLevel]] = []
-        for tool in self._orchestrator.tool_registry.list_tools():
-            t_card, t_vbox = card(self)
-            t_vbox.setContentsMargins(16, 12, 16, 12)
-            row_layout = QHBoxLayout()
-            row_layout.setSpacing(12)
+        self._tools_host = QWidget(self)
+        self._tools_layout = QVBoxLayout(self._tools_host)
+        self._tools_layout.setContentsMargins(0, 0, 0, 0)
+        self._tools_layout.setSpacing(10)
+        layout.addWidget(self._tools_host)
+        self._build_tool_cards()
 
-            info_box = QVBoxLayout()
-            info_box.setSpacing(3)
-            name_lbl = QLabel(tool.name, t_card)
-            name_lbl.setStyleSheet(
-                scale_css(
-                    f"font-family: Consolas, 'Cascadia Code', monospace; "
-                    f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
-                )
-            )
-            desc_lbl = QLabel(t_card)
-            desc_lbl.setObjectName("MutedText")
-            desc_lbl.setWordWrap(True)
-            info_box.addWidget(name_lbl)
-            info_box.addWidget(desc_lbl)
-            row_layout.addLayout(info_box, stretch=1)
-
-            perm_lbl = QLabel(t_card)
-            perm_lbl.setObjectName("Badge")
-            set_tone(perm_lbl, _PERM_TONE[tool.permission_level])
-            row_layout.addWidget(perm_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-            enabled_chk = QCheckBox(t_card)
-            enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
-            enabled_chk.toggled.connect(lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked))
-            row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-            t_vbox.addLayout(row_layout)
-            layout.addWidget(t_card)
-            self._tool_controls.append((tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level))
+        # Plugins section
+        self._sec_plugins = section_title(self, layout)
+        plugins_card, plugins_layout = card(self)
+        self._plugins_warning = QLabel(plugins_card)
+        self._plugins_warning.setObjectName("Feedback")
+        self._plugins_warning.setWordWrap(True)
+        set_tone(self._plugins_warning, "warning")
+        plugins_layout.addWidget(self._plugins_warning)
+        self._plugins_list = QVBoxLayout()
+        self._plugins_list.setSpacing(0)
+        plugins_layout.addLayout(self._plugins_list)
+        plugin_buttons = QHBoxLayout()
+        self._open_plugins_btn = QPushButton(plugins_card)
+        self._open_plugins_btn.setObjectName("SecondaryButton")
+        self._open_plugins_btn.clicked.connect(self._open_plugins_folder)
+        self._example_plugin_btn = QPushButton(plugins_card)
+        self._example_plugin_btn.setObjectName("GhostButton")
+        self._example_plugin_btn.clicked.connect(self._install_example_plugin)
+        for button in (self._open_plugins_btn, self._example_plugin_btn):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            plugin_buttons.addWidget(button)
+        plugin_buttons.addStretch(1)
+        plugins_layout.addLayout(plugin_buttons)
+        self._plugin_feedback = QLabel(plugins_card)
+        self._plugin_feedback.setObjectName("Feedback")
+        self._plugin_feedback.setWordWrap(True)
+        self._plugin_feedback.setVisible(False)
+        plugins_layout.addWidget(self._plugin_feedback)
+        layout.addWidget(plugins_card)
 
         # Authorized directories section
         self._sec_dirs = section_title(self, layout)
@@ -259,6 +264,144 @@ class ToolsPage(QWidget):
                 widget.hide()
                 widget.deleteLater()
 
+    def _build_tool_cards(self) -> None:
+        """(Re)create one card per registered tool (plugins add and remove tools live)."""
+        self._clear_layout(self._tools_layout)
+        self._tool_controls = []
+        plugins = self._orchestrator.plugins
+        for tool in self._orchestrator.tool_registry.list_tools():
+            t_card, t_vbox = card(self._tools_host)
+            t_vbox.setContentsMargins(16, 12, 16, 12)
+            row_layout = QHBoxLayout()
+            row_layout.setSpacing(12)
+            info_box = QVBoxLayout()
+            info_box.setSpacing(3)
+            name_lbl = QLabel(tool.name, t_card)
+            name_lbl.setStyleSheet(
+                scale_css(
+                    f"font-family: Consolas, 'Cascadia Code', monospace; "
+                    f"font-size: 13.5px; font-weight: 600; color: {PALETTE['accent']};"
+                )
+            )
+            name_row = QHBoxLayout()
+            name_row.setSpacing(8)
+            name_row.addWidget(name_lbl)
+            plugin_name = plugins.is_plugin_tool(tool.name)
+            if plugin_name:
+                tag = QLabel(self._i18n.t("tools.plugin_tag", name=plugin_name), t_card)
+                tag.setObjectName("Badge")
+                set_tone(tag, "info")
+                name_row.addWidget(tag)
+            name_row.addStretch(1)
+            desc_lbl = QLabel(t_card)
+            desc_lbl.setObjectName("MutedText")
+            desc_lbl.setWordWrap(True)
+            desc_lbl.setProperty("fallback", tool.description)
+            info_box.addLayout(name_row)
+            info_box.addWidget(desc_lbl)
+            row_layout.addLayout(info_box, stretch=1)
+            perm_lbl = QLabel(t_card)
+            perm_lbl.setObjectName("Badge")
+            set_tone(perm_lbl, _PERM_TONE[tool.permission_level])
+            row_layout.addWidget(perm_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+            enabled_chk = QCheckBox(t_card)
+            enabled_chk.setChecked(tool.name not in self._orchestrator.permissions.disabled_tools)
+            enabled_chk.toggled.connect(lambda checked, tname=tool.name: self._on_tool_toggled(tname, checked))
+            row_layout.addWidget(enabled_chk, alignment=Qt.AlignmentFlag.AlignVCenter)
+            t_vbox.addLayout(row_layout)
+            self._tools_layout.addWidget(t_card)
+            self._tool_controls.append((tool.name, desc_lbl, perm_lbl, enabled_chk, tool.permission_level))
+        self._translate_tool_cards()
+
+    def _translate_tool_cards(self) -> None:
+        enabled_txt = self._i18n.t("tools.enabled")
+        for tool_name, desc_lbl, perm_lbl, chk, level in self._tool_controls:
+            key = f"tools.item.{tool_name}.desc"
+            text = self._i18n.t(key)
+            desc_lbl.setText(desc_lbl.property("fallback") if text == key else text)  # plugins: own text
+            perm_lbl.setText(self._i18n.t(f"tools.perm.{level.value}"))
+            chk.setText(enabled_txt)
+
+    # ----- plugins --------------------------------------------------------------------
+
+    def _refresh_plugins(self) -> None:
+        self._clear_layout(self._plugins_list)
+        t = self._i18n.t
+        plugins = self._orchestrator.plugins.discover()
+        if not plugins:
+            empty = QLabel(t("tools.plugins_empty"))
+            empty.setObjectName("MutedText")
+            empty.setContentsMargins(0, 6, 0, 6)
+            self._plugins_list.addWidget(empty)
+        for index, plugin in enumerate(plugins):
+            if index:
+                self._plugins_list.addWidget(divider())
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 8, 0, 8)
+            texts = QVBoxLayout()
+            texts.setSpacing(2)
+            title = QLabel(f"{plugin.name}.py")
+            title.setObjectName("ToolName")
+            texts.addWidget(title)
+            if plugin.error:
+                detail = QLabel(t("tools.plugin_error", error=plugin.error[:160]))
+                detail.setObjectName("Feedback")
+                set_tone(detail, "danger")
+            else:
+                tools = ", ".join(plugin.tools) if plugin.tools else t("tools.plugin_off")
+                detail = QLabel(tools)
+                detail.setObjectName("MutedText")
+            detail.setWordWrap(True)
+            texts.addWidget(detail)
+            row_layout.addLayout(texts, stretch=1)
+            toggle = QCheckBox(t("tools.enabled"))
+            toggle.setChecked(plugin.enabled)
+            toggle.toggled.connect(lambda checked, name=plugin.name: self._on_plugin_toggled(name, checked))
+            row_layout.addWidget(toggle)
+            self._plugins_list.addWidget(row)
+
+    def _on_plugin_toggled(self, name: str, enabled: bool) -> None:
+        t = self._i18n.t
+        if enabled:
+            reply = QMessageBox.question(
+                self,
+                t("tools.plugin_confirm_title"),
+                t("tools.plugin_confirm_body", name=name),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                self._refresh_plugins()
+                return
+        try:
+            self._orchestrator.set_plugin_enabled(name, enabled)
+            self._plugin_message(t("tools.plugin_on" if enabled else "tools.plugin_off_done", name=name), "success")
+        except Exception as exc:
+            self._plugin_message(t("tools.plugin_error", error=str(exc)[:160]), "danger")
+        self._build_tool_cards()
+        self._refresh_plugins()
+
+    def _plugin_message(self, text: str, tone: str) -> None:
+        self._plugin_feedback.setText(text)
+        set_tone(self._plugin_feedback, tone)
+        self._plugin_feedback.setVisible(True)
+
+    def _open_plugins_folder(self) -> None:
+        folder = self._orchestrator.plugins.plugins_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _install_example_plugin(self) -> None:
+        source = example_plugin_path()
+        folder = self._orchestrator.plugins.plugins_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / source.name
+        if not target.exists():
+            shutil.copy2(source, target)
+        self._plugin_message(self._i18n.t("tools.plugin_example_installed", name=target.name), "info")
+        self._refresh_plugins()
+
     def refresh_view(self) -> None:
         """Refresh toggle states, directories, allowlist, and SQLite audit log."""
         self._master_toggle.blockSignals(True)
@@ -392,11 +535,12 @@ class ToolsPage(QWidget):
         self._sec_apps.setText(self._i18n.t("tools.section.apps"))
         self._sec_audit.setText(self._i18n.t("tools.section.audit"))
 
-        enabled_txt = self._i18n.t("tools.enabled")
-        for tool_name, desc_lbl, perm_lbl, chk, level in self._tool_controls:
-            desc_lbl.setText(self._i18n.t(f"tools.item.{tool_name}.desc"))
-            perm_lbl.setText(self._i18n.t(f"tools.perm.{level.value}"))
-            chk.setText(enabled_txt)
+        self._translate_tool_cards()
+        self._sec_plugins.setText(self._i18n.t("tools.section.plugins"))
+        self._plugins_warning.setText(self._i18n.t("tools.plugins_warning"))
+        self._open_plugins_btn.setText(self._i18n.t("tools.plugins_open"))
+        self._example_plugin_btn.setText(self._i18n.t("tools.plugins_example"))
+        self._refresh_plugins()
 
         self._add_dir_btn.setText(f" {self._i18n.t('tools.add_directory')}")
         self._app_alias_input.setPlaceholderText(self._i18n.t("tools.app_alias_placeholder"))

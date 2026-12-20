@@ -14,6 +14,7 @@ from config.settings import (
     AppSettings,
     SettingsStore,
     get_default_data_dir,
+    get_user_data_dir,
     resolve_database_path,
 )
 from core.assistant import BardoAssistant, ContextUsage
@@ -32,6 +33,7 @@ from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemoryS
 from memory.reminders import ReminderStore
 from memory.short_term import ShortTermMemory
 from monitoring.system_monitor import SystemMonitor
+from tools.plugins import PluginManager
 from tools.registry import ToolRegistry, create_default_tool_registry
 
 logger = logging.getLogger(__name__)
@@ -52,6 +54,7 @@ class BardoOrchestrator:
         db_manager: DatabaseManager | None = None,
         db_path: Path | str | None = None,
         system_monitor: SystemMonitor | None = None,
+        plugins_dir: Path | None = None,
     ) -> None:
         self.settings_store = settings_store or SettingsStore()
         self.settings: AppSettings = self.settings_store.load()
@@ -121,6 +124,8 @@ class BardoOrchestrator:
         )
 
         self.model_manager.extra_models = [self.settings.strong_model.strip()]
+        self.plugins = PluginManager(plugins_dir or get_user_data_dir() / "plugins", self.tool_registry)
+        self.plugins.load_enabled(self.settings.enabled_plugins)
         self.embedder: Embedder | None = None
         self._configure_embedder()
 
@@ -300,6 +305,21 @@ class BardoOrchestrator:
         except Exception as exc:
             logger.warning("Could not index note %s: %s", path, exc)
         self.activity_log.record("home.activity.note_saved", BardoState.SUCCESS, name=path.name)
+
+    def set_plugin_enabled(self, name: str, enabled: bool) -> None:
+        """Load or unload a plugin now and remember the choice (raises if it fails to load)."""
+        if enabled:
+            self.plugins.load(name)
+        else:
+            self.plugins.unload(name)
+        names = set(self.settings.enabled_plugins)
+        names = names | {name} if enabled else names - {name}
+        self.update_settings(enabled_plugins=sorted(names))
+        self.activity_log.record(
+            "home.activity.plugin_enabled" if enabled else "home.activity.plugin_disabled",
+            BardoState.SUCCESS,
+            name=name,
+        )
 
     def register_desktop_tools(self, capture_screen, read_clipboard) -> None:
         """Screen and clipboard tools need the UI thread; the UI provides them at start-up."""
