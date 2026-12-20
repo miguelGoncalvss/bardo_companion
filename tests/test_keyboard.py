@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -49,7 +50,13 @@ def test_f6_cycles_regions_and_sidebar_arrows(tmp_path: Path) -> None:
     app = _get_qapp()
     window, _ = _window(tmp_path)
     window._switch_page(window.PAGE_CHAT)
+    # The history panel appears once the chat page gets its first resize at 1280 px
+    # (the "wide" band); on a busy machine that can take more than one event pass.
     app.processEvents()
+    deadline = time.time() + 5
+    while not window._chat_page._history_panel.list.isVisible() and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
     window._sidebar.focus_navigation()  # start from a known place
     visited = []
     for _ in range(4):

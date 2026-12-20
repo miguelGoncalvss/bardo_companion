@@ -1184,7 +1184,7 @@ class ChatPage(QWidget):
 
     # ----- tools -------------------------------------------------------------------
 
-    SEARCH_TOOLS = ("search_knowledge", "search_conversations", "web_search")
+    SEARCH_TOOLS = ("search_knowledge", "list_knowledge_documents", "search_conversations", "web_search")
 
     def _tool_label(self, tool_name: str) -> str:
         key = f"tools.name.{tool_name}"

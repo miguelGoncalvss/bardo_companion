@@ -24,6 +24,15 @@ from tools.registry import ToolRegistry, ToolResult
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4
+# A prompt Ollama rejects as too long is resent with a smaller history budget.
+MAX_OVERFLOW_RETRIES = 2
+MIN_BUDGET_SCALE = 0.35
+
+
+def is_context_overflow(exc: Exception) -> bool:
+    """Ollama refused the request because the prompt exceeds the context window."""
+    text = str(exc).lower()
+    return "context length" in text or "context window" in text or "prompt is too long" in text
 
 
 @dataclass
@@ -126,10 +135,24 @@ class BardoAssistant:
     MIN_REPLY_RESERVE = 512
     MAX_REPLY_RESERVE = 2048
 
-    def _prompt_budget(self, options: ChatOptions | None, tools: list[dict[str, Any]] | None) -> int:
+    # Share of the prompt budget one tool result may take (several can pile up in a turn).
+    TOOL_RESULT_SHARE = 0.35
+    # Token counts are estimated from characters; keep a margin for text that tokenizes
+    # worse than average (PDF extracts, code, file paths).
+    ESTIMATE_MARGIN = 0.9
+
+    def _prompt_budget(
+        self, options: ChatOptions | None, tools: list[dict[str, Any]] | None, scale: float = 1.0
+    ) -> int:
         window = (options.num_ctx if options and options.num_ctx else None) or 4096
         reserve = max(self.MIN_REPLY_RESERVE, min(self.MAX_REPLY_RESERVE, window // 4))
-        return window - reserve - self._estimator.estimate_json(tools)
+        budget = int((window - reserve) * self.ESTIMATE_MARGIN * scale) - self._estimator.estimate_json(tools)
+        return max(256, budget)
+
+    def _tool_result_chars(self, options: ChatOptions | None) -> int:
+        """Largest tool result (in characters) that leaves room for the rest of the prompt."""
+        tokens = self._prompt_budget(options, None) * self.TOOL_RESULT_SHARE
+        return max(1200, int(tokens * self._estimator.chars_per_token))
 
     def context_usage(self, options: ChatOptions | None = None) -> ContextUsage:
         """How much of the model's context window the active conversation fills.
@@ -317,14 +340,20 @@ class BardoAssistant:
         prompt_eval_count_last: int | None = None
         stats: GenerationStats | None = None
 
+        budget_scale = 1.0
+        overflow_retries = 0
         try:
-            for round_idx in range(MAX_TOOL_ROUNDS):
+            for round_idx in range(MAX_TOOL_ROUNDS + MAX_OVERFLOW_RETRIES):
+                if round_idx - overflow_retries >= MAX_TOOL_ROUNDS:
+                    break
                 request_tools = (
-                    effective_tools if (allow_tools_in_request and round_idx < MAX_TOOL_ROUNDS - 1) else None
+                    effective_tools
+                    if (allow_tools_in_request and round_idx - overflow_retries < MAX_TOOL_ROUNDS - 1)
+                    else None
                 )
                 payload_messages = self._context.build_model_messages(
                     system_prompt,
-                    token_budget=self._prompt_budget(options, request_tools),
+                    token_budget=self._prompt_budget(options, request_tools, budget_scale),
                     estimator=self._estimator,
                 )
                 round_prompt_eval: int | None = None
@@ -360,6 +389,13 @@ class BardoAssistant:
                         if on_chunk is not None:
                             on_chunk(chunk)
                 except OllamaResponseError as exc:
+                    if is_context_overflow(exc) and budget_scale > MIN_BUDGET_SCALE and not round_content_parts:
+                        # The estimate was too optimistic: resend with less history.
+                        budget_scale = max(MIN_BUDGET_SCALE, budget_scale * 0.6)
+                        logger.warning("Prompt did not fit the context window; retrying at %.0f%%.", budget_scale * 100)
+                        overflow_retries += 1
+                        if overflow_retries <= MAX_OVERFLOW_RETRIES:
+                            continue
                     if request_tools and "does not support tools" in str(exc).lower():
                         logger.warning(
                             "Model '%s' does not support structured tool calling; falling back to plain chat.",
@@ -420,7 +456,7 @@ class BardoAssistant:
                         self._context.append_message(
                             ChatMessage(
                                 role="tool",
-                                content=tool_res.to_llm_json(),
+                                content=tool_res.to_llm_json(max_chars=self._tool_result_chars(options)),
                                 tool_name=tool_name,
                                 # e.g. capture_screen: the vision model sees the screenshot
                                 images=[str(tool_res.data["image_path"])] if tool_res.data.get("image_path") else [],

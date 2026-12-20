@@ -174,7 +174,10 @@ def test_quick_window_streams_the_answer_and_skips_notification(tmp_path: Path) 
     app.processEvents()
 
     assert "= 16" in window._quick.answer.toPlainText()
-    assert notifications == []  # asked from the quick box: no desktop notification
+    # Asked from the quick box: no "reply ready" notification. (A resource alert may
+    # still fire when the test machine itself is short of RAM; that is not about the reply.)
+    resource_title = orchestrator.i18n.t("notify.resource_title")
+    assert [n for n in notifications if n[0] != resource_title] == []
     window.close()
     app.processEvents()
 

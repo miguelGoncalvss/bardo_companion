@@ -19,6 +19,8 @@ from ai.schemas import ChatMessage, attachment_block
 MESSAGE_OVERHEAD_TOKENS = 4
 # Rough cost of one attached image (≤1024 px side) for vision models.
 IMAGE_TOKENS = 600
+# A tool result shortened below this is not worth sending.
+MIN_TOOL_RESULT_TOKENS = 150
 
 
 class TokenEstimator:
@@ -64,7 +66,8 @@ def select_window(
 
     Returns ``(kept, dropped)`` where ``dropped`` is how many of the oldest messages
     were left out. The newest message is always kept, and the window never starts
-    with a tool result whose tool call was cut away.
+    with a tool result whose tool call was cut away. A tool result too big for what is
+    left of the budget is shortened to fit instead (a search can return pages of text).
     """
     if not messages:
         return [], 0
@@ -73,6 +76,11 @@ def select_window(
     spent = 0
     for message in reversed(messages[-limit:]):
         cost = estimator.estimate_message(message)
+        if spent + cost > budget_tokens and message.role == "tool":
+            room = budget_tokens - spent - MESSAGE_OVERHEAD_TOKENS
+            if room >= MIN_TOOL_RESULT_TOKENS:
+                message = shrink_tool_message(message, int(room * estimator.chars_per_token))
+                cost = estimator.estimate_message(message)
         if kept_reversed and spent + cost > budget_tokens:
             break
         kept_reversed.append(message)
@@ -81,3 +89,16 @@ def select_window(
     while len(kept) > 1 and kept[0].role == "tool":
         kept.pop(0)
     return kept, len(messages) - len(kept)
+
+
+def shrink_tool_message(message: ChatMessage, max_chars: int) -> ChatMessage:
+    """A copy of a tool message whose result fits in ``max_chars`` (stays valid JSON)."""
+    if len(message.content) <= max_chars:
+        return message
+    from tools.registry import TRUNCATION_NOTE, ToolResult
+
+    try:
+        content = ToolResult.model_validate(json.loads(message.content)).to_llm_json(max_chars=max_chars)
+    except (ValueError, TypeError):
+        content = message.content[: max(0, max_chars - len(TRUNCATION_NOTE) - 1)] + " " + TRUNCATION_NOTE
+    return message.model_copy(update={"content": content})

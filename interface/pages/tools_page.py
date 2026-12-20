@@ -44,7 +44,17 @@ _AUDIT_TONE: dict[str, str] = {
 # What each tool is for, in the order people look for them (plugins come last).
 _TOOL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("system", ("get_system_info", "list_processes", "analyze_storage", "capture_screen", "read_clipboard")),
-    ("files", ("search_knowledge", "read_file", "search_files", "save_note", "clean_image_metadata")),
+    (
+        "files",
+        (
+            "search_knowledge",
+            "list_knowledge_documents",
+            "read_file",
+            "search_files",
+            "save_note",
+            "clean_image_metadata",
+        ),
+    ),
     ("routine", ("set_reminder", "list_reminders", "cancel_reminder", "search_conversations")),
     ("apps_web", ("open_application", "web_search")),
 )

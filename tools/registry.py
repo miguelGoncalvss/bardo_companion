@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import time
@@ -39,18 +40,71 @@ class ToolResult(BaseModel):
     denied: bool = False
     duration_ms: int = 0
 
-    def to_llm_json(self) -> str:
-        """Serialize structured result cleanly for Ollama role='tool' messages."""
-        payload = {
+    def to_llm_json(self, max_chars: int | None = None) -> str:
+        """Serialize structured result cleanly for Ollama role='tool' messages.
+
+        With ``max_chars`` a large result is shrunk to fit while staying valid JSON: the
+        longest lists in ``data`` lose their last items (the model is told how many were
+        left out), then long texts are shortened. A result that still does not fit is cut.
+        """
+        payload: dict[str, Any] = {
             "tool_name": self.tool_name,
             "success": self.success,
             "denied": self.denied,
             "summary": self.summary,
-            "data": self.data,
+            "data": copy.deepcopy(self.data) if max_chars else self.data,
         }
         if self.error:
             payload["error"] = self.error
+        text = json.dumps(payload, ensure_ascii=False)
+        if max_chars is None or len(text) <= max_chars:
+            return text
+        return _shrink(payload, max_chars)
+
+
+TRUNCATION_NOTE = "[resultado cortado para caber no contexto]"
+
+
+def _shrink(payload: dict[str, Any], max_chars: int) -> str:
+    data: dict[str, Any] = payload["data"]
+    totals = {key: len(value) for key, value in data.items() if isinstance(value, list)}
+
+    def dumps() -> str:
         return json.dumps(payload, ensure_ascii=False)
+
+    text = dumps()
+    # 1. Drop the tail of the biggest lists (results are ordered best first).
+    while len(text) > max_chars:
+        lists = [key for key, value in data.items() if isinstance(value, list) and len(value) > 1]
+        if not lists:
+            break
+        key = max(lists, key=lambda k: len(json.dumps(data[k], ensure_ascii=False)))
+        items = data[key]
+        data[key] = items[: max(1, (len(items) * 2) // 3)]
+        data["omitted"] = {k: totals[k] - len(data[k]) for k in totals if totals[k] > len(data[k])}
+        text = dumps()
+    # 2. Shorten long texts inside what is left.
+    limit = 600
+    while len(text) > max_chars and limit >= 100:
+        _clip_strings(data, limit)
+        limit //= 2
+        text = dumps()
+    if len(text) > max_chars:
+        text = text[: max(0, max_chars - len(TRUNCATION_NOTE) - 1)] + " " + TRUNCATION_NOTE
+    return text
+
+
+def _clip_strings(value: Any, limit: int) -> Any:
+    """Shorten every string longer than ``limit`` characters, in place."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            value[key] = _clip_strings(item, limit)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _clip_strings(item, limit)
+    elif isinstance(value, str) and len(value) > limit:
+        return value[:limit] + "…"
+    return value
 
 
 class BaseTool(ABC):
@@ -117,9 +171,7 @@ class ToolRegistry:
         if not self._permissions.tools_enabled:
             return []
         return [
-            tool.to_ollama_schema()
-            for tool in self._tools.values()
-            if self._permissions.is_tool_enabled(tool.name)
+            tool.to_ollama_schema() for tool in self._tools.values() if self._permissions.is_tool_enabled(tool.name)
         ]
 
     def execute_tool(
@@ -295,9 +347,10 @@ def create_default_tool_registry(
     registry.register(OpenApplicationTool())
     registry.register(StorageAnalyzerTool())
     if knowledge_base is not None:
-        from tools.knowledge_search import ConversationSearchTool, KnowledgeSearchTool
+        from tools.knowledge_search import ConversationSearchTool, KnowledgeSearchTool, ListKnowledgeTool
 
         registry.register(KnowledgeSearchTool(knowledge_base))
+        registry.register(ListKnowledgeTool(knowledge_base))
         registry.register(ConversationSearchTool(knowledge_base))
     from tools.process_list import ProcessListTool
     from tools.web_search import WebSearchTool
