@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -165,8 +166,12 @@ class ChatMessageWidget(QWidget):
             meta.addStretch(1)
             # Role label is redundant beside the user's own bubble; keep it for retranslation only.
             self._role_label.setVisible(False)
-            self.edit_button = _action_button("edit", self, size=22)
-            meta.addWidget(self.edit_button)
+            self._action_bar = QWidget(self)
+            bar = QHBoxLayout(self._action_bar)
+            bar.setContentsMargins(0, 0, 0, 0)
+            self.edit_button = _action_button("edit", self._action_bar, size=24)
+            bar.addWidget(self.edit_button)
+            meta.addWidget(self._action_bar)
             meta.addWidget(time_label)
             column.addLayout(meta)
 
@@ -188,16 +193,22 @@ class ChatMessageWidget(QWidget):
             header.addWidget(self._role_label)
             header.addWidget(time_label)
             header.addStretch(1)
-            self.copy_button = _action_button("copy", self)
-            self.copy_button.clicked.connect(self._copy_reply)
-            header.addWidget(self.copy_button)
-            self.regenerate_button = _action_button("refresh", self)
-            self.regenerate_button.setVisible(False)  # only on the latest reply
-            header.addWidget(self.regenerate_button)
-            self.speak_button = _action_button("volume", self)
-            self.speak_button.setVisible(False)
-            header.addWidget(self.speak_button)
             column.addLayout(header)
+            # Copy / regenerate / listen sit under the reply, next to its text (see the end).
+            self._action_bar = QWidget(self)
+            actions = QHBoxLayout(self._action_bar)
+            actions.setContentsMargins(28, 0, 0, 0)
+            actions.setSpacing(4)
+            self.copy_button = _action_button("copy", self._action_bar, size=28)
+            self.copy_button.clicked.connect(self._copy_reply)
+            actions.addWidget(self.copy_button)
+            self.regenerate_button = _action_button("refresh", self._action_bar, size=28)
+            self.regenerate_button.setVisible(False)  # only on the latest reply
+            actions.addWidget(self.regenerate_button)
+            self.speak_button = _action_button("volume", self._action_bar, size=28)
+            self.speak_button.setVisible(False)
+            actions.addWidget(self.speak_button)
+            actions.addStretch(1)
 
             # Reasoning (only shown when the model actually thinks).
             thinking_row = QHBoxLayout()
@@ -234,10 +245,46 @@ class ChatMessageWidget(QWidget):
             self._stats_label.setContentsMargins(32, 0, 0, 0)
             self._stats_label.setVisible(False)
             column.addWidget(self._stats_label)
+            column.addWidget(self._action_bar)
 
             outer.addLayout(column, stretch=1)
 
+        # Actions show on hover or keyboard focus (always on the latest reply); they stay
+        # in the layout, transparent, so nothing jumps and Tab still reaches them.
+        self._actions_pinned = False
+        self._hovered = False
+        self._actions_effect = QGraphicsOpacityEffect(self._action_bar)
+        self._action_bar.setGraphicsEffect(self._actions_effect)
+        for button in self._action_bar.findChildren(QPushButton):
+            button.installEventFilter(self)
+        self._update_actions()
         self._flush_render()
+
+    def set_actions_pinned(self, pinned: bool) -> None:
+        self._actions_pinned = pinned
+        self._update_actions()
+
+    def actions_shown(self) -> bool:
+        return self._actions_effect.opacity() > 0.5
+
+    def _update_actions(self) -> None:
+        focused = any(b.hasFocus() for b in self._action_bar.findChildren(QPushButton))
+        self._actions_effect.setOpacity(1.0 if self._actions_pinned or self._hovered or focused else 0.0)
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._update_actions()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._update_actions()
+        super().leaveEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            QTimer.singleShot(0, self._update_actions)
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

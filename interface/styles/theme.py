@@ -37,7 +37,7 @@ MONO_FAMILY = '"Cascadia Code", "JetBrains Mono", Consolas, monospace'
 
 UI_SCALE = 1.0
 CURRENT_THEME = "dark"
-UI_SCALES = (0.9, 1.0, 1.1, 1.25)
+UI_SCALES = (0.9, 1.0, 1.1, 1.25, 1.5)
 
 
 def _palettes() -> dict[str, dict[str, str]]:
@@ -357,6 +357,25 @@ def build_stylesheet() -> str:
         padding: 8px 0px 0px 4px;
     }}
     QLabel#SavedIndicator {{ font-size: {fs["caption"]}px; color: {p["success_text"]}; }}
+
+    QLabel#CheckText {{ font-size: {fs["body"]}px; color: {p["text_primary"]}; }}
+    QLabel#DaySeparator {{ font-size: {fs["caption"]}px; font-weight: 600; color: {p["text_muted"]}; }}
+
+    /* ---------- Command palette ---------- */
+    QFrame#PaletteFrame {{
+        background-color: {p["surface_raised"]};
+        border: 1px solid {p["border_strong"]};
+        border-radius: {r["lg"]}px;
+    }}
+    QLineEdit#PaletteInput {{ font-size: {fs["subtitle"]}px; padding: 8px 10px; }}
+    QListWidget#PaletteList {{ background: transparent; border: none; outline: none; }}
+    QListWidget#PaletteList::item {{
+        padding: 8px 10px;
+        border-radius: {r["sm"]}px;
+        color: {p["text_primary"]};
+    }}
+    QListWidget#PaletteList::item:selected {{ background-color: {p["surface_hover"]}; color: {p["text_primary"]}; }}
+    QListWidget#PaletteList::item:hover {{ background-color: {p["overlay"]}; }}
 
     /* ---------- Toast ---------- */
     QFrame#Toast {{
