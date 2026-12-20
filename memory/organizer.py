@@ -119,6 +119,18 @@ def memory_slots(memory: MemoryItem) -> dict[str, str]:
     return found
 
 
+def slot_text(memory: MemoryItem, slot: str) -> str:
+    """A fact's value as the user wrote it (accents kept), e.g. the name for a greeting."""
+    for name, pattern in _SLOTS:
+        if name != slot:
+            continue
+        match = pattern.search(memory.content)
+        if match is not None:
+            value = _VALUE_END.sub("", " ".join(match.group("value").split()), count=1)
+            return value.strip(" .")
+    return ""
+
+
 @dataclass
 class Conflict:
     slot: str  # e.g. "home" or "favorite:cor"

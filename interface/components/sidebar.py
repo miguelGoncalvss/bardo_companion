@@ -149,6 +149,10 @@ class Sidebar(QFrame):
     def compact(self) -> bool:
         return self._compact
 
+    def status_card(self) -> QWidget:
+        """The mascot card (anchor for the mascot's speech bubble)."""
+        return self._status_frame
+
     def set_mood(self, mood: str | None, detail: str = "") -> None:
         self._status_indicator.set_mood(mood, detail)
 

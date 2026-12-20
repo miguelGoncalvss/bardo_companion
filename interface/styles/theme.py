@@ -687,6 +687,12 @@ def build_stylesheet() -> str:
     QProgressBar#ContextBar::chunk {{ background-color: {p['accent']}; border-radius: 2px; }}
     QProgressBar#ContextBar[level="warning"]::chunk {{ background-color: {p['warning']}; }}
     QProgressBar#ContextBar[level="critical"]::chunk {{ background-color: {p['danger']}; }}
+    QFrame#SpeechBubble {{
+        background-color: {p['surface_raised']};
+        border: 1px solid {p['accent']};
+        border-radius: 12px;
+    }}
+    QLabel#SpeechText {{ color: {p['text_primary']}; font-size: 13px; }}
     QFrame#QuickPanel {{
         background-color: {p['surface']};
         border: 1px solid {p['border_strong']};

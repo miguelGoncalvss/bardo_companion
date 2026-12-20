@@ -669,6 +669,13 @@ class ChatPage(QWidget):
             self._create_new_conversation()
         self.focus_composer()
 
+    def open_conversation(self, conversation_id: str) -> None:
+        """Select a conversation (e.g. from the daily briefing)."""
+        if self._is_generating():
+            return
+        self._on_conversation_selected(conversation_id)
+        self._refresh_history_list()
+
     def focus_regions(self) -> list[QWidget]:
         """Areas F6 cycles through, in reading order."""
         return [self._history_panel.list, self._scroll_area, self._input_edit]

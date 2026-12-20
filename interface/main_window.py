@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 
 from PySide6.QtCore import QProcess, Qt, QTimer
@@ -13,12 +14,14 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBo
 
 from ai.schemas import HealthStatus
 from config.settings import is_frozen
+from core.briefing import Briefing, build_briefing
 from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.attachments import save_attachment
 from interface.components.mascot import mascot_icon
 from interface.components.sidebar import Sidebar
+from interface.components.speech_bubble import SpeechBubble
 from interface.first_run import FirstRunDialog, missing_requirements
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
@@ -163,6 +166,9 @@ class MainWindow(QMainWindow):
         self._home_page.refresh_activity()
 
         QTimer.singleShot(400, self._sidebar.wave)
+        self._bubble = SpeechBubble(self)
+        self._home_page.briefing_action.connect(self._on_briefing_action)
+        QTimer.singleShot(1200, self._show_daily_briefing)
         # Start in a text field, not on a menu button (which would show the keyboard focus ring).
         QTimer.singleShot(0, self._home_page.focus_quick_input)
 
@@ -174,6 +180,48 @@ class MainWindow(QMainWindow):
         args = sys.argv[1:] if is_frozen() else sys.argv
         if QProcess.startDetached(sys.executable, args):
             self.close()
+
+    # ----- daily briefing ----------------------------------------------------------------
+
+    def _build_briefing(self) -> Briefing:
+        orch = self._orchestrator
+        alerts: list[str] = []
+        try:
+            snapshot = self._system_monitor.get_snapshot()
+            alerts = [
+                orch.i18n.t(f"home.alert.{a.key}", value=f"{a.value:.0f}") for a in SystemAlerts().evaluate(snapshot)
+            ]
+        except Exception as exc:
+            logger.debug("No system snapshot for the briefing: %s", exc)
+        return build_briefing(
+            now=datetime.now().astimezone(),
+            t=orch.i18n.t,
+            memories=orch.long_term.list_memories(limit=500),
+            reminders=orch.reminders.pending(),
+            conversations=orch.context.conversations,
+            alerts=alerts,
+            conflicts=len(orch.memory_conflicts()),
+        )
+
+    def _show_daily_briefing(self) -> None:
+        try:
+            briefing = self._build_briefing()
+        except Exception as exc:
+            logger.warning("Could not build the daily briefing: %s", exc)
+            return
+        self._home_page.show_briefing(briefing)
+        today = datetime.now().date().isoformat()
+        if self._orchestrator.settings.last_briefing_date != today:
+            self._bubble.say(briefing.sentence, self._sidebar.status_card())
+            self._orchestrator.update_settings(last_briefing_date=today)
+
+    def _on_briefing_action(self, action: str) -> None:
+        kind, _, value = action.partition(":")
+        if kind == "open_chat" and value:
+            self._chat_page.open_conversation(value)
+            self._switch_page(self.PAGE_CHAT)
+        elif kind == "profile":
+            self._switch_page(self.PAGE_PROFILE)
 
     # ----- desktop tools and reminders -------------------------------------------------
 

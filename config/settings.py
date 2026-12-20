@@ -150,6 +150,8 @@ class AppSettings(BaseModel):
     strong_model: str = Field(default="")
     # Memory contradictions the user said are both true (keys from memory.organizer.Conflict).
     dismissed_conflicts: list[str] = Field(default_factory=list)
+    # Day (ISO date) the mascot last told the daily briefing, so it speaks once a day.
+    last_briefing_date: str = Field(default="")
     # Tool plugins the user switched on (file names in the plugins folder, without .py).
     enabled_plugins: list[str] = Field(default_factory=list)
     # Appearance (applied at start-up): "dark" | "light", and text size 0.9–1.25.

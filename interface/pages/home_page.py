@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import ClassVar
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -34,6 +35,7 @@ class HomePage(QWidget):
 
     quick_command_submitted = Signal(str)
     retry_connection_requested = Signal()
+    briefing_action = Signal(str)  # "open_chat:<id>" | "profile"
 
     def __init__(
         self,
@@ -61,6 +63,32 @@ class HomePage(QWidget):
         self._analyze_btn.clicked.connect(self._on_analyze_clicked)
         self._header.add_trailing(self._analyze_btn)
         layout.addWidget(self._header)
+
+        # Daily briefing
+        self._briefing = QFrame(self)
+        self._briefing.setObjectName("Card")
+        briefing_layout = QVBoxLayout(self._briefing)
+        briefing_layout.setContentsMargins(18, 14, 12, 14)
+        briefing_layout.setSpacing(8)
+        briefing_head = QHBoxLayout()
+        self._briefing_title = QLabel(self._briefing)
+        self._briefing_title.setObjectName("SectionTitle")
+        self._briefing_title.setStyleSheet("padding-top: 0px;")
+        briefing_head.addWidget(self._briefing_title, stretch=1)
+        close = QPushButton(self._briefing)
+        close.setObjectName("IconButton")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setIcon(make_icon("close", PALETTE["text_muted"], 13))
+        close.setIconSize(icon_size(13))
+        close.setFixedSize(px(26), px(26))
+        close.clicked.connect(lambda: self._briefing.setVisible(False))
+        briefing_head.addWidget(close)
+        briefing_layout.addLayout(briefing_head)
+        self._briefing_rows = QVBoxLayout()
+        self._briefing_rows.setSpacing(6)
+        briefing_layout.addLayout(self._briefing_rows)
+        self._briefing.setVisible(False)
+        layout.addWidget(self._briefing)
 
         # Resource alerts (disk almost full, RAM pressure)
         self._system_alert = QFrame(self)
@@ -204,9 +232,7 @@ class HomePage(QWidget):
 
             self._set_alert_severity("error")
             self._alert_title.setText(self._i18n.t("connection.offline_help_title"))
-            self._alert_body.setText(
-                self._i18n.t("connection.offline_help_body", url=url, model=model_name)
-            )
+            self._alert_body.setText(self._i18n.t("connection.offline_help_body", url=url, model=model_name))
             self._alert_banner.setVisible(True)
             return
 
@@ -226,14 +252,10 @@ class HomePage(QWidget):
             self._model_card.set_detail(detail)
             self._alert_banner.setVisible(False)
         else:
-            self._model_card.set_detail(
-                self._i18n.t("connection.model_missing", model=model_name)
-            )
+            self._model_card.set_detail(self._i18n.t("connection.model_missing", model=model_name))
             self._set_alert_severity("warning")
             self._alert_title.setText(self._i18n.t("connection.model_missing", model=model_name))
-            self._alert_body.setText(
-                self._i18n.t("connection.model_missing_help_body", url=url, model=model_name)
-            )
+            self._alert_body.setText(self._i18n.t("connection.model_missing_help_body", url=url, model=model_name))
             self._alert_banner.setVisible(True)
 
     def _set_alert_severity(self, severity: str) -> None:
@@ -242,6 +264,45 @@ class HomePage(QWidget):
         for widget in (self._alert_banner, self._alert_title):
             widget.setProperty("severity", severity)
             repolish(widget)
+
+    _BRIEFING_ICONS: ClassVar[dict[str, str]] = {
+        "reminders": "pin",
+        "unfinished": "chat",
+        "system": "alert",
+        "conflicts": "user",
+        "clear": "think",
+    }
+
+    def show_briefing(self, briefing) -> None:
+        """Fill the "Resumo do dia" card (items may carry an action button)."""
+        while self._briefing_rows.count():
+            item = self._briefing_rows.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+        for entry in briefing.items:
+            if entry.kind == "system":
+                continue  # already shown by the resource banner right below
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(10)
+            icon = QLabel()
+            icon.setPixmap(icon_pixmap(self._BRIEFING_ICONS.get(entry.kind, "think"), PALETTE["accent_text"], 16))
+            row_layout.addWidget(icon)
+            text = QLabel(entry.text)
+            text.setObjectName("BodyText")
+            text.setWordWrap(True)
+            row_layout.addWidget(text, stretch=1)
+            if entry.action:
+                button = QPushButton(self._i18n.t(f"briefing.action.{entry.action.split(':', 1)[0]}"))
+                button.setObjectName("GhostButton")
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                button.clicked.connect(lambda _c=False, a=entry.action: self.briefing_action.emit(a))
+                row_layout.addWidget(button)
+            self._briefing_rows.addWidget(row)
+        self._briefing_title.setText(f"{self._i18n.t('briefing.title')} · {briefing.greeting}")
+        self._briefing.setVisible(True)
 
     def focus_quick_input(self) -> None:
         self._quick_input.setFocus()
@@ -281,9 +342,7 @@ class HomePage(QWidget):
     def update_system_snapshot(self, snapshot: SystemSnapshot) -> None:
         self._last_snapshot = snapshot
         self._cpu_card.set_value(f"{snapshot.cpu_percent:.0f}%", snapshot.cpu_percent)
-        self._cpu_card.set_detail(
-            self._i18n.t("home.card.cpu_detail", cores=snapshot.cpu_cores, os=snapshot.os_name)
-        )
+        self._cpu_card.set_detail(self._i18n.t("home.card.cpu_detail", cores=snapshot.cpu_cores, os=snapshot.os_name))
 
         self._ram_card.set_value(f"{snapshot.ram_percent:.0f}%", snapshot.ram_percent)
         self._ram_card.set_detail(
