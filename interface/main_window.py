@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 
-from PySide6.QtCore import QProcess, Qt, QTimer
+from PySide6.QtCore import QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
@@ -46,6 +46,10 @@ logger = logging.getLogger(__name__)
 
 class MainWindow(QMainWindow):
     """Primary desktop shell for Bardo."""
+
+    # Activity can be recorded from worker threads (indexing, chat): this signal brings it
+    # to the GUI thread before any widget is touched.
+    _activity_arrived = Signal(object)
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
@@ -128,7 +132,9 @@ class MainWindow(QMainWindow):
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
         self._orchestrator.i18n.subscribe(self._on_language_changed)
-        self._orchestrator.activity_log.subscribe(self._on_activity_recorded)
+        self._activity_arrived.connect(self._on_activity_recorded)
+        self._activity_listener = self._activity_arrived.emit
+        self._orchestrator.activity_log.subscribe(self._activity_listener)
 
         # Tray icon, notifications and the Ctrl+Alt+B quick-ask box.
         self._tray = TrayController(self)
@@ -534,6 +540,7 @@ class MainWindow(QMainWindow):
             self._health_worker = None
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._orchestrator.activity_log.unsubscribe(self._activity_listener)
         self._monitor_timer.stop()
         self._reminder_timer.stop()
         if self._hotkey is not None:

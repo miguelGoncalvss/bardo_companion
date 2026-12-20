@@ -65,6 +65,9 @@ class OllamaClient:
         self._request_timeout = request_timeout
         self._external_client = http_client is not None
         self._client = http_client or self._create_client()
+        # Clients replaced by configure(): requests already running on them (a long
+        # embedding batch, a stream) finish there; they are closed with this instance.
+        self._retired: list[httpx.Client] = []
         self._stream_lock = threading.Lock()
         self._active_response: httpx.Response | None = None
 
@@ -87,27 +90,33 @@ class OllamaClient:
         connect_timeout: float | None = None,
         request_timeout: float | None = None,
     ) -> None:
-        """Update endpoint or timeout configuration and recreate the internal HTTP client."""
-        if base_url is not None:
-            self._base_url = base_url.rstrip("/")
-        if connect_timeout is not None:
-            self._connect_timeout = connect_timeout
-        if request_timeout is not None:
-            self._request_timeout = request_timeout
+        """Update endpoint or timeouts; the HTTP client is recreated only when one changed.
 
+        The previous client is not closed here: closing it would break requests still
+        running on it in other threads (e.g. knowledge indexing) with a socket error.
+        """
+        wanted = (
+            base_url.rstrip("/") if base_url is not None else self._base_url,
+            connect_timeout if connect_timeout is not None else self._connect_timeout,
+            request_timeout if request_timeout is not None else self._request_timeout,
+        )
+        if wanted == (self._base_url, self._connect_timeout, self._request_timeout):
+            return
+        self._base_url, self._connect_timeout, self._request_timeout = wanted
         if not self._external_client:
-            old_client = self._client
+            self._retired.append(self._client)
             self._client = self._create_client()
-            try:
-                old_client.close()
-            except Exception as exc:
-                logger.debug("Ignoring error while closing previous HTTP client: %s", exc)
 
     def close(self) -> None:
         """Close the underlying HTTP client if owned by this instance."""
         self.cancel_active_stream()
         if not self._external_client:
-            self._client.close()
+            for client in [*self._retired, self._client]:
+                try:
+                    client.close()
+                except Exception as exc:
+                    logger.debug("Ignoring error while closing HTTP client: %s", exc)
+            self._retired.clear()
 
     def cancel_active_stream(self) -> None:
         """Abort any in-flight streaming HTTP response immediately."""
@@ -322,17 +331,11 @@ class OllamaClient:
             response.raise_for_status()
             payload = response.json()
         except httpx.ConnectError as exc:
-            raise OllamaConnectionError(
-                f"Cannot connect to Ollama at {self._base_url}."
-            ) from exc
+            raise OllamaConnectionError(f"Cannot connect to Ollama at {self._base_url}.") from exc
         except httpx.TimeoutException as exc:
-            raise OllamaTimeoutError(
-                f"Timed out waiting for Ollama at {self._base_url}."
-            ) from exc
+            raise OllamaTimeoutError(f"Timed out waiting for Ollama at {self._base_url}.") from exc
         except httpx.HTTPStatusError as exc:
-            raise OllamaResponseError(
-                f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text}"
-            ) from exc
+            raise OllamaResponseError(f"Ollama returned HTTP {exc.response.status_code}: {exc.response.text}") from exc
         except (ValueError, httpx.HTTPError, RuntimeError) as exc:
             raise OllamaResponseError(f"Invalid response from Ollama /api/tags: {exc}") from exc
 
@@ -394,14 +397,10 @@ class OllamaClient:
 
                 if response.status_code == 404:
                     error_body = self._extract_error_message(response)
-                    raise OllamaModelError(
-                        f"Model '{model}' not found in Ollama. {error_body}".strip()
-                    )
+                    raise OllamaModelError(f"Model '{model}' not found in Ollama. {error_body}".strip())
                 if response.status_code >= 400:
                     error_body = self._extract_error_message(response)
-                    raise OllamaResponseError(
-                        f"Ollama /api/chat failed ({response.status_code}): {error_body}"
-                    )
+                    raise OllamaResponseError(f"Ollama /api/chat failed ({response.status_code}): {error_body}")
 
                 for raw_line in response.iter_lines():
                     if cancel_event is not None and cancel_event.is_set():
@@ -413,13 +412,9 @@ class OllamaClient:
         except GenerationCancelledError:
             raise
         except httpx.ConnectError as exc:
-            raise OllamaConnectionError(
-                f"Cannot connect to Ollama at {self._base_url}."
-            ) from exc
+            raise OllamaConnectionError(f"Cannot connect to Ollama at {self._base_url}.") from exc
         except httpx.TimeoutException as exc:
-            raise OllamaTimeoutError(
-                f"Ollama timed out after {self._request_timeout:.0f}s."
-            ) from exc
+            raise OllamaTimeoutError(f"Ollama timed out after {self._request_timeout:.0f}s.") from exc
         except httpx.HTTPError as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise GenerationCancelledError("Generation cancelled by user.") from exc
