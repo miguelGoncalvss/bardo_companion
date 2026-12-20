@@ -63,6 +63,11 @@ def sources_from_tools(results: list[ToolResult]) -> list[Source]:
     for result in results:
         if not result.success:
             continue
+        if result.tool_name == "clean_image_metadata":
+            # The clean copies are handed back with the reply (shown as thumbnails).
+            for item in result.data.get("items", []) or []:
+                found.setdefault(item["path"], Source(title=item["name"], target=item["path"]))
+            continue
         for item in result.data.get("results", []) or []:
             if result.tool_name == "search_knowledge" and item.get("path"):
                 target, title = item["path"], item.get("source")
@@ -71,7 +76,7 @@ def sources_from_tools(results: list[ToolResult]) -> list[Source]:
             else:
                 continue
             found.setdefault(target, Source(title=str(title or target), target=target))
-    return list(found.values())[:8]
+    return list(found.values())[:24]
 
 
 class BardoAssistant:

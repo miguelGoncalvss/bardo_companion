@@ -64,6 +64,7 @@ from interface.undo import pending_deletes
 from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
 from knowledge.documents import SUPPORTED_EXTENSIONS
 from memory.long_term import MemoryCategory
+from tools.image_metadata import CATEGORIES, wants_metadata_clean
 from tools.registry import ToolResult
 from voice.recorder import MicRecorder
 from voice.stt import SpeechToText, stt_available
@@ -725,10 +726,11 @@ class ChatPage(QWidget):
 
     def _attach_image(self, source) -> None:
         if not self._vision_allowed():
+            # The model can't see it, but Bardo can still strip its metadata.
             self._show_notice(
-                self._i18n.t("chat.attach_no_vision", model=self._orchestrator.model_manager.active_model), "warning"
+                self._i18n.t("chat.attach_no_vision_clean", model=self._orchestrator.model_manager.active_model),
+                "warning",
             )
-            return
         path = save_attachment(source)
         if path:
             self._composer.add_attachment(path)
@@ -896,8 +898,16 @@ class ChatPage(QWidget):
         if self._is_generating():
             return
         text = self._composer.text().strip()
-        images = self._composer.image_attachments() if self._vision_allowed() else []
+        attached = self._composer.image_attachments()
         files = self._composer.file_attachments()
+        if attached and wants_metadata_clean(text):
+            self._clean_images_turn(text, attached)
+            return
+        images = attached if self._vision_allowed() else []
+        if attached and not images:
+            self._show_notice(
+                self._i18n.t("chat.attach_no_vision", model=self._orchestrator.model_manager.active_model), "warning"
+            )
         if not text and not images and not files:
             return
         if not text:
@@ -960,6 +970,62 @@ class ChatPage(QWidget):
         self._worker.failed.connect(self._on_generation_failed)
         self._worker.finished.connect(self._on_worker_thread_done)
         self._worker.start()
+
+    # ----- "tira os metadados": answered here, without the model -----------------------
+
+    def _clean_images_turn(self, text: str, images: list[str]) -> None:
+        """Strip the metadata of the attached images and hand the clean copies back."""
+        self._commit_pending_clear()
+        self._refresh_topic(pending_text=text)
+        self._idle_reset_timer.stop()
+        self._hide_suggestion()
+        self._error_banner.setVisible(False)
+        self._memory_notice.setVisible(False)
+        self._composer.clear_silently()
+        self._composer.clear_attachments()
+        if not self._message_widgets:
+            self._clear_message_widgets()
+        self._maybe_day_separator(None)
+        self._insert_bubble(self._make_bubble("user", text, images=images))
+
+        result, answer = self._orchestrator.clean_attached_images(text, images, self._clean_reply)
+        bubble = self._make_bubble("assistant", answer.content, message=answer)
+        self._insert_bubble(bubble)
+        bubble.set_sources(answer.sources, self._i18n.t("chat.sources"))
+        self._orchestrator.activity_log.record(
+            "home.activity.tool_executed",
+            BardoState.SUCCESS if result.success else BardoState.ERROR,
+            tool=self._tool_label(result.tool_name),
+            status=self._i18n.t(f"tools.audit.status.{'success' if result.success else 'error'}"),
+        )
+        self._set_mood(None)
+        self._orchestrator.set_state(BardoState.SUCCESS if result.success else BardoState.IDLE)
+        self._idle_reset_timer.start()
+        self._refresh_history_list()
+        self._refresh_context_meter()
+        self._scroll_to_bottom()
+        self.tools_updated.emit()
+
+    def _clean_reply(self, result: ToolResult) -> str:
+        """Bardo's answer after cleaning images (Markdown)."""
+        t = self._i18n.t
+        if result.denied:
+            return t("clean.reply.disabled")
+        data = result.data
+        lines: list[str] = []
+        cleaned = data.get("items", [])
+        if cleaned:
+            removed = [t(f"clean.cat.{cat}") for cat in CATEGORIES if cat in data.get("removed", [])]
+            lines.append(
+                t("clean.reply.done_one" if len(cleaned) == 1 else "clean.reply.done_many", count=len(cleaned))
+            )
+            lines.append(t("clean.reply.removed", items=", ".join(removed)) if removed else t("clean.reply.nothing"))
+            lines.append(t("clean.reply.where", folder=data.get("folder", "")))
+        for problem in data.get("problems", []):
+            lines.append(t("clean.reply.problem", name=problem.get("name", ""), error=problem.get("error", "")))
+        if not cleaned:
+            lines.append(t("clean.reply.failed"))
+        return "\n\n".join(lines)
 
     def _on_thinking_received(self, delta: str) -> None:
         bubble = self._active_assistant_bubble
@@ -1132,9 +1198,12 @@ class ChatPage(QWidget):
         self._stream_status.setVisible(True)
 
     def _on_tool_finished(self, result: ToolResult) -> None:
-        image = result.data.get("image_path") if result.success else None
-        if image and self._active_assistant_bubble is not None:
-            self._active_assistant_bubble.add_images([str(image)])
+        if result.success and self._active_assistant_bubble is not None:
+            # Screenshots and clean copies of photos show in the reply as thumbnails.
+            image = result.data.get("image_path")
+            shown = ([str(image)] if image else []) + [str(p) for p in result.data.get("clean_images", [])]
+            if shown:
+                self._active_assistant_bubble.add_images(shown)
         status_key = "denied" if result.denied else ("success" if result.success else "error")
         self._orchestrator.activity_log.record(
             "home.activity.tool_executed",
@@ -1327,6 +1396,11 @@ class ChatPage(QWidget):
             parent=self._messages_container,
         )
         self._setup_thinking_labels(bubble)
+        if role == "assistant":
+            bubble.image_menu_labels = {
+                key: self._i18n.t(f"image.menu.{key}")
+                for key in ("open", "save_as", "show_in_folder", "copy", "save_title")
+            }
         bubble.copied.connect(self._on_copied)
         t = self._i18n.t
         if bubble.copy_button is not None:

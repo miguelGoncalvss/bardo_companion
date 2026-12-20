@@ -21,6 +21,7 @@ env/
 htmlcov/
 
 # Local runtime data
+imagens_limpas/
 data/*.json
 data/*.db
 data/*.sqlite

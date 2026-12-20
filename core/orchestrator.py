@@ -9,7 +9,7 @@ from pathlib import Path
 from ai.model_manager import ModelManager
 from ai.ollama_client import OllamaClient
 from ai.prompts import CUSTOM_PREFIX, PersonalityProfile, PromptBuilder
-from ai.schemas import ChatOptions, HealthStatus
+from ai.schemas import ChatMessage, ChatOptions, HealthStatus
 from config.settings import (
     AppSettings,
     SettingsStore,
@@ -35,7 +35,7 @@ from memory.reminders import ReminderStore
 from memory.short_term import ShortTermMemory
 from monitoring.system_monitor import SystemMonitor
 from tools.plugins import PluginManager
-from tools.registry import ToolRegistry, create_default_tool_registry
+from tools.registry import ToolRegistry, ToolResult, create_default_tool_registry
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,14 @@ class BardoOrchestrator:
             reminder_store=self.reminders,
             notes_dir=Path(self.settings.notes_directory),
             on_note_saved=self._on_note_saved,
+        )
+        from tools.image_metadata import CleanImageMetadataTool
+
+        self.tool_registry.register(
+            CleanImageMetadataTool(
+                output_dir=lambda: Path(self.settings.clean_images_directory).expanduser(),
+                attached_images=self.last_attached_images,
+            )
         )
 
         self.client = client or OllamaClient(
@@ -289,6 +297,37 @@ class BardoOrchestrator:
             think=self.model_manager.resolve_think(self.settings.think_enabled),
             keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
         )
+
+    def clean_attached_images(
+        self, text: str, images: list[str], reply: Callable[[ToolResult], str]
+    ) -> tuple[ToolResult, ChatMessage]:
+        """Strip the metadata of images the user just sent, without asking the model.
+
+        Records the user's message, runs clean_image_metadata (audited like any tool call)
+        and records ``reply(result)`` as Bardo's answer, with the clean copies as sources.
+        """
+        from core.assistant import sources_from_tools
+
+        self.context.append_message(ChatMessage(role="user", content=text, images=list(images)))
+        result = self.tool_registry.execute_tool(
+            "clean_image_metadata", {}, conversation_id=self.context.active_conversation.id
+        )
+        answer = ChatMessage(role="assistant", content=reply(result), sources=sources_from_tools([result]))
+        self.context.append_message(answer)
+        return result, answer
+
+    def last_attached_images(self) -> list[tuple[Path, str]]:
+        """(original file, name) of the images attached to the latest user message.
+
+        Attachments are downscaled copies; the full-size file the user picked is read when
+        it still exists (see tools.image_metadata.origin_of).
+        """
+        from tools.image_metadata import origin_of
+
+        for message in reversed(self.context.active_conversation.messages):
+            if message.role == "user":
+                return [origin_of(path) for path in message.images]
+        return []
 
     def route(self, text: str, has_images: bool = False, has_documents: bool = False) -> RouteDecision:
         """Which model answers this message (routing off → always the default model)."""

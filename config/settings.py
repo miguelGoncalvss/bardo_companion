@@ -146,6 +146,10 @@ class AppSettings(BaseModel):
     auto_speak_replies: bool = Field(default=False)
     # Folder where save_note writes Markdown notes (also part of the knowledge base).
     notes_directory: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "Bardo Notas"))
+    # Folder where clean_image_metadata saves the metadata-free copies of images.
+    clean_images_directory: str = Field(
+        default_factory=lambda: str(Path.home() / "Documents" / "Bardo" / "imagens_limpas")
+    )
     # Model routing: hard messages (Pensar on, documents, long/code/analysis requests) go
     # to ``strong_model``; everything else to ``default_model``. Off until enabled.
     model_routing: bool = Field(default=False)

@@ -43,6 +43,11 @@ def save_attachment(source: QImage | str | Path, folder: Path | None = None) -> 
         target = target_dir / f"{uuid.uuid4().hex[:16]}.jpg"
         rgb = image.convertToFormat(QImage.Format.Format_RGB888)
         ok = rgb.save(str(target), "JPG", 90)  # type: ignore[call-overload]  # stub says bytes; runtime wants str
+    if ok and not isinstance(source, QImage):
+        # The full-size file is needed later, e.g. to strip its metadata.
+        from tools.image_metadata import remember_origin
+
+        remember_origin(target, source)
     return str(target) if ok else None
 
 

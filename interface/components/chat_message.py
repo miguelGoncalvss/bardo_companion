@@ -28,6 +28,12 @@ from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
 from interface.styles.theme import PALETTE, px
 
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp")
+
+
+def _is_local_image(target: str) -> bool:
+    return not target.startswith(("http://", "https://")) and target.lower().endswith(_IMAGE_SUFFIXES)
+
 
 class _AutoHeightTextBrowser(QTextBrowser):
     """QTextBrowser that automatically adjusts its height to match its rich document."""
@@ -120,6 +126,9 @@ class ChatMessageWidget(QWidget):
         self.images = list(images or [])
         self.files = list(files or [])
         self._media_host: QWidget | None = None
+        self._shown_images: set[str] = set()
+        # Right-click menu on images Bardo hands back (see ImageThumb.menu_labels).
+        self.image_menu_labels: dict[str, str] | None = None
         self.code_blocks: list[str] = []
         self._sources_host: QWidget | None = None
         self.stats: GenerationStats | None = None  # shown under assistant replies, if any
@@ -318,11 +327,16 @@ class ChatMessageWidget(QWidget):
         self._role_label.setText(label)
 
     def add_images(self, paths: list[str]) -> None:
-        """Show images a tool attached to this reply (screenshot previews)."""
+        """Show images a tool attached to this reply (screenshots, clean copies of photos)."""
         if self._media_host is None:
             return
         for path in paths:
-            self._media_row.addWidget(ImageThumb(path, height=140, parent=self._media_host))
+            if path in self._shown_images:
+                continue
+            self._shown_images.add(path)
+            self._media_row.addWidget(
+                ImageThumb(path, height=140, parent=self._media_host, menu_labels=self.image_menu_labels)
+            )
         self._media_host.setVisible(self._media_row.count() > 0)
         self._media_row.invalidate()
 
@@ -337,6 +351,11 @@ class ChatMessageWidget(QWidget):
         """
         if self._sources_host is None:
             return
+        # Image files (e.g. clean copies of photos) show as thumbnails, not chips.
+        images = [s.target for s in sources if _is_local_image(s.target)]
+        if images:
+            self.add_images(images)
+            sources = [s for s in sources if s.target not in images]
         while self._sources_row.count():
             item = self._sources_row.takeAt(0)
             widget = item.widget() if item is not None else None
