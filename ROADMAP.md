@@ -77,6 +77,15 @@
 - ✅ Tamanho do texto (90–125%) · ✅ tema claro · ✅ navegação completa por teclado (F6, setas, F2/Delete, anel de foco).
 - ✅ Roteamento de modelos (rápido × forte, desligado por padrão) · ✅ plugins de ferramentas (pasta de plugins, ativação um a um).
 
+### ✅ Um Bardo que se lembra e se antecipa
+- ✅ **Resumo do dia** ao abrir: saudação com seu nome, lembretes de hoje, a conversa que ficou de ontem, alerta do sistema e memórias a confirmar. O mascote conta numa frase (uma vez por dia) e o Início mostra um card com atalhos.
+- ✅ **Memória que se organiza:** junta memórias repetidas (por palavras ou significado) e marca contradições ("moro em SP" × "moro em Campinas"), perguntando qual vale.
+- ✅ **Perfil** — "O que o Bardo sabe sobre você", agrupado em pessoal, trabalho, saúde e preferências.
+
+### ✅ Personalidade e mascote
+- ✅ O mascote reage ao assunto: óculos escuros (viagem), chapéu de chef (receitas), fones (música), capelo (estudos).
+- ✅ Estilos de personalidade criados por você (nome, descrição e características), além dos 4 prontos.
+
 ### ⬜ Ainda em aberto
 - ⬜ Criptografia opcional do banco.
 - ⬜ Instalador (Inno Setup), atualização automática e iniciar com o Windows.

@@ -13,7 +13,9 @@
 | **Chat** | Streaming Markdown with highlighted code (one-click **copy**), a **"Pensar"** toggle (reasoning on/off), visible reasoning that folds away when the answer starts, per-reply stats (time, tokens, tok/s, GPU), image attachments for vision models (button, drag & drop, Ctrl+V), **regenerate**, **edit and resend**, **clickable sources** under answers, and "quer que eu lembre disso?" when you share a preference. |
 | **History** | Search titles and message text, rename, pin to top, export to **Markdown** or **PDF**. |
 | **Quick ask** | **Ctrl+Alt+B** from any app opens a floating box that answers in place; tray icon and desktop notifications. |
-| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. |
+| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. Duplicates merge themselves and contradictions ("moro em SP" × "moro em Campinas") ask which one holds. |
+| **Profile** | "O que o Bardo sabe sobre você": your memories grouped into personal, work, health and preferences, with one-click forget. |
+| **Daily briefing** | When you open Bardo: today's reminders, the chat you left yesterday, a system alert — the mascot says it in one sentence, once a day. |
 | **Knowledge** | Index folders of Markdown, text, code, **PDF** and **Word**; Bardo searches them with the `search_knowledge` tool and cites the source file. Past conversations are searchable too. |
 | **Tools** | `get_system_info`, `list_processes`, `search_files`, `read_file`, `analyze_storage`, `open_application`, `search_knowledge`, `search_conversations`, `set_reminder` / `list_reminders` / `cancel_reminder`, `save_note`, `capture_screen`, `read_clipboard`, `web_search` (off by default). Anything that touches your screen, clipboard, files or apps asks first; every call is validated and audited. |
 | **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU, and a warning when other AI apps (AnythingLLM, LM Studio…) crowd the GPU. |
@@ -21,10 +23,10 @@
 | **Appearance** | Dark or light theme and text size (90–125%), in Settings → Aparência. |
 | **Models** | Optional routing: simple messages to the fast model, hard ones (Pensar, documents, long/code/analysis) to a strong model you pick. |
 | **Plugins** | Drop a `.py` defining `bardo_tools()` into `%APPDATA%\Bardo\plugins` and enable it on the Tools page (example: `plugins/examples/roll_dice.py`). |
-| **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…6 pages · F6 regions · Ctrl+Alt+B quick ask · F1 list. Full keyboard navigation with visible focus. |
+| **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…7 pages · F6 regions · Ctrl+Alt+B quick ask · F1 list. Full keyboard navigation with visible focus. |
 | **Voice** | Hold-to-talk dictation (faster-whisper) and spoken replies (Piper), all offline. |
-| **Personality** | Four styles (balanced, technical, friendly, teacher) plus your own instructions. |
-| **Mascot** | A pixel-art bard that reacts to what happens in the chat: listening, thinking, writing, coding (nerd glasses), searching, saving a memory, dozing… |
+| **Personality** | Four styles (balanced, technical, friendly, teacher), **styles you create** (name + traits), plus your own instructions. |
+| **Mascot** | A pixel-art bard that reacts to what happens in the chat: listening, thinking, writing, coding (nerd glasses), searching, saving a memory, dozing… and dresses for the topic: sunglasses for travel, chef's hat for recipes, headphones for music, grad cap for studying. |
 | **Languages** | Portuguese (default) and English, switchable live. |
 
 ---
