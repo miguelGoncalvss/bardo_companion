@@ -38,7 +38,7 @@ def snap(value: float) -> int:
 
 # ----- motion -------------------------------------------------------------------------
 # hover: small state changes · panel: drawers, toasts, popovers · page: page changes.
-MOTION_MS: dict[str, int] = {"hover": 120, "panel": 180, "page": 240}
+MOTION_MS: dict[str, int] = {"hover": 120, "panel": 180, "slide": 220, "page": 240}
 
 # ----- icons --------------------------------------------------------------------------
 ICON_SIZE: dict[str, int] = {"inline": 16, "nav": 20}

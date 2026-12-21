@@ -130,7 +130,8 @@ def test_three_width_bands(window) -> None:
     assert chat._drawer and not chat._history_panel.isVisible()
     chat._toggle_history()  # compact: a drawer over the chat, closed by the scrim
     assert chat._history_panel.isVisible() and chat._scrim.isVisible()
-    chat._scrim.click()
+    chat._scrim.click()  # the drawer slides out
+    pump(40)
     assert not chat._history_panel.isVisible()
     grid = ResponsiveGrid(min_column_width=200)
     for _ in range(4):
@@ -139,3 +140,26 @@ def test_three_width_bands(window) -> None:
         grid.add_widget(QWidget())
     assert grid.columns_for(700) == 2  # 2 × 2, not 3 + 1
     assert grid.columns_for(900) == 4
+
+
+def test_main_sidebar_collapses_and_expands_on_demand(tmp_path) -> None:
+    from config.settings import SettingsStore
+    from core.orchestrator import BardoOrchestrator
+    from interface.main_window import MainWindow
+    from tests.test_ui_smoke import _get_qapp
+
+    app = _get_qapp()
+    orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), db_path=tmp_path / "n.db")
+    window = MainWindow(orch)
+    window.resize(1440, 900)
+    window.show()
+    app.processEvents()
+    assert not window._sidebar.compact  # wide window: full sidebar
+    window._sidebar._collapse_btn.click()
+    assert window._sidebar.compact and orch.settings.sidebar_mode == "collapsed"
+    window.resize(1500, 900)
+    app.processEvents()
+    assert window._sidebar.compact  # the choice survives a resize
+    window._sidebar._collapse_btn.click()
+    assert not window._sidebar.compact and orch.settings.sidebar_mode == "expanded"
+    window.close()

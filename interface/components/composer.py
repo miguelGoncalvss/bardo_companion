@@ -106,6 +106,25 @@ class Composer(QFrame):
         self.think_button.setFixedHeight(px(28))
         bar.addWidget(self.think_button, alignment=Qt.AlignmentFlag.AlignVCenter)
 
+        # "Programador": answer with the programming model, whatever the question.
+        self.code_button = QPushButton(self)
+        self.code_button.setObjectName("ToggleChip")
+        self.code_button.setCheckable(True)
+        self.code_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.code_button.setIconSize(icon_size(15))
+        self.code_button.setFixedHeight(px(28))
+        self.code_button.setVisible(False)
+        bar.addWidget(self.code_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        # "Pasta": the project folder BardoCode works in during this conversation.
+        self.folder_button = QPushButton(self)
+        self.folder_button.setObjectName("IconButton")
+        self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.folder_button.setIcon(make_icon("folder", PALETTE["text_secondary"], 17))
+        self.folder_button.setIconSize(icon_size(17))
+        self.folder_button.setFixedSize(px(30), px(30))
+        bar.addWidget(self.folder_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+
         self.attach_button = QPushButton(self)
         self.attach_button.setObjectName("IconButton")
         self.attach_button.setCursor(Qt.CursorShape.PointingHandCursor)

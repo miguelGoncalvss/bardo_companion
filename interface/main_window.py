@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 
-from PySide6.QtCore import QProcess, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
 
@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
     # Activity can be recorded from worker threads (indexing, chat): this signal brings it
     # to the GUI thread before any widget is touched.
     _activity_arrived = Signal(object)
+    _update_found = Signal(object)  # core.updates.Release
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
@@ -65,9 +66,12 @@ class MainWindow(QMainWindow):
         orchestrator: BardoOrchestrator,
         system_monitor: SystemMonitor | None = None,
         parent: QWidget | None = None,
+        manage_model: bool = False,
     ) -> None:
         super().__init__(parent)
         self._orchestrator = orchestrator
+        self._manage_model = manage_model  # preload at start, release at exit (the real app)
+        self._preloaded = False
         self._system_monitor = system_monitor or SystemMonitor()
         self._health_worker: HealthCheckWorker | None = None
 
@@ -79,9 +83,16 @@ class MainWindow(QMainWindow):
 
         # Tools that need the UI thread (screen, clipboard) — before the Tools page lists them.
         self._gui = GuiBridge(self)
+        from tools.desktop import ClipboardHistory
+
+        self.clipboard_history = ClipboardHistory()
+        clipboard = QGuiApplication.clipboard()
+        clipboard.dataChanged.connect(lambda: self.clipboard_history.add(clipboard.text()))
         self._orchestrator.register_desktop_tools(
             capture_screen=lambda: self._gui.call(self._grab_screen),
             read_clipboard=lambda: self._gui.call(lambda: QGuiApplication.clipboard().text()),
+            capture_png=lambda: self._gui.call(self._grab_screen_png),
+            clipboard_history=self.clipboard_history,
         )
 
         root = QWidget(self)
@@ -130,6 +141,10 @@ class MainWindow(QMainWindow):
         self._settings_page.restart_requested.connect(self.restart_app)
         self._settings_page.theme_changed.connect(self.apply_theme)
         self._knowledge_page.indexing_finished.connect(self._on_indexing_finished)
+        self._knowledge_page.ask_document.connect(self._ask_about_document)
+        self._sidebar.collapse_toggle_requested.connect(self._toggle_sidebar)
+        self._update_found.connect(self._on_update_found)
+        QTimer.singleShot(4000, self._maybe_check_updates)
 
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
@@ -151,6 +166,7 @@ class MainWindow(QMainWindow):
         self._chat_page.reply_progress.connect(self._on_reply_progress)
         self._chat_page.reply_completed.connect(self._on_reply_completed)
         self._chat_page.reply_failed.connect(self._on_reply_failed)
+        self._chat_page.attention_requested.connect(self._on_attention_requested)
         self._chat_page.mood_changed.connect(self._on_mood_for_quick)
         self._chat_page.topic_changed.connect(self._quick.mascot.set_accessory)
         self._hotkey: GlobalHotkey | None = None
@@ -245,6 +261,17 @@ class MainWindow(QMainWindow):
         if screen is None:
             return None
         return save_attachment(screen.grabWindow(0).toImage())
+
+    @staticmethod
+    def _grab_screen_png() -> bytes | None:
+        """Full-resolution screenshot as PNG bytes (for OCR; never stored)."""
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is None:
+            return None
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        screen.grabWindow(0).save(buffer, "PNG")  # type: ignore[call-overload]
+        return bytes(buffer.data().data())
 
     def _check_reminders(self) -> None:
         try:
@@ -474,6 +501,21 @@ class MainWindow(QMainWindow):
         if self._quick_waiting and self._quick.isVisible():
             self._quick.show_answer(text)
 
+    def _on_attention_requested(self, title: str, body: str) -> None:
+        """Bardo waits for a yes/no in the chat: make sure the question is found."""
+        t = self._orchestrator.i18n.t
+        if self._quick_waiting:  # asked from the quick box: the answer is given in the chat
+            self._switch_page(self.PAGE_CHAT)
+            self.bring_to_front()
+        elif not self.isActiveWindow():
+            self._switch_page(self.PAGE_CHAT)  # there when they come back
+            QApplication.alert(self)
+            self.notify(title, body)
+        elif self._stack.currentIndex() != self.PAGE_CHAT:
+            self._toast.show_message(
+                title, t("chat.confirm.see"), lambda: self._switch_page(self.PAGE_CHAT), seconds=20.0
+            )
+
     def _on_reply_completed(self, text: str) -> None:
         from_quick = self._quick_waiting
         self._quick_waiting = False
@@ -557,8 +599,30 @@ class MainWindow(QMainWindow):
         if entry.message_key == "home.activity.memory_saved":
             self._sidebar.set_mood("memory")  # heart + "Anotado!" for a moment
 
+    def _apply_sidebar_mode(self, animate: bool = False) -> None:
+        mode = self._orchestrator.settings.sidebar_mode
+        compact = {"collapsed": True, "expanded": False}.get(mode, band(self.width()) != "wide")
+        self._sidebar.set_compact(compact, animate=animate)
+
+    def _toggle_sidebar(self) -> None:
+        """The collapse button: the opposite of what is shown now, remembered."""
+        self._orchestrator.update_settings(sidebar_mode="expanded" if self._sidebar.compact else "collapsed")
+        self._apply_sidebar_mode(animate=True)
+
+    def _apply_autostart(self) -> None:
+        from interface import autostart
+
+        wanted = self._orchestrator.settings.start_with_windows
+        if wanted != autostart.is_enabled():
+            autostart.set_enabled(wanted)
+
+    def _ask_about_document(self, title: str) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.ask_about_document(title)
+
     def _on_settings_applied(self) -> None:
         set_reduce_motion(self._orchestrator.settings.reduce_motion)
+        self._apply_autostart()
         self._chat_page.sync_settings()
         self._memory_hub.refresh()
         self._tools_page.refresh_view()
@@ -588,7 +652,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         """The sidebar is full only in the wide band (≥ 1280 px); an icon rail otherwise."""
         super().resizeEvent(event)
-        self._sidebar.set_compact(band(self.width()) != "wide")
+        self._apply_sidebar_mode()
         if hasattr(self, "_toast"):
             self._toast.reposition()
 
@@ -642,10 +706,49 @@ class MainWindow(QMainWindow):
 
     def _on_health_check_completed(self, status: HealthStatus) -> None:
         self._orchestrator.update_health(status)
+        self._maybe_preload_model(status)
         self._home_page.update_health(status)
         self._settings_page.update_health(status)
         self._chat_page.sync_thinking_support()
         self._maybe_first_run()
+
+    def _maybe_check_updates(self) -> None:
+        """Once per start, if the user turned it on: is there a newer Bardo on GitHub?"""
+        if not self._manage_model or not self._orchestrator.settings.check_updates:
+            return
+        import threading
+
+        from config.settings import APP_VERSION
+        from core.updates import check_for_update
+
+        def work() -> None:
+            release = check_for_update(APP_VERSION)
+            if release is not None:
+                self._update_found.emit(release)
+
+        threading.Thread(target=work, name="bardo-updates", daemon=True).start()
+
+    def _on_update_found(self, release) -> None:
+        if release.version == self._orchestrator.settings.last_update_seen:
+            return  # already told about this one
+        self._orchestrator.update_settings(last_update_seen=release.version)
+        t = self._orchestrator.i18n.t
+        self.notify(t("update.title"), t("update.body", version=release.version))
+        self._orchestrator.activity_log.record(
+            "update.activity", BardoState.SUCCESS, version=release.version, url=release.url
+        )
+
+    def _maybe_preload_model(self, status: HealthStatus) -> None:
+        """Once per session: load the model in the background so the first answer is quick."""
+        if not self._manage_model or self._preloaded or not self._orchestrator.settings.keep_model_ready:
+            return
+        active = self._orchestrator.model_manager.active_model
+        if not status.available or not any(m.name == active for m in status.models):
+            return
+        self._preloaded = True
+        import threading
+
+        threading.Thread(target=self._orchestrator.preload_model, name="bardo-preload", daemon=True).start()
 
     def _maybe_first_run(self) -> None:
         """Offer the first-run assistant once, and only when something is missing."""
@@ -701,6 +804,11 @@ class MainWindow(QMainWindow):
         self._tray.hide()
         # Indexing writes to the database: stop it before the database is closed.
         self._knowledge_page.shutdown_worker(5000)
+        if self._manage_model:
+            try:
+                self._orchestrator.release_model()  # give the GPU back to other programs
+            except Exception as exc:
+                logger.info("Could not release the model: %s", exc)
         # Close client and cancel active streams first so blocked sockets unblock promptly.
         self._orchestrator.shutdown()
         self._chat_page.shutdown_worker(3000)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -44,6 +45,7 @@ from interface.components.layout import PageHeader, card, page_top, scroll_page
 from interface.components.tabs import SegmentedTabs
 from interface.components.wrap_check import WrappingCheckBox
 from interface.log_viewer import LogViewerDialog
+from interface.motion import fade_in
 from interface.pages.tools_page import ToolsPage
 from interface.style_dialog import StyleDialog
 from interface.styles.theme import PALETTE, UI_SCALES, px, set_tone
@@ -142,6 +144,10 @@ class SettingsPage(QWidget):
         general_form.addRow("", self._auto_scroll_check)
         self._hotkey_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._hotkey_check)
+        self._autostart_check = WrappingCheckBox(general_card)
+        general_form.addRow("", self._autostart_check)
+        self._updates_check = WrappingCheckBox(general_card)
+        general_form.addRow("", self._updates_check)
         self._notify_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._notify_check)
         self._section_body(general_card)
@@ -163,6 +169,8 @@ class SettingsPage(QWidget):
         appearance_form.addRow(self._scale_label, self._scale_combo)
         self._reduce_motion_check = WrappingCheckBox(appearance_card)
         appearance_form.addRow("", self._reduce_motion_check)
+        self._stage_check = WrappingCheckBox(appearance_card)
+        appearance_form.addRow("", self._stage_check)
         self._appearance_hint = QLabel(appearance_card)
         self._appearance_hint.setObjectName("SectionHint")
         self._appearance_hint.setWordWrap(True)
@@ -316,6 +324,22 @@ class SettingsPage(QWidget):
         self._routing_hint.setWordWrap(True)
         ai_form.addRow("", self._routing_hint)
         self._routing_check.toggled.connect(self._strong_combo.setEnabled)
+        self._coding_label = QLabel(ai_card)
+        self._coding_combo = QComboBox(ai_card)
+        self._coding_combo.setMinimumWidth(220)
+        ai_form.addRow(self._coding_label, self._coding_combo)
+        self._heavy_label = QLabel(ai_card)
+        self._heavy_combo = QComboBox(ai_card)
+        self._heavy_combo.setMinimumWidth(220)
+        ai_form.addRow(self._heavy_label, self._heavy_combo)
+        self._auto_coding_check = WrappingCheckBox(ai_card)
+        ai_form.addRow("", self._auto_coding_check)
+        self._project_label = QLabel(ai_card)
+        self._project_input = QLineEdit(ai_card)
+        self._project_input.editingFinished.connect(self._save_settings)
+        ai_form.addRow(self._project_label, self._project_input)
+        self._project_web_check = WrappingCheckBox(ai_card)
+        ai_form.addRow("", self._project_web_check)
 
         self._conn_feedback = QLabel("", ai_card)
         self._conn_feedback.setObjectName("Feedback")
@@ -354,6 +378,8 @@ class SettingsPage(QWidget):
         self._db_path_label = QLabel(inf_card)
         self._db_path_input = QLineEdit(inf_card)
         inf_form.addRow(self._db_path_label, self._db_path_input)
+        self._encrypt_check = WrappingCheckBox(inf_card)
+        inf_form.addRow("", self._encrypt_check)
 
         self._timeout_label = QLabel(inf_card)
         self._timeout_spin = QSpinBox(inf_card)
@@ -365,6 +391,27 @@ class SettingsPage(QWidget):
         for tokens in (4096, 8192, 16384, 32768):
             self._window_combo.addItem(f"{tokens:,}".replace(",", "."), userData=tokens)
         inf_form.addRow(self._window_label, self._window_combo)
+        # Performance: how much of the model runs on the GPU (measured, not guessed).
+        self._perf_label = QLabel(inf_card)
+        perf_box = QWidget(inf_card)
+        perf_layout = QVBoxLayout(perf_box)
+        perf_layout.setContentsMargins(0, 0, 0, 0)
+        perf_layout.setSpacing(4)
+        self._calibrate_btn = QPushButton(perf_box)
+        self._calibrate_btn.setObjectName("SecondaryButton")
+        self._calibrate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._calibrate_btn.clicked.connect(self._on_calibrate_clicked)
+        perf_layout.addWidget(self._calibrate_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._perf_status = QLabel(perf_box)
+        self._perf_status.setObjectName("SectionHint")
+        self._perf_status.setWordWrap(True)
+        perf_layout.addWidget(self._perf_status)
+        inf_form.addRow(self._perf_label, perf_box)
+        self._keep_ready_check = WrappingCheckBox(inf_card)
+        inf_form.addRow("", self._keep_ready_check)
+        self._auto_think_check = WrappingCheckBox(inf_card)
+        inf_form.addRow("", self._auto_think_check)
+        self._calibration_worker: Any = None  # CalibrationWorker while running
         self._window_hint = QLabel(inf_card)
         self._window_hint.setObjectName("SectionHint")
         self._window_hint.setWordWrap(True)
@@ -515,10 +562,62 @@ class SettingsPage(QWidget):
         if index == self.TAB_TOOLS:
             self._stack.setCurrentWidget(self._tools_page)
             self._tools_page.refresh_view()
+            fade_in(self._tools_page)
             return
         self._stack.setCurrentWidget(self._form_page)
         for tab, container, _title in self._sections:
             container.setVisible(tab == self._TAB_KEYS[index] and self._section_allowed(container))
+        fade_in(self._form_page)
+
+    # ----- "Calibrar desempenho" -----------------------------------------------------
+
+    def _show_calibration_status(self) -> None:
+        summaries = [
+            saved["summary"]
+            for model in self._orchestrator.models_to_calibrate()
+            if (saved := self._orchestrator.calibration_for(model)).get("summary")
+        ]
+        if summaries and self._orchestrator.performance_options():
+            self._perf_status.setText(self._i18n.t("settings.calibrate_done", summary=" · ".join(summaries)))
+        else:
+            self._perf_status.setText(self._i18n.t("settings.calibrate_none"))
+
+    def _on_calibrate_clicked(self) -> None:
+        from interface.workers import CalibrationWorker
+
+        if self._calibration_worker is not None:
+            self._calibration_worker.cancel_event.set()
+            return
+        worker = CalibrationWorker(self._orchestrator, parent=self)
+        self._calibration_worker = worker
+        self._calibrate_btn.setText(self._i18n.t("settings.calibrate_cancel"))
+        worker.progress.connect(self._on_calibration_progress)
+        worker.completed.connect(self._on_calibration_done)
+        worker.failed.connect(
+            lambda error: self._perf_status.setText(self._i18n.t("settings.calibrate_failed", error=error[:160]))
+        )
+        worker.finished.connect(self._on_calibration_finished)
+        worker.start()
+
+    def _on_calibration_progress(self, done: int, total: int, label: str) -> None:
+        label, _, model = label.partition("@")
+        kind, _, value = label.partition(":")
+        what = {
+            "layers": self._i18n.t("settings.calibrate_layers", count=value),
+            "threads": self._i18n.t("settings.calibrate_threads", count=value),
+        }.get(kind, self._i18n.t("settings.calibrate_baseline"))
+        what = f"{model} · {what}" if model else what
+        self._perf_status.setText(self._i18n.t("settings.calibrate_running", what=what, done=done + 1, total=total))
+
+    def _on_calibration_done(self, result) -> None:
+        if result.generate_tps <= 0:
+            self._perf_status.setText(self._i18n.t("settings.calibrate_failed", error="Ollama"))
+            return
+        self._show_calibration_status()
+
+    def _on_calibration_finished(self) -> None:
+        self._calibration_worker = None
+        self._calibrate_btn.setText(self._i18n.t("settings.calibrate"))
 
     def _section_allowed(self, container: QWidget) -> bool:
         return container is not self._voice_container or self._voice_available
@@ -584,18 +683,27 @@ class SettingsPage(QWidget):
             self._stt_combo,
             self._model_combo,
             self._strong_combo,
+            self._coding_combo,
+            self._heavy_combo,
             self._window_combo,
         ):
             combo.currentIndexChanged.connect(later)
         for check in (
             self._auto_scroll_check,
             self._hotkey_check,
+            self._autostart_check,
+            self._updates_check,
             self._notify_check,
             self._auto_speak_check,
             self._auto_send_check,
             self._routing_check,
             self._enable_memory_check,
             self._reduce_motion_check,
+            self._stage_check,
+            self._keep_ready_check,
+            self._auto_think_check,
+            self._encrypt_check,
+            self._project_web_check,
         ):
             check.toggled.connect(later)
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
@@ -812,11 +920,18 @@ class SettingsPage(QWidget):
         self._auto_speak_check.setChecked(settings.auto_speak_replies)
         self._auto_send_check.setChecked(settings.auto_send_dictation)
         self._hotkey_check.setChecked(settings.global_hotkey_enabled)
+        self._autostart_check.setChecked(settings.start_with_windows)
+        self._updates_check.setChecked(settings.check_updates)
         self._theme_combo.setCurrentIndex(max(0, self._theme_combo.findData(settings.theme)))
         scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
         self._scale_combo.setCurrentIndex(scale_index)
         self._notify_check.setChecked(settings.notify_on_reply)
         self._reduce_motion_check.setChecked(settings.reduce_motion)
+        self._stage_check.setChecked(settings.mascot_stage)
+        self._keep_ready_check.setChecked(settings.keep_model_ready)
+        self._auto_think_check.setChecked(settings.auto_think)
+        self._encrypt_check.setChecked(settings.encrypt_database)
+        self._show_calibration_status()
         self._fill_presets(settings.personality_preset)
         self._instructions_edit.setPlainText(settings.personality_instructions)
         self._url_input.setText(settings.ollama_base_url)
@@ -838,6 +953,15 @@ class SettingsPage(QWidget):
         self._keep_spin.setValue(settings.keep_alive_minutes)
         self._routing_check.setChecked(settings.model_routing)
         self._strong_combo.setEnabled(settings.model_routing)
+        self._auto_coding_check.setChecked(settings.auto_coding)
+        self._project_input.setText(settings.project_directory)
+        self._project_web_check.setChecked(settings.project_web_search)
+        if self._coding_combo.findData(settings.coding_model) < 0 and settings.coding_model:
+            self._coding_combo.addItem(settings.coding_model, userData=settings.coding_model)
+        self._coding_combo.setCurrentIndex(max(0, self._coding_combo.findData(settings.coding_model)))
+        if self._heavy_combo.findData(settings.coding_model_heavy) < 0 and settings.coding_model_heavy:
+            self._heavy_combo.addItem(settings.coding_model_heavy, userData=settings.coding_model_heavy)
+        self._heavy_combo.setCurrentIndex(max(0, self._heavy_combo.findData(settings.coding_model_heavy)))
         if self._strong_combo.findData(settings.strong_model) < 0 and settings.strong_model:
             self._strong_combo.addItem(settings.strong_model, userData=settings.strong_model)
         self._strong_combo.setCurrentIndex(max(0, self._strong_combo.findData(settings.strong_model)))
@@ -862,6 +986,24 @@ class SettingsPage(QWidget):
         if strong and self._strong_combo.findData(strong) < 0:
             self._strong_combo.addItem(strong, userData=strong)
         self._strong_combo.setCurrentIndex(max(0, self._strong_combo.findData(strong)))
+        coder = self._coding_combo.currentData() or self._orchestrator.settings.coding_model
+        self._coding_combo.clear()
+        self._coding_combo.addItem(self._i18n.t("settings.routing_none"), userData="")
+        for name in model_names:
+            if not any(tag in name for tag in ("embed", "bge-")):
+                self._coding_combo.addItem(name, userData=name)
+        if coder and self._coding_combo.findData(coder) < 0:
+            self._coding_combo.addItem(coder, userData=coder)
+        self._coding_combo.setCurrentIndex(max(0, self._coding_combo.findData(coder)))
+        heavy = self._heavy_combo.currentData() or self._orchestrator.settings.coding_model_heavy
+        self._heavy_combo.clear()
+        self._heavy_combo.addItem(self._i18n.t("settings.coding_heavy_none"), userData="")
+        for name in model_names:
+            if not any(tag in name for tag in ("embed", "bge-")):
+                self._heavy_combo.addItem(name, userData=name)
+        if heavy and self._heavy_combo.findData(heavy) < 0:
+            self._heavy_combo.addItem(heavy, userData=heavy)
+        self._heavy_combo.setCurrentIndex(max(0, self._heavy_combo.findData(heavy)))
 
     def update_health(self, status: HealthStatus) -> None:
         if status.available:
@@ -918,12 +1060,23 @@ class SettingsPage(QWidget):
                         auto_speak_replies=self._auto_speak_check.isChecked(),
                         auto_send_dictation=self._auto_send_check.isChecked(),
                         global_hotkey_enabled=self._hotkey_check.isChecked(),
+                        start_with_windows=self._autostart_check.isChecked(),
+                        check_updates=self._updates_check.isChecked(),
                         theme=self._theme_combo.currentData() or "dark",
                         model_routing=self._routing_check.isChecked(),
                         strong_model=str(self._strong_combo.currentData() or ""),
+                        coding_model=str(self._coding_combo.currentData() or ""),
+                        coding_model_heavy=str(self._heavy_combo.currentData() or ""),
+                        auto_coding=self._auto_coding_check.isChecked(),
+                        project_directory=self._project_input.text().strip(),
+                        project_web_search=self._project_web_check.isChecked(),
                         ui_scale=float(self._scale_combo.currentData() or 1.0),
                         notify_on_reply=self._notify_check.isChecked(),
                         reduce_motion=self._reduce_motion_check.isChecked(),
+                        mascot_stage=self._stage_check.isChecked(),
+                        keep_model_ready=self._keep_ready_check.isChecked(),
+                        auto_think=self._auto_think_check.isChecked(),
+                        encrypt_database=self._encrypt_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
                         personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                     ),
@@ -1010,8 +1163,24 @@ class SettingsPage(QWidget):
         self._lang_hint.setText(self._i18n.t("settings.language_hint"))
         self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
         self._hotkey_check.setText(self._i18n.t("settings.global_hotkey"))
+        self._autostart_check.setText(self._i18n.t("settings.start_with_windows"))
+        self._updates_check.setText(self._i18n.t("settings.check_updates"))
         self._notify_check.setText(self._i18n.t("settings.notify_on_reply"))
         self._reduce_motion_check.setText(self._i18n.t("settings.reduce_motion"))
+        self._stage_check.setText(self._i18n.t("settings.mascot_stage"))
+        self._keep_ready_check.setText(self._i18n.t("settings.keep_model_ready"))
+        self._auto_think_check.setText(self._i18n.t("settings.auto_think"))
+        self._coding_label.setText(self._i18n.t("settings.coding_model"))
+        self._heavy_label.setText(self._i18n.t("settings.coding_model_heavy"))
+        self._auto_coding_check.setText(self._i18n.t("settings.auto_coding"))
+        self._project_label.setText(self._i18n.t("settings.project_directory"))
+        self._project_web_check.setText(self._i18n.t("settings.project_web_search"))
+        self._project_input.setPlaceholderText(self._i18n.t("settings.project_directory_hint"))
+        self._encrypt_check.setText(self._i18n.t("settings.encrypt_database"))
+        self._perf_label.setText(self._i18n.t("settings.performance"))
+        if self._calibration_worker is None:
+            self._calibrate_btn.setText(self._i18n.t("settings.calibrate"))
+            self._show_calibration_status()
 
         self._url_label.setText(self._i18n.t("settings.ollama_url"))
         self._model_label.setText(self._i18n.t("settings.model"))

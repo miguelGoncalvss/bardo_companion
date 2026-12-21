@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from core.states import BardoState
+from interface.components.lute import LuteWidget
 from interface.components.mascot import MascotWidget
 from interface.styles.theme import STATE_COLORS
 from localization.i18n import TranslationManager
@@ -94,6 +95,7 @@ class StatusIndicator(QWidget):
         orb_size: int = 28,
         show_description: bool = True,
         parent: QWidget | None = None,
+        lute: bool = False,
     ) -> None:
         super().__init__(parent)
         self._i18n = i18n
@@ -115,8 +117,10 @@ class StatusIndicator(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
-        # The animated mascot replaces the old orb; it reacts to every state.
-        self._orb = MascotWidget(height=orb_size, parent=self)
+        # The animated mascot (or, in the sidebar, his lute) reacts to every state.
+        self._orb: MascotWidget | LuteWidget = (
+            LuteWidget(height=orb_size, parent=self) if lute else MascotWidget(height=orb_size, parent=self)
+        )
         layout.addWidget(self._orb, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         text_box = QVBoxLayout()

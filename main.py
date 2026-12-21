@@ -52,6 +52,7 @@ def main() -> int:
     """Launch the Bardo desktop companion."""
     configure_logging()
     logger = logging.getLogger(__name__)
+    _record_crashes()
     logger.info("Starting Bardo v%s%s", APP_VERSION, " (executable)" if is_frozen() else "")
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -72,9 +73,10 @@ def main() -> int:
     db_path = resolve_database_path(store.load().database_path)
     if apply_pending_restore(get_default_data_dir(), db_path, store.path):
         logger.info("Backup restored into %s", db_path)
+    unlock_database(db_path, store.load().encrypt_database)
 
     orchestrator = BardoOrchestrator()
-    window = MainWindow(orchestrator)
+    window = MainWindow(orchestrator, manage_model=True)
     window.show()
     if "--self-test" in sys.argv:
         # Packaging smoke test: start everything, then quit cleanly after a moment.
@@ -82,7 +84,54 @@ def main() -> int:
         code = app.exec()
         logger.info("SELF-TEST OK (exit %s)", code)
         return code
-    return app.exec()
+    code = app.exec()
+    lock_database(db_path, SettingsStore().load().encrypt_database)
+    return code
+
+
+def _record_crashes() -> None:
+    """Native crashes leave no Python error: write where Bardo was to ``bardo-crash.log``."""
+    import faulthandler
+    from datetime import datetime
+
+    try:
+        path = get_default_data_dir() / "bardo-crash.log"
+        crash_file = path.open("a", encoding="utf-8")  # must stay open while Bardo runs
+        crash_file.write(f"--- Bardo {APP_VERSION} · {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        crash_file.flush()
+        faulthandler.enable(file=crash_file)
+    except OSError as exc:
+        logging.getLogger("bardo.main").warning("Crash recording is off: %s", exc)
+
+
+_log = logging.getLogger("bardo.main")
+
+
+def unlock_database(db_path, wanted: bool) -> None:
+    """Decrypt the database for this session (when it was saved encrypted)."""
+    from core import db_crypto
+
+    if not db_crypto.encrypted_path(db_path).is_file():
+        return
+    try:
+        if db_crypto.decrypt_database(db_path, db_crypto.load_or_create_key(get_default_data_dir())):
+            _log.info("Database decrypted for this session")
+    except Exception as exc:
+        _log.error("Could not decrypt the database: %s", exc)
+
+
+def lock_database(db_path, wanted: bool) -> None:
+    """After Bardo closed: encrypt the database (or drop a stale encrypted copy)."""
+    from core import db_crypto
+
+    try:
+        if wanted:
+            db_crypto.encrypt_database(db_path, db_crypto.load_or_create_key(get_default_data_dir()))
+            _log.info("Database encrypted")
+        elif db_path.is_file() and db_crypto.encrypted_path(db_path).is_file():
+            db_crypto.encrypted_path(db_path).unlink()  # encryption was turned off
+    except Exception as exc:
+        _log.error("Could not encrypt the database (it stays as it was): %s", exc)
 
 
 if __name__ == "__main__":

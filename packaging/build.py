@@ -1,7 +1,7 @@
 """Build the Windows executable: generates the mascot icon, runs PyInstaller, self-tests.
 
-Usage:  python packaging/build.py
-Result: dist/Bardo/Bardo.exe
+Usage:  python packaging/build.py [--installer]
+Result: dist/Bardo/Bardo.exe (and dist/Bardo-<version>-setup.exe with --installer)
 """
 
 from __future__ import annotations
@@ -50,7 +50,41 @@ def main() -> int:
         if log.exists():
             print("".join(line for line in log.read_text(encoding="utf-8").splitlines(keepends=True)[-6:]))
     print(f"self-test exit code: {result.returncode}")
+    if result.returncode == 0 and "--installer" in sys.argv:
+        return build_installer()
     return result.returncode
+
+
+def find_iscc() -> Path | None:
+    import shutil
+
+    found = shutil.which("ISCC") or shutil.which("iscc")
+    if found:
+        return Path(found)
+    for base in (
+        os.environ.get("PROGRAMFILES(X86)", ""),
+        os.environ.get("PROGRAMFILES", ""),
+        os.environ.get("LOCALAPPDATA", ""),
+    ):
+        for sub in ("Inno Setup 6", r"Programs\Inno Setup 6"):
+            candidate = Path(base) / sub / "ISCC.exe"
+            if base and candidate.is_file():
+                return candidate
+    return None
+
+
+def build_installer() -> int:
+    """Package dist/Bardo into a per-user setup.exe with Inno Setup."""
+    from config.settings import APP_VERSION
+
+    iscc = find_iscc()
+    if iscc is None:
+        print("Inno Setup not found. Install it (winget install JRSoftware.InnoSetup) and run again.")
+        return 2
+    script = ROOT / "packaging" / "installer.iss"
+    subprocess.run([str(iscc), f"/DAppVersion={APP_VERSION}", str(script)], check=True)
+    print(f"installer: {ROOT / 'dist' / f'Bardo-{APP_VERSION}-setup.exe'}")
+    return 0
 
 
 if __name__ == "__main__":

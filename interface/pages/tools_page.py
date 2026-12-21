@@ -32,6 +32,7 @@ _PERM_TONE: dict[PermissionLevel, str] = {
     PermissionLevel.FS_READ: "info",
     PermissionLevel.SENSITIVE_ACTION: "warning",
     PermissionLevel.NETWORK: "danger",
+    PermissionLevel.PROJECT_WRITE: "warning",
 }
 
 _AUDIT_TONE: dict[str, str] = {
@@ -43,7 +44,18 @@ _AUDIT_TONE: dict[str, str] = {
 
 # What each tool is for, in the order people look for them (plugins come last).
 _TOOL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("system", ("get_system_info", "list_processes", "analyze_storage", "capture_screen", "read_clipboard")),
+    (
+        "system",
+        (
+            "get_system_info",
+            "list_processes",
+            "analyze_storage",
+            "capture_screen",
+            "read_clipboard",
+            "read_screen_text",
+            "clipboard_history",
+        ),
+    ),
     (
         "files",
         (
@@ -53,10 +65,25 @@ _TOOL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "search_files",
             "save_note",
             "clean_image_metadata",
+            "plan_folder_organization",
+            "organize_folder",
+            "undo_folder_organization",
         ),
     ),
     ("routine", ("set_reminder", "list_reminders", "cancel_reminder", "search_conversations")),
-    ("apps_web", ("open_application", "web_search")),
+    ("apps_web", ("open_application", "web_search", "read_web_page")),
+    (
+        "project",
+        (
+            "list_project_files",
+            "read_project_file",
+            "search_project",
+            "write_project_file",
+            "edit_project_file",
+            "create_project_folder",
+            "run_project_tests",
+        ),
+    ),
 )
 
 

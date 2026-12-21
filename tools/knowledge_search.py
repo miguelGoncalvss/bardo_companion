@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from pydantic import BaseModel, Field, field_validator
 
 from core.permissions import PermissionLevel, PermissionManager
@@ -11,7 +13,7 @@ from tools.registry import BaseTool, ToolResult
 
 class _QueryArgs(BaseModel):
     query: str = Field(..., description="What to look for, in natural language.")
-    max_results: int = Field(default=5, ge=1, le=8, description="How many passages to return (1-8).")
+    max_results: int = Field(default=6, ge=1, le=10, description="How many passages to return (1-10).")
 
     @field_validator("query")
     @classmethod
@@ -20,6 +22,13 @@ class _QueryArgs(BaseModel):
         if not cleaned:
             raise ValueError("Query cannot be empty.")
         return cleaned
+
+
+class _KnowledgeArgs(_QueryArgs):
+    document: str | None = Field(
+        default=None,
+        description="Optional: only search the document whose file name contains this text.",
+    )
 
 
 class KnowledgeSearchTool(BaseTool):
@@ -31,31 +40,50 @@ class KnowledgeSearchTool(BaseTool):
         "chose to index) and returns the most relevant passages with their source file. Use it "
         "for questions about the user's own files, notes, recipes or projects, and for facts you "
         "are not sure about. Answer from the returned passages and cite the source file name; "
-        "if nothing relevant is found, say so instead of guessing. To list which documents "
-        "exist, use list_knowledge_documents instead."
+        "if nothing relevant is found, say so instead of guessing. Write a self-contained query: "
+        "resolve words like 'it', 'that book' or 'chapter 2' using the conversation. To list which "
+        "documents exist, use list_knowledge_documents instead."
     )
-    args_schema = _QueryArgs
+    args_schema = _KnowledgeArgs
     permission_level = PermissionLevel.FS_READ
     requires_confirmation = False
 
     def __init__(self, knowledge_base: KnowledgeBase) -> None:
         self._kb = knowledge_base
+        # The document the user chose to talk about ("Perguntar a este documento"), if any.
+        self.scope_provider: Callable[[], str | None] = lambda: None
 
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
-        assert isinstance(args, _QueryArgs)
+        assert isinstance(args, _KnowledgeArgs)
+        document = self.scope_provider() or args.document
         stats = self._kb.stats()
         if stats.documents == 0:
             msg = "The knowledge base is empty: no folders have been indexed yet."
             return ToolResult(tool_name=self.name, success=False, summary=msg, error=msg)
-        hits = self._kb.search(args.query, max_results=args.max_results)
+        hits = self._kb.search(args.query, max_results=args.max_results, document=document)
+        where = f"the document '{document}'" if document else f"{stats.documents} indexed document(s)"
+        results = []
+        for hit in hits:
+            item: dict[str, object] = {"source": hit.title, "path": hit.path, "passage": hit.text, "score": hit.score}
+            if hit.page is not None:
+                item["page"] = hit.page
+            if hit.text.rstrip()[-1:] not in ".!?:;)»\"" and hit.ordinal is not None:
+                follow = self._kb.neighbour_text(hit.path, hit.ordinal)
+                if follow:
+                    item["continues"] = follow  # the sentence was cut at the passage edge
+            results.append(item)
+        confident = self._kb.confident(hits)
+        summary = f"Found {len(hits)} passage(s) for '{args.query}' in {where}. Cite the page when given."
+        if not confident:
+            summary += (
+                " None of them is a strong match: if they do not answer the question, tell the user you did "
+                "not find it in their documents instead of guessing."
+            )
         return ToolResult(
             tool_name=self.name,
             success=True,
-            summary=f"Found {len(hits)} passage(s) for '{args.query}' in {stats.documents} indexed document(s).",
-            data={
-                "query": args.query,
-                "results": [{"source": h.title, "path": h.path, "passage": h.text, "score": h.score} for h in hits],
-            },
+            summary=summary,
+            data={"query": args.query, "document": document, "confident": confident, "results": results},
         )
 
 

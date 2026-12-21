@@ -42,6 +42,7 @@ class KnowledgePage(QWidget):
     """Local knowledge base: the files Bardo can consult (and cite) when answering."""
 
     indexing_finished = Signal(object)  # IndexReport (the window notifies the user)
+    ask_document = Signal(str)  # title: open a chat about this document only
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -310,6 +311,16 @@ class KnowledgePage(QWidget):
             count = QLabel(t("knowledge.chunks", count=chunks))
             count.setObjectName("ActivityTime")
             row_layout.addWidget(count)
+            ask = QPushButton()
+            ask.setObjectName("IconButton")
+            ask.setCursor(Qt.CursorShape.PointingHandCursor)
+            ask.setIcon(make_icon("chat", PALETTE["text_secondary"], 16))
+            ask.setIconSize(icon_size(16))
+            ask.setFixedSize(30, 30)
+            ask.setToolTip(t("knowledge.ask_document"))
+            ask.setAccessibleName(t("knowledge.ask_document"))
+            ask.clicked.connect(lambda _c=False, name=title: self.ask_document.emit(name))
+            row_layout.addWidget(ask)
             self._docs_layout.addWidget(row)
 
     def retranslate(self) -> None:

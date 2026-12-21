@@ -39,6 +39,8 @@ class ToolResult(BaseModel):
     error: str | None = None
     denied: bool = False
     duration_ms: int = 0
+    # Items left out when the result was shrunk to fit the context window (UI notice only).
+    omitted: int = 0
 
     def to_llm_json(self, max_chars: int | None = None) -> str:
         """Serialize structured result cleanly for Ollama role='tool' messages.
@@ -115,6 +117,16 @@ class BaseTool(ABC):
     args_schema: type[BaseModel]
     permission_level: PermissionLevel
     requires_confirmation: bool = False
+    # Offered only while this other tool is enabled (read_web_page needs web_search).
+    depends_on: str | None = None
+
+    def refusal(self, args: BaseModel) -> str | None:
+        """Why this call cannot work, checked before bothering the user with a confirmation."""
+        return None
+
+    def preview(self, args: BaseModel) -> dict[str, str]:
+        """What to show the user in the confirmation, beyond the raw arguments."""
+        return {}
 
     def to_ollama_schema(self) -> dict[str, Any]:
         """Export model-agnostic Ollama function calling schema."""
@@ -171,7 +183,10 @@ class ToolRegistry:
         if not self._permissions.tools_enabled:
             return []
         return [
-            tool.to_ollama_schema() for tool in self._tools.values() if self._permissions.is_tool_enabled(tool.name)
+            tool.to_ollama_schema()
+            for tool in self._tools.values()
+            if self._permissions.is_tool_enabled(tool.name)
+            and (tool.depends_on is None or self._permissions.is_tool_enabled(tool.depends_on))
         ]
 
     def execute_tool(
@@ -254,11 +269,15 @@ class ToolRegistry:
                     error=msg,
                 )
 
+            refusal = tool.refusal(validated_args)
+            if refusal is not None:
+                return ToolResult(tool_name=tool.name, success=False, summary=refusal, error=refusal)
             req = ToolConfirmationRequest(
                 tool_name=tool.name,
                 description=tool.description,
                 permission_level=tool.permission_level,
                 arguments=clean_args_dict,
+                preview=tool.preview(validated_args),
             )
             approved = False
             try:
@@ -353,13 +372,19 @@ def create_default_tool_registry(
         registry.register(ListKnowledgeTool(knowledge_base))
         registry.register(ConversationSearchTool(knowledge_base))
     from tools.process_list import ProcessListTool
-    from tools.web_search import WebSearchTool
+    from tools.web_search import ReadWebPageTool, WebSearchTool
 
     registry.register(ProcessListTool())
-    registry.register(WebSearchTool())
+    web_search = WebSearchTool()
+    registry.register(web_search)
+    registry.register(ReadWebPageTool(web_search))
     from tools.file_reader import ReadFileTool
+    from tools.organizer import OrganizeFolderTool, PlanFolderTool, UndoOrganizeTool
 
     registry.register(ReadFileTool())
+    registry.register(PlanFolderTool())
+    registry.register(OrganizeFolderTool())
+    registry.register(UndoOrganizeTool())
     if reminder_store is not None:
         from tools.reminders import CancelReminderTool, ListRemindersTool, SetReminderTool
 

@@ -121,9 +121,19 @@ class AppSettings(BaseModel):
     disabled_tools: list[str] = Field(default_factory=list)
     auto_scroll: bool = Field(default=True)
     # Tokens of context Ollama keeps per request (its own default is only 4096).
-    context_window: int = Field(default=8192, ge=2048, le=131072)
+    context_window: int = Field(default=16384, ge=2048, le=131072)
     # Keep the model loaded in memory between messages (0 = Ollama default of 5 min).
     keep_alive_minutes: int = Field(default=30, ge=0, le=1440)
+    # "Calibrar desempenho": layers on the GPU and CPU threads that ran fastest for
+    # ``calibrated_for`` ("model@context"); ignored for any other model or context size.
+    gpu_layers: int | None = Field(default=None, ge=0, le=999)
+    cpu_threads: int | None = Field(default=None, ge=1, le=256)
+    calibrated_for: str = Field(default="")
+    calibration_summary: str = Field(default="")
+    # One calibration per "model@context": {"num_gpu": int|None, "num_thread": int|None, "summary": str}.
+    calibrations: dict[str, dict] = Field(default_factory=dict)
+    # Load the model when Bardo opens and keep it ready while Bardo is open.
+    keep_model_ready: bool = Field(default=True)
     # Local embedding model (runs on the CPU) for meaning-based memory and document search.
     embedding_model: str = Field(default="bge-m3")
     semantic_search: bool = Field(default=True)
@@ -138,6 +148,15 @@ class AppSettings(BaseModel):
     custom_styles: list[dict] = Field(default_factory=list)
     # Ctrl+Alt+B opens the quick-ask box from any app (Windows).
     global_hotkey_enabled: bool = Field(default=True)
+    # Open Bardo when Windows starts (an entry under HKCU\...\Run).
+    start_with_windows: bool = Field(default=False)
+    # Look for a newer Bardo on GitHub when it opens (off by default: it goes online).
+    check_updates: bool = Field(default=False)
+    # Encrypt the database whenever Bardo is closed (see core.db_crypto).
+    encrypt_database: bool = Field(default=False)
+    last_update_seen: str = Field(default="")
+    # Main sidebar: "auto" (full only on wide windows), "collapsed" (icons) or "expanded".
+    sidebar_mode: str = Field(default="auto", pattern="^(auto|collapsed|expanded)$")
     # Desktop notification when a reply finishes while Bardo is not in focus.
     notify_on_reply: bool = Field(default=True)
     # Voice (optional extras): Whisper size for dictation, and speaking replies aloud.
@@ -167,10 +186,24 @@ class AppSettings(BaseModel):
     ui_scale: float = Field(default=1.0, ge=0.8, le=1.5)
     # No transitions or mascot animation (Configurações › Aparência › Reduzir movimento).
     reduce_motion: bool = Field(default=False)
+    # The mascot's little stage beside the chat (shown when the window leaves room for it).
+    mascot_stage: bool = Field(default=True)
     # The first-run assistant is shown once, only if Ollama or a model is missing.
     first_run_done: bool = Field(default=False)
     # "Pensar" toggle in the chat: let the model reason before answering (slower).
     think_enabled: bool = Field(default=False)
+    # With "Pensar" off, still reason first on hard requests (see core.router.needs_thinking).
+    auto_think: bool = Field(default=True)
+    # Model for programming (slower, better at code); "" = none. Code requests go to it by
+    # themselves when ``auto_coding`` is on; the chat's "Programador" button forces it.
+    coding_model: str = Field(default="")
+    auto_coding: bool = Field(default=True)
+    # The chat's "Programador" button: a slower, better coder that reasons first ("" = coding_model).
+    coding_model_heavy: str = Field(default="")
+    # Where "@arquivo.py" in a message is looked up first (then authorized/knowledge folders).
+    project_directory: str = Field(default="")
+    # BardoCode (chats with a project folder) may search the web for solutions by itself.
+    project_web_search: bool = Field(default=True)
 
     @field_validator("ollama_base_url")
     @classmethod

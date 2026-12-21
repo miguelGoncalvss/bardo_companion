@@ -41,6 +41,7 @@ class ConversationRecord(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_upto: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # migration v5
+    workspace: Mapped[str | None] = mapped_column(Text, nullable=True)  # migration v7
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, index=True, nullable=False

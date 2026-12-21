@@ -74,3 +74,35 @@ def test_pdf_export(tmp_path: Path) -> None:
     from pypdf import PdfReader
 
     assert "Título" in PdfReader(str(out)).pages[0].extract_text()
+
+
+def test_export_shows_what_bardo_did_and_what_was_allowed(tmp_path: Path) -> None:
+    from interface.main_window import MainWindow
+    from tests.test_ui_smoke import _get_qapp
+    from tests.test_workspace import _orchestrator
+
+    _get_qapp()
+    root = tmp_path / "p"
+    root.mkdir()
+    steps: list = [
+        ("write_project_file", {"path": "calc.py", "content": "def soma(a, b):\n    return a + b\n"}),
+        ("write_project_file", {"path": "test_calc.py", "content": "def test_a():\n    assert True\n"}),
+        ("run_project_tests", {}),
+        ("read_project_file", {"path": "nada.py"}),
+        ("save_note", {"title": "x", "content": "y"}),
+        "Pronto.",
+    ]
+    orch = _orchestrator(tmp_path, steps, [])
+    orch.choose_workspace(str(root))
+    orch.assistant.generate_reply(
+        "crie calc.py", confirmation_callback=lambda request: request.tool_name == "run_project_tests"
+    )
+    window = MainWindow(orch)
+    text = window._chat_page._conversation_markdown(orch.context.active_conversation)
+    done = text[text.index("**O que o Bardo fez**") : text.index("Pronto.")]
+    assert "- ✓ Escreveu `calc.py`\n- ✓ Escreveu `test_calc.py`\n" in done
+    assert "- ✓ Rodou os testes `python -m pytest -q` · 1 passed" in done and "você permitiu" in done
+    assert "- ✕ Leu `nada.py` · não deu certo" in done
+    assert '- ✕ Usou "Salvar anotações" `x` · não permitido' in done
+    assert "return a + b" not in text  # the steps, not the whole files
+    window.close()

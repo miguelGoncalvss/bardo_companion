@@ -23,7 +23,13 @@ from pydantic import BaseModel, Field
 from core.permissions import PermissionLevel, PermissionManager
 from tools.registry import BaseTool, ToolResult
 
-SUPPORTED_SUFFIXES = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp"}
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".gif", ".bmp"}
+OFFICE_SUFFIXES = {".docx", ".xlsx", ".pptx"}
+# iPhone photos. Their metadata cannot be dropped without re-encoding, so the clean copy is
+# re-encoded at high quality (needs the optional pillow-heif package).
+HEIC_SUFFIXES = {".heic", ".heif"}
+DOCUMENT_SUFFIXES = {".pdf", *OFFICE_SUFFIXES}
+SUPPORTED_SUFFIXES = IMAGE_SUFFIXES | DOCUMENT_SUFFIXES | HEIC_SUFFIXES
 
 # What was found, in the order it is reported (most sensitive first).
 CATEGORIES = (
@@ -38,6 +44,8 @@ CATEGORIES = (
     "xmp",
     "iptc",
     "comment",
+    "company",
+    "revisions",
     "other",
 )
 
@@ -371,11 +379,214 @@ def _clean_gif(data: bytes) -> tuple[bytes, set[str]]:
     return bytes(out), found
 
 
+# ----- HEIC / HEIF (iPhone) -------------------------------------------------------------
+
+HEIC_QUALITY = 95
+
+
+def heic_available() -> bool:
+    try:
+        import pillow_heif  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _heic_metadata(data: bytes) -> set[str]:
+    import pillow_heif
+
+    found: set[str] = set()
+    image = pillow_heif.open_heif(data)
+    exif = image.info.get("exif")
+    if exif:
+        start = max(exif.find(b"MM", 0, 16), exif.find(b"II", 0, 16))  # skip the "Exif\0\0" header
+        cats, _ = parse_exif(exif[start:]) if start >= 0 else ({"other"}, 1)
+        found |= cats or {"other"}
+    if image.info.get("xmp"):
+        found.add("xmp")
+    if image.info.get("metadata"):
+        found.add("other")
+    if getattr(image, "thumbnails", None):
+        found.add("thumbnail")
+    return found
+
+
+def _clean_heic(data: bytes) -> tuple[bytes, set[str]]:
+    if not heic_available():
+        raise UnsupportedImage("HEIC needs the pillow-heif package (pip install pillow-heif)")
+    import io
+
+    import pillow_heif
+    from PIL import Image, ImageOps
+
+    try:
+        found = _heic_metadata(data)
+        pillow_heif.register_heif_opener()
+        with Image.open(io.BytesIO(data)) as source:
+            image = ImageOps.exif_transpose(source)  # keep it upright once EXIF is gone
+            image.info.pop("exif", None)
+            image.info.pop("xmp", None)
+            out = io.BytesIO()
+            image.save(out, format="HEIF", quality=HEIC_QUALITY, exif=None, xmp=None, save_all=False)
+        return out.getvalue(), found
+    except UnsupportedImage:
+        raise
+    except Exception as exc:
+        raise UnsupportedImage(f"damaged HEIC ({exc.__class__.__name__})") from exc
+
+
+# ----- PDF ------------------------------------------------------------------------------
+
+
+def _clean_pdf(data: bytes) -> tuple[bytes, set[str]]:
+    """Drop the document info (author, creator, dates…) and XMP from a PDF."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise UnsupportedImage("encrypted PDF")
+        found: set[str] = set()
+        info: dict = dict(reader.metadata or {})
+        for key in info:
+            name = str(key).lower()
+            if name in ("/author",):
+                found.add("author")
+            elif name in ("/creationdate", "/moddate"):
+                found.add("date")
+            elif name in ("/creator", "/producer"):
+                found.add("software")
+            elif name in ("/title", "/subject", "/keywords"):
+                found.add("description")
+            elif info[key]:
+                found.add("other")
+        writer = PdfWriter(clone_from=reader)
+        root = writer._root_object
+        if NameObject("/Metadata") in root:
+            del root[NameObject("/Metadata")]
+            found.add("xmp")
+        for page in writer.pages:
+            for key in ("/Metadata", "/PieceInfo"):
+                if NameObject(key) in page:
+                    del page[NameObject(key)]
+                    found.add("xmp" if key == "/Metadata" else "software")
+        writer.metadata = None
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue(), found
+    except UnsupportedImage:
+        raise
+    except Exception as exc:  # pypdf raises many kinds of errors for damaged files
+        raise UnsupportedImage(f"damaged PDF ({exc.__class__.__name__})") from exc
+
+
+def _pdf_metadata(data: bytes) -> set[str]:
+    import io
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    found = {"other" for value in (reader.metadata or {}).values() if value}
+    root = reader.trailer["/Root"].get_object()
+    if "/Metadata" in root:  # type: ignore[operator]
+        found.add("xmp")
+    return found
+
+
+# ----- Office (docx / xlsx / pptx) ---------------------------------------------------------
+
+_CORE_EMPTY = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
+    'xmlns:dcmitype="http://purl.org/dc/dcmitype/" '
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"></cp:coreProperties>'
+)
+_CORE_FIELDS = {
+    "creator": "author",
+    "lastModifiedBy": "author",
+    "created": "date",
+    "modified": "date",
+    "lastPrinted": "date",
+    "revision": "revisions",
+    "title": "description",
+    "subject": "description",
+    "description": "description",
+    "keywords": "description",
+    "category": "description",
+}
+_APP_PRIVATE = ("Company", "Manager", "Template", "TotalTime", "HyperlinkBase")
+# Names of people in comments and tracked changes (w:author="…", w:initials="…").
+_AUTHOR_ATTR = re.compile(rb'\b(w:author|w:initials|author|w15:userId)="[^"]*"')
+_AUTHOR_SET = re.compile(rb'\b(w:author|w:initials|author|w15:userId)="[^"]+"')
+
+
+def _clean_office(data: bytes) -> tuple[bytes, set[str]]:
+    import io
+    import zipfile
+
+    found: set[str] = set()
+    try:
+        source = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise UnsupportedImage("damaged Office file") from exc
+    out = io.BytesIO()
+    with source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            body = source.read(item.filename)
+            name = item.filename
+            if name == "docProps/core.xml":
+                text = body.decode("utf-8", "replace")
+                for tag, category in _CORE_FIELDS.items():
+                    if re.search(rf"<[\w]+:{tag}\b[^>]*>[^<]+<", text):
+                        found.add(category)
+                body = _CORE_EMPTY.encode("utf-8")
+            elif name == "docProps/app.xml":
+                text = body.decode("utf-8", "replace")
+                for tag in _APP_PRIVATE:
+                    pattern = rf"<{tag}>[^<]*</{tag}>"
+                    value = re.search(rf"<{tag}>([^<]+)</{tag}>", text)
+                    if value and not (tag == "TotalTime" and value.group(1).strip() == "0"):
+                        found.add("company" if tag in ("Company", "Manager") else "other")
+                    text = re.sub(
+                        pattern, f"<{tag}></{tag}>" if tag != "TotalTime" else "<TotalTime>0</TotalTime>", text
+                    )
+                body = text.encode("utf-8")
+            elif name == "docProps/custom.xml":
+                if b"<property" in body:
+                    found.add("other")
+                body = re.sub(rb"<property\b.*?</property>", b"", body, flags=re.DOTALL)
+            elif name.endswith(".xml") and _AUTHOR_SET.search(body):
+                found.add("author")
+                body = _AUTHOR_ATTR.sub(lambda m: m.group(1) + b'=""', body)
+            if name.startswith("docProps/thumbnail"):
+                found.add("thumbnail")
+                continue  # a picture of the first page: dropped with its references below
+            if name == "_rels/.rels":
+                body = re.sub(rb"<Relationship\b[^>]*docProps/thumbnail[^>]*/>", b"", body)
+            elif name == "[Content_Types].xml":
+                body = re.sub(rb"<Override\b[^>]*/docProps/thumbnail[^>]*/>", b"", body)
+            info = zipfile.ZipInfo(item.filename, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = item.external_attr
+            target.writestr(info, body)
+    return out.getvalue(), found
+
+
 # ----- public API ----------------------------------------------------------------------
 
 
-def clean_bytes(data: bytes) -> tuple[bytes, set[str]]:
-    """Return the image without metadata and the categories that were in it."""
+def clean_bytes(data: bytes, suffix: str = "") -> tuple[bytes, set[str]]:
+    """Return the file without metadata and the categories that were in it."""
+    if data[:5] == b"%PDF-":
+        return _clean_pdf(data)
+    if suffix.lower() in HEIC_SUFFIXES or data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1", b"ftypmsf1"):
+        return _clean_heic(data)
+    if data[:4] == b"PK\x03\x04" and suffix.lower() in OFFICE_SUFFIXES:
+        return _clean_office(data)
     try:
         if data[:2] == b"\xff\xd8":
             return _clean_jpeg(data)
@@ -392,9 +603,13 @@ def clean_bytes(data: bytes) -> tuple[bytes, set[str]]:
     raise UnsupportedImage("unsupported format")
 
 
-def remaining_metadata(data: bytes) -> set[str]:
+def remaining_metadata(data: bytes, suffix: str = "") -> set[str]:
     """Categories still present (empty for a clean file)."""
-    return clean_bytes(data)[1]
+    if data[:5] == b"%PDF-":
+        return _pdf_metadata(data)
+    if suffix.lower() in HEIC_SUFFIXES:
+        return _heic_metadata(data) - {"thumbnail"}
+    return clean_bytes(data, suffix)[1]
 
 
 def _unique_path(folder: Path, stem: str, suffix: str) -> Path:
@@ -413,8 +628,8 @@ def clean_image(source: Path, out_dir: Path, *, name: str | None = None) -> Clea
     attachment). The copy is verified before it is reported clean.
     """
     data = source.read_bytes()
-    clean, found = clean_bytes(data)
-    if remaining_metadata(clean):
+    clean, found = clean_bytes(data, source.suffix)
+    if remaining_metadata(clean, source.suffix):
         raise UnsupportedImage("could not remove everything")
     out_dir.mkdir(parents=True, exist_ok=True)
     base = Path(name or source.name)
@@ -480,19 +695,24 @@ class CleanImageMetadataArgs(BaseModel):
     paths: list[str] = Field(
         default_factory=list,
         description=(
-            "Full paths of the image files to clean. Leave empty to clean the images the "
+            "Full paths of the files to clean. Leave empty (and no folder) to clean the files the "
             "user attached to their last message."
         ),
+    )
+    folder: str | None = Field(
+        default=None,
+        description="Optional: clean every supported file directly inside this folder.",
     )
 
 
 class CleanImageMetadataTool(BaseTool):
     name = "clean_image_metadata"
     description = (
-        "Removes private metadata (GPS location, camera model and serial, dates, author, "
-        "editing software, XMP/IPTC) from images so the user can post them safely. Saves a "
-        "clean copy in the clean-images folder; the original is never changed. Use it when the "
-        "user asks to remove/clean metadata, EXIF or location from photos."
+        "Removes private metadata from photos (GPS location, camera model and serial, dates, "
+        "author, XMP/IPTC) and from PDF, Word, Excel and PowerPoint files (author, company, "
+        "dates, revision history, comment authors) so the user can share them safely. Saves a "
+        "clean copy in the clean-files folder; the original is never changed. Use it when the "
+        "user asks to remove/clean metadata, EXIF or location from files, or a whole folder."
     )
     args_schema = CleanImageMetadataArgs
     permission_level = PermissionLevel.FS_READ
@@ -510,6 +730,18 @@ class CleanImageMetadataTool(BaseTool):
         assert isinstance(args, CleanImageMetadataArgs)
         targets: list[tuple[Path, str]] = []
         problems: list[dict[str, str]] = []
+        if args.folder:
+            folder_path = Path(args.folder).expanduser()
+            if not permissions.is_path_authorized(folder_path) or not folder_path.is_dir():
+                problems.append(
+                    {"name": folder_path.name or str(folder_path), "error": "folder not found or not authorized"}
+                )
+            else:
+                targets.extend(
+                    (path, path.name)
+                    for path in sorted(folder_path.iterdir())
+                    if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
+                )
         if args.paths:
             for raw in args.paths:
                 path = Path(raw).expanduser()
@@ -519,7 +751,7 @@ class CleanImageMetadataTool(BaseTool):
                     problems.append({"name": path.name, "error": "outside the authorized folders"})
                     continue
                 targets.append((path, path.name))
-        else:
+        elif not args.folder:
             targets = self._attached_images()
         if not targets and not problems:
             msg = "No image to clean: ask the user to attach the photos or give their full path."
@@ -532,7 +764,9 @@ class CleanImageMetadataTool(BaseTool):
                 problems.append({"name": name, "error": "file not found"})
                 continue
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
-                problems.append({"name": name, "error": "unsupported format (use JPG, PNG, WebP or GIF)"})
+                problems.append(
+                    {"name": name, "error": "unsupported format (JPG, PNG, WebP, GIF, PDF, Word, Excel, PowerPoint)"}
+                )
                 continue
             try:
                 cleaned.append(clean_image(path, folder, name=name))

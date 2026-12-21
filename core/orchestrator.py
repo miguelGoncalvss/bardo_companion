@@ -18,11 +18,12 @@ from config.settings import (
     resolve_database_path,
 )
 from core.assistant import BardoAssistant, ContextUsage
-from core.context import ConversationRepository
+from core.context import Conversation, ConversationRepository
 from core.events import ActivityLog
 from core.permissions import PermissionManager
 from core.router import RouteDecision, choose_model
 from core.states import BardoState
+from core.workspace import Workspace, folder_problem
 from knowledge.embedder import Embedder
 from knowledge.knowledge_base import IndexReport, KnowledgeBase
 from localization.i18n import TranslationManager
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 WEB_SEARCH_TOOL = "web_search"
 
 StateListener = Callable[[BardoState], None]
+# The strong model is loaded only for hard questions and freed soon after (RAM is scarce).
+STRONG_MODEL_KEEP_ALIVE = "5m"
 
 
 class BardoOrchestrator:
@@ -134,7 +137,22 @@ class BardoOrchestrator:
             max_recalled_memories=self.settings.max_recalled_memories,
         )
 
+        from tools.project_files import PROJECT_TOOLS
+        from tools.project_tests import RunProjectTestsTool
+
+        self._workspaces: dict[tuple[str, str], Workspace] = {}
+        self.assistant.workspace_for = self.workspace_for
+        self.assistant.project_web = self.settings.project_web_search
+        for project_tool in PROJECT_TOOLS:
+            self.tool_registry.register(project_tool(lambda: self.assistant.turn_workspace))
+        self.tool_registry.register(
+            RunProjectTestsTool(lambda: self.assistant.turn_workspace, lambda: self.assistant.is_cancelled)
+        )
+
         self.model_manager.extra_models = [self.settings.strong_model.strip()]
+        knowledge_tool = self.tool_registry.get("search_knowledge")
+        if knowledge_tool is not None:
+            knowledge_tool.scope_provider = lambda: self.assistant.knowledge_scope  # type: ignore[attr-defined]
         self.plugins = PluginManager(plugins_dir or get_user_data_dir() / "plugins", self.tool_registry)
         self.plugins.load_enabled(self.settings.enabled_plugins)
         self.embedder: Embedder | None = None
@@ -289,17 +307,111 @@ class BardoOrchestrator:
         self.settings_store.save(self.settings)
         self.activity_log.record("home.activity.permissions_updated", BardoState.SUCCESS)
 
+    def _calibration_key(self, model: str | None = None) -> str:
+        return f"{model or self.model_manager.active_model}@{self.settings.context_window}"
+
+    def calibration_for(self, model: str | None = None) -> dict:
+        """The saved calibration of ``model`` at the current context size ({} if none)."""
+        key = self._calibration_key(model)
+        saved = self.settings.calibrations.get(key)
+        if saved is not None:
+            return saved
+        if self.settings.calibrated_for == key:  # saved before per-model calibrations existed
+            return {
+                "num_gpu": self.settings.gpu_layers,
+                "num_thread": self.settings.cpu_threads,
+                "summary": self.settings.calibration_summary,
+            }
+        return {}
+
+    def performance_options(self, model: str | None = None) -> dict[str, int]:
+        """GPU layers / CPU threads measured for this model and context (empty = Ollama decides)."""
+        saved = self.calibration_for(model)
+        return {k: int(v) for k in ("num_gpu", "num_thread") if (v := saved.get(k)) is not None}
+
+    def models_to_calibrate(self) -> list[str]:
+        """The everyday model, plus the strong one when hard questions are routed to it."""
+        models = [self.model_manager.active_model]
+        strong = self.settings.strong_model.strip()
+        if self.settings.model_routing and strong and strong not in models:
+            models.append(strong)
+        for coder in (self.coding_model_ready(), self.heavy_coding_model_ready()):
+            if coder and coder not in models:
+                models.append(coder)
+        return models
+
+    def _keep_alive(self) -> str | None:
+        if self.settings.keep_model_ready:
+            return "-1m"  # negative = stays loaded while Bardo is open; released on exit (release_model)
+        minutes = self.settings.keep_alive_minutes
+        return f"{minutes}m" if minutes > 0 else None
+
     def current_chat_options(self) -> ChatOptions:
-        keep_alive = self.settings.keep_alive_minutes
+        perf = self.performance_options()
         return ChatOptions(
             temperature=self.settings.temperature,
             num_ctx=self.settings.context_window,
             think=self.model_manager.resolve_think(self.settings.think_enabled),
-            keep_alive=f"{keep_alive}m" if keep_alive > 0 else None,
+            keep_alive=self._keep_alive(),
+            num_gpu=perf.get("num_gpu"),
+            num_thread=perf.get("num_thread"),
         )
 
+    def calibrate_performance(self, progress=None, cancel=None):
+        """Benchmark GPU layers and CPU threads for the active model; save the fastest."""
+        from ai.calibrate import PROMPT, calibrate
+
+        result = None
+        for model in self.models_to_calibrate():
+            if cancel is not None and cancel.is_set():
+                break
+            for other in self.models_to_calibrate():
+                self.client.unload(other)
+
+            def run(options: dict, _model: str = model) -> dict:
+                self.client.unload(_model)  # each setting needs a fresh load
+                return self.client.run_raw(_model, PROMPT, options, keep_alive="2m")
+
+            def report(done: int, total: int, label: str, _model: str = model) -> None:
+                if progress is not None:
+                    progress(done, total, f"{label}@{_model}")
+
+            result = calibrate(run, self.settings.context_window, progress=report, cancel=cancel)
+            if result.generate_tps > 0:
+                summary = (
+                    f"{model}: {result.layers if result.layers is not None else 'auto'} camadas na GPU · "
+                    f"{result.threads or 'auto'} threads · {result.generate_tps:.1f} tok/s "
+                    f"(antes {result.baseline_tps:.1f})"
+                )
+                calibrations = {
+                    **self.settings.calibrations,
+                    self._calibration_key(model): {
+                        "num_gpu": result.layers,
+                        "num_thread": result.threads,
+                        "summary": summary,
+                    },
+                }
+                self.update_settings(calibrations=calibrations, calibration_summary=summary)
+            self.client.unload(model)
+        self.preload_model()
+        return result
+
+    def preload_model(self) -> None:
+        """Load the chat model now so the first question does not wait for it."""
+        model = self.model_manager.active_model
+        options: dict = {"num_ctx": self.settings.context_window, **self.performance_options(model)}
+        try:
+            self.client.preload(model, options, self._keep_alive())
+        except Exception as exc:
+            logger.info("Could not preload %s: %s", model, exc)
+
+    def release_model(self) -> None:
+        """Free the GPU when Bardo closes (the model was kept loaded while it was open)."""
+        if self.settings.keep_model_ready:
+            self.client.unload(self.model_manager.active_model)
+
     def clean_attached_images(
-        self, text: str, images: list[str], reply: Callable[[ToolResult], str]
+        self, text: str, images: list[str], reply: Callable[[ToolResult], str], files: list[str] | None = None
     ) -> tuple[ToolResult, ChatMessage]:
         """Strip the metadata of images the user just sent, without asking the model.
 
@@ -308,7 +420,9 @@ class BardoOrchestrator:
         """
         from core.assistant import sources_from_tools
 
-        self.context.append_message(ChatMessage(role="user", content=text, images=list(images)))
+        self.context.append_message(
+            ChatMessage(role="user", content=text, images=list(images), files=list(files or []))
+        )
         result = self.tool_registry.execute_tool(
             "clean_image_metadata", {}, conversation_id=self.context.active_conversation.id
         )
@@ -322,15 +436,69 @@ class BardoOrchestrator:
         Attachments are downscaled copies; the full-size file the user picked is read when
         it still exists (see tools.image_metadata.origin_of).
         """
-        from tools.image_metadata import origin_of
+        from tools.image_metadata import DOCUMENT_SUFFIXES, HEIC_SUFFIXES, origin_of
 
         for message in reversed(self.context.active_conversation.messages):
             if message.role == "user":
-                return [origin_of(path) for path in message.images]
+                items = [origin_of(path) for path in message.images]
+                for path in message.files:  # attached PDF / Office documents (exact copies)
+                    copy = Path(path)
+                    if copy.suffix.lower() in DOCUMENT_SUFFIXES | HEIC_SUFFIXES:
+                        prefix, _, rest = copy.name.partition("-")
+                        items.append((copy, rest if len(prefix) == 8 and rest else copy.name))
+                return items
         return []
 
-    def route(self, text: str, has_images: bool = False, has_documents: bool = False) -> RouteDecision:
+    # ----- BardoCode: the project folder of a conversation ------------------------------
+
+    def workspace_for(self, conversation: Conversation) -> Workspace | None:
+        """The folder BardoCode may work in here, or None (not chosen, or it no longer exists)."""
+        folder = conversation.workspace
+        if not folder or folder_problem(Path(folder)) is not None:
+            return None
+        key = (conversation.id, folder)
+        if key not in self._workspaces:
+            # The originals kept for "Desfazer" live beside the database, never in the project.
+            beside = self.db.db_path.parent if self.db.db_path is not None else get_user_data_dir()
+            journal = beside / "projetos_desfazer" / conversation.id
+            self._workspaces[key] = Workspace(Path(folder), journal)
+        return self._workspaces[key]
+
+    def choose_workspace(self, folder: str) -> str | None:
+        """Give this conversation a project folder ("" takes it away); returns the problem, if any."""
+        if folder:
+            problem = folder_problem(Path(folder))
+            if problem is not None:
+                return problem
+            folder = str(Path(folder).expanduser().resolve())
+        self.context.set_workspace(self.context.active_conversation.id, folder)
+        return None
+
+    def _installed(self, model: str) -> str:
+        model = model.strip()
+        return model if model and self.model_manager.is_model_installed(model) else ""
+
+    def coding_model_ready(self) -> str:
+        """The programming model for code requests, if it is installed ("" otherwise)."""
+        return self._installed(self.settings.coding_model)
+
+    def heavy_coding_model_ready(self) -> str:
+        """The model behind the "Programador" button (falls back to the everyday coder)."""
+        return self._installed(self.settings.coding_model_heavy) or self.coding_model_ready()
+
+    def route(
+        self, text: str, has_images: bool = False, has_documents: bool = False, force_coding: bool = False
+    ) -> RouteDecision:
         """Which model answers this message (routing off → always the default model)."""
+        from core.router import is_code_request
+
+        if not has_images:
+            if force_coding and (heavy := self.heavy_coding_model_ready()):
+                return RouteDecision(heavy, "coding_heavy")
+            coder = self.coding_model_ready()
+            in_project = self.workspace_for(self.context.active_conversation) is not None
+            if coder and (in_project or (self.settings.auto_coding and is_code_request(text))):
+                return RouteDecision(coder, "coding")
         manager = self.model_manager
         strong = self.settings.strong_model.strip()
         return choose_model(
@@ -346,11 +514,40 @@ class BardoOrchestrator:
             fast_has_vision=manager.supports_vision(),
         )
 
-    def chat_options_for(self, model: str) -> ChatOptions:
-        """Chat options with the reasoning flag resolved for ``model``."""
+    def wants_thinking(self, text: str = "") -> bool:
+        """ "Pensar" on, or (automatic) a request hard enough to reason about first.
+
+        Code is the exception: in Bardo's coding test the 4B model answered better (18/20
+        against 16/20) and 8 times faster without reasoning, so only "Pensar" turns it on.
+        """
+        from core.router import is_code_request, needs_thinking
+
+        if self.settings.think_enabled:
+            return True
+        if self.workspace_for(self.context.active_conversation) is not None:
+            return False  # BardoCode acts step by step; reasoning before each step only slows it
+        return bool(text) and self.settings.auto_think and needs_thinking(text) and not is_code_request(text)
+
+    def chat_options_for(self, model: str, text: str = "", reason: str = "") -> ChatOptions:
+        """Chat options with the reasoning flag resolved for ``model`` (and this message).
+
+        ``reason`` is the route: the "Programador" model always reasons first (measured: the
+        9B went from 17/20 to 19/20 with it).
+        """
         options = self.current_chat_options()
+        perf = self.performance_options(model)  # calibrated for this model only
+        # Only the everyday model stays loaded; another one (the strong model for hard
+        # questions) leaves memory a few minutes after its answer.
+        keep_alive = options.keep_alive if model == self.model_manager.active_model else STRONG_MODEL_KEEP_ALIVE
         return options.model_copy(
-            update={"think": self.model_manager.resolve_think(self.settings.think_enabled, model)}
+            update={
+                "keep_alive": keep_alive,
+                "think": self.model_manager.resolve_think(
+                    self.wants_thinking(text) or reason == "coding_heavy", model
+                ),
+                "num_gpu": perf.get("num_gpu"),
+                "num_thread": perf.get("num_thread"),
+            }
         )
 
     def context_usage(self) -> ContextUsage:
@@ -445,11 +642,16 @@ class BardoOrchestrator:
             name=name,
         )
 
-    def register_desktop_tools(self, capture_screen, read_clipboard) -> None:
+    def register_desktop_tools(self, capture_screen, read_clipboard, capture_png=None, clipboard_history=None) -> None:
         """Screen and clipboard tools need the UI thread; the UI provides them at start-up."""
-        from tools.desktop import CaptureScreenTool, ReadClipboardTool
+        from tools.desktop import CaptureScreenTool, ClipboardHistoryTool, ReadClipboardTool, ReadScreenTextTool
 
-        for tool in (CaptureScreenTool(capture_screen), ReadClipboardTool(read_clipboard)):
+        tools: list = [CaptureScreenTool(capture_screen), ReadClipboardTool(read_clipboard)]
+        if capture_png is not None:
+            tools.append(ReadScreenTextTool(capture_png))
+        if clipboard_history is not None:
+            tools.append(ClipboardHistoryTool(clipboard_history))
+        for tool in tools:
             if self.tool_registry.get(tool.name) is None:
                 self.tool_registry.register(tool)
 
@@ -515,6 +717,7 @@ class BardoOrchestrator:
         self.permissions.set_tools_enabled(new_settings.enable_tools)
         self.permissions.set_authorized_directories(new_settings.authorized_directories)
         self.permissions.set_allowed_applications(new_settings.allowed_applications)
+        self.assistant.project_web = new_settings.project_web_search
         self.permissions.set_disabled_tools(self._effective_disabled_tools(new_settings))
         self.model_manager.extra_models = [new_settings.strong_model.strip()]
         self.prompt_builder.set_profile(

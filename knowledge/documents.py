@@ -79,12 +79,26 @@ def iter_supported_files(root: Path):
         yield path
 
 
+# Marks the start of each PDF page in indexed text ("[[p.12]]"), so a passage can be
+# cited with its page. Stripped before passages are shown (see strip_page_marks).
+PAGE_MARK = re.compile(r"\[\[p\.(\d+)\]\]\n?")
+
+
+def page_mark(number: int) -> str:
+    return f"[[p.{number}]]\n"
+
+
+def strip_page_marks(text: str) -> str:
+    return PAGE_MARK.sub("", text)
+
+
 def read_text(
     path: Path,
     *,
     ocr: bool = False,
     on_page: Callable[[int, int], None] | None = None,
     cancel: threading.Event | None = None,
+    page_marks: bool = False,
 ) -> str:
     """Extract plain text from a supported file ('' when it cannot be read).
 
@@ -95,7 +109,7 @@ def read_text(
     suffix = path.suffix.lower()
     try:
         if suffix in PDF_EXTENSIONS:
-            return _read_pdf(path, ocr=ocr, on_page=on_page, cancel=cancel)
+            return _read_pdf(path, ocr=ocr, on_page=on_page, cancel=cancel, page_marks=page_marks)
         if suffix in WORD_EXTENSIONS:
             return _read_docx(path)
         raw = path.read_bytes()
@@ -114,6 +128,7 @@ def _read_pdf(
     ocr: bool = False,
     on_page: Callable[[int, int], None] | None = None,
     cancel: threading.Event | None = None,
+    page_marks: bool = False,
 ) -> str:
     try:
         from pypdf import PdfReader
@@ -143,6 +158,8 @@ def _read_pdf(
             for number, text in found.items():
                 if len(text.strip()) > len(texts[number].strip()):
                     texts[number] = text
+    if page_marks:
+        return "\n\n".join(page_mark(number) + text for number, text in enumerate(texts, start=1))
     return "\n\n".join(texts)
 
 

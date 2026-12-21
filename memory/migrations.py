@@ -65,6 +65,10 @@ def _v6_message_files(conn: Connection) -> None:
     add_column_if_missing(conn, "messages", "files_json", "TEXT")
 
 
+def _v7_conversation_workspace(conn: Connection) -> None:
+    add_column_if_missing(conn, "conversations", "workspace", "TEXT")
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "messages: per-reply stats and visible reasoning", _v1_message_stats_and_thinking),
     Migration(2, "messages: attached images", _v2_message_images),
@@ -72,6 +76,7 @@ MIGRATIONS: list[Migration] = [
     Migration(4, "messages: sources a reply was based on", _v4_message_sources),
     Migration(5, "conversations: pinned flag", _v5_conversation_pinned),
     Migration(6, "messages: attached documents", _v6_message_files),
+    Migration(7, "conversations: project folder BardoCode works in", _v7_conversation_workspace),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

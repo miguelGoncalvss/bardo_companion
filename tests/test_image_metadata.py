@@ -268,3 +268,132 @@ def test_chat_cleans_attached_photos_and_shows_the_copies(tmp_path: Path) -> Non
     assert page._worker is None  # answered without the model
     window.close()
     app.processEvents()
+
+
+def _dirty_pdf(path: Path) -> None:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_metadata({"/Author": "Miguel", "/Creator": "Word 2016", "/Title": "Proposta secreta"})
+    with path.open("wb") as handle:
+        writer.write(handle)
+
+
+def _dirty_docx(path: Path) -> None:
+    import zipfile
+
+    import docx
+
+    document = docx.Document()
+    document.add_paragraph("Conteúdo do contrato.")
+    document.core_properties.author = "Miguel"
+    document.core_properties.last_modified_by = "Miguel"
+    document.core_properties.title = "Contrato"
+    document.save(str(path))
+    # python-docx cannot set the company: add it the way Word does, in docProps/app.xml.
+    with zipfile.ZipFile(path) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    app = parts.get("docProps/app.xml", b"<Properties></Properties>")
+    parts["docProps/app.xml"] = app.replace(b"</Properties>", b"<Company>ACME Ltda</Company></Properties>")
+    parts["word/comments.xml"] = b'<w:comments xmlns:w="x"><w:comment w:author="Miguel" w:initials="MG"/></w:comments>'
+    with zipfile.ZipFile(path, "w") as target:
+        for name, body in parts.items():
+            target.writestr(name, body)
+
+
+def test_pdf_loses_author_and_software_and_still_opens(tmp_path: Path) -> None:
+    from pypdf import PdfReader
+
+    source = tmp_path / "proposta.pdf"
+    _dirty_pdf(source)
+    cleaned = clean_image(source, tmp_path / "out")
+    assert {"author", "software", "description"} <= set(cleaned.found)
+    reader = PdfReader(str(cleaned.output))
+    assert len(reader.pages) == 1
+    assert not any(reader.metadata.values()) if reader.metadata else True
+    assert b"Miguel" not in cleaned.output.read_bytes()
+
+
+def test_word_file_loses_author_company_and_comment_names(tmp_path: Path) -> None:
+    import docx
+
+    source = tmp_path / "contrato.docx"
+    _dirty_docx(source)
+    cleaned = clean_image(source, tmp_path / "out")
+    assert {"author", "company", "description"} <= set(cleaned.found)
+    document = docx.Document(str(cleaned.output))
+    assert document.paragraphs[0].text == "Conteúdo do contrato."
+    assert document.core_properties.author in ("", None)
+    raw = cleaned.output.read_bytes()
+    import zipfile
+
+    with zipfile.ZipFile(cleaned.output) as package:
+        everything = b"".join(package.read(name) for name in package.namelist())
+    assert b"Miguel" not in everything and b"ACME" not in everything and b"MG" not in everything
+    assert raw  # written
+
+
+def test_tool_cleans_a_whole_authorized_folder(tmp_path: Path) -> None:
+    from core.permissions import PermissionManager
+
+    folder = tmp_path / "para postar"
+    folder.mkdir()
+    (folder / "foto.jpg").write_bytes(_dirty_jpeg())
+    _dirty_pdf(folder / "doc.pdf")
+    (folder / "notas.txt").write_text("ignorado", encoding="utf-8")
+    tool = CleanImageMetadataTool(output_dir=lambda: tmp_path / "out")
+    permissions = PermissionManager(db=None, authorized_directories=[str(tmp_path)])
+    result = tool.execute(tool.args_schema(folder=str(folder)), permissions)
+    assert result.success
+    assert sorted(Path(p).name for p in result.data["clean_images"]) == ["doc_limpa.pdf", "foto_limpa.jpg"]
+    refused = tool.execute(tool.args_schema(folder="C:/Windows"), PermissionManager(db=None))
+    assert not refused.success
+
+
+def test_files_dropped_on_the_mascot_are_cleaned(tmp_path: Path) -> None:
+    from config.settings import SettingsStore
+    from core.orchestrator import BardoOrchestrator
+    from interface.main_window import MainWindow
+
+    app = _app()
+    photo = tmp_path / "selfie.jpg"
+    photo.write_bytes(_dirty_jpeg())
+    pdf = tmp_path / "curriculo.pdf"
+    _dirty_pdf(pdf)
+    store = SettingsStore(path=tmp_path / "settings.json")
+    settings = store.load()
+    settings.clean_images_directory = str(tmp_path / "limpos")
+    store.save(settings)
+    orchestrator = BardoOrchestrator(settings_store=store, db_path=tmp_path / "c.db")
+    window = MainWindow(orchestrator)
+    window._chat_page.stage.files_dropped.emit([str(photo), str(pdf)])
+    app.processEvents()
+    assert sorted(p.name for p in (tmp_path / "limpos").iterdir()) == ["curriculo_limpa.pdf", "selfie_limpa.jpg"]
+    assert orchestrator.context.active_conversation.messages[-1].role == "assistant"
+    window.close()
+    app.processEvents()
+
+
+def test_heic_from_an_iphone_loses_gps_and_stays_upright(tmp_path: Path) -> None:
+    import io
+
+    pillow_heif = pytest.importorskip("pillow_heif")
+    from PIL import Image
+
+    pillow_heif.register_heif_opener()
+    photo = Image.new("RGB", (200, 120), "orange")
+    exif = Image.Exif()
+    exif[0x010F], exif[0x0110], exif[0x0112] = "Apple", "iPhone 15", 6
+    exif.get_ifd(0x8825).update({1: "S", 2: (23.0, 33.0, 1.0)})
+    buffer = io.BytesIO()
+    photo.save(buffer, format="HEIF", exif=exif.tobytes(), quality=90)
+    source = tmp_path / "IMG_0042.HEIC"
+    source.write_bytes(buffer.getvalue())
+
+    cleaned = clean_image(source, tmp_path / "out")
+    assert {"gps", "camera"} <= set(cleaned.found)
+    assert cleaned.output.name == "IMG_0042_limpa.heic"
+    assert remaining_metadata(cleaned.output.read_bytes(), ".heic") == set()
+    with Image.open(cleaned.output) as result:
+        assert result.size == (120, 200)  # the rotation was applied before EXIF went away

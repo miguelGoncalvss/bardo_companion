@@ -50,7 +50,7 @@ def test_chat_announces_the_topic(tmp_path: Path) -> None:
     orch.context.append_message(ChatMessage(role="user", content="me ajuda com uma receita de lasanha"))
     page._render_active_conversation()
     assert topics[-1] == "chef_hat"
-    assert window._sidebar._status_indicator._orb._accessory == "chef_hat"
+    assert page.stage._accessory == "chef_hat"  # the bard on the stage wears it (the sidebar shows his lute)
     page._create_new_conversation()
     assert topics[-1] is None
     window.close()

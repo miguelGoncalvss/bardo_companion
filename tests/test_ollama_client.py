@@ -279,3 +279,40 @@ def test_chat_stream_sends_think_flag_at_top_level(think) -> None:
         assert "think" not in body
     else:
         assert body["think"] is think
+
+
+def test_stop_works_while_ollama_is_silent() -> None:
+    """While a model writes a whole file Ollama sends nothing, not even headers."""
+    import socket
+    import threading
+    import time
+
+    import pytest
+
+    server = socket.create_server(("127.0.0.1", 0))
+    closed = threading.Event()
+
+    def mute() -> None:
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(10)
+            try:
+                while connection.recv(65536):
+                    pass
+            except TimeoutError:
+                return
+            except OSError:
+                pass
+            closed.set()  # the other side hung up: Ollama would stop generating
+
+    threading.Thread(target=mute, daemon=True).start()
+    client = OllamaClient(base_url=f"http://127.0.0.1:{server.getsockname()[1]}")
+    stop = threading.Event()
+    threading.Timer(0.5, stop.set).start()
+    started = time.monotonic()
+    with pytest.raises(GenerationCancelledError):
+        list(client.chat_stream([ChatMessage(role="user", content="oi")], "m", cancel_event=stop, patience=60))
+    assert time.monotonic() - started < 3
+    assert closed.wait(5)
+    client.close()
+    server.close()

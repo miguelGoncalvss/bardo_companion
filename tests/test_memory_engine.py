@@ -188,8 +188,12 @@ def test_assistant_captures_explicit_memory_and_recalls_in_new_conversation(tmp_
     short_term.create_conversation()
     r3 = assistant.generate_reply("Me sugira uma bebida enquanto eu escrevo código Python")
     assert len(r3.recalled_memories) == 1
-    system_prompt_sent = requests_seen[-1]["messages"][0]["content"]
-    assert "café sem açúcar" in system_prompt_sent
+    sent = requests_seen[-1]["messages"]
+    # Recalled memories travel right before the question; the first system prompt stays
+    # identical between turns (so Ollama can reuse what it already read).
+    assert "café sem açúcar" not in sent[0]["content"]
+    assert sent[-2]["role"] == "system" and "café sem açúcar" in sent[-2]["content"]
+    assert sent[-1]["role"] == "user"
 
     # Verify access_count was incremented on recall
     reloaded_mem = ltm.get_memory(r2.saved_memories[0].id)

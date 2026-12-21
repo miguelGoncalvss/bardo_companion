@@ -89,6 +89,6 @@ def test_meter_shows_in_the_chat_header(tmp_path: Path) -> None:
         time.sleep(0.01)
     app.processEvents()
     assert not page._context_meter.isHidden()
-    assert page._context_meter._label.text() == "3,1 mil / 8 mil"
+    assert page._context_meter._label.text() == "3,1 mil / 16 mil"
     assert "Medido pelo Ollama" in page._context_meter.toolTip()
     window.close()

@@ -18,6 +18,31 @@ _HARD_HINTS = re.compile(
 LONG_MESSAGE_CHARS = 1200
 
 
+# A request about programming (stricter than "mentions a class": a false hit sends a chat
+# line to a much slower model).
+_CODE_REQUEST = re.compile(
+    r"```|\b(c[óo]digo|programa[rç]|programa[cç][aã]o|script|python|javascript|typescript|java|kotlin|"
+    r"golang|rust|php|sql|regex|express[aã]o regular|traceback|stack ?trace|compila\w*|debug\w*|depura\w*|"
+    r"bug|refator\w*|algoritmo|html|css|react|django|flask|fastapi|pyside|endpoint|"
+    r"fun[cç][aã]o (em|que|para|python|java)|classe (em|que|para|python|java)|c\+\+|c#)(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def is_code_request(text: str) -> bool:
+    return bool(_CODE_REQUEST.search(text))
+
+
+def needs_thinking(text: str) -> bool:
+    """A request worth reasoning about first (analysis, comparison, debugging, code, long text)."""
+    return (
+        len(text) >= LONG_MESSAGE_CHARS
+        or "```" in text
+        or bool(re.search(r"^\s{4}\S", text, re.MULTILINE))
+        or bool(_HARD_HINTS.search(text))
+    )
+
+
 @dataclass(frozen=True)
 class RouteDecision:
     model: str

@@ -202,6 +202,8 @@ class ChatStreamWorker(QThread):
             wait_event = threading.Event()
             decision: list[bool] = [False]
             self._pending_confirm_event = wait_event
+            if self._stop_requested:  # stopped just now: nobody would set the event
+                return False
             self.confirmation_requested.emit(req, wait_event, decision)
             wait_event.wait()
             self._pending_confirm_event = None
@@ -233,3 +235,29 @@ class ChatStreamWorker(QThread):
         if self._pending_confirm_event is not None:
             self._pending_confirm_event.set()
         self._assistant.stop_generation()
+
+
+class CalibrationWorker(QThread):
+    """Runs "Calibrar desempenho" (a couple of minutes of benchmarks) off the UI thread."""
+
+    progress = Signal(int, int, str)  # done, total, step label ("auto", "layers:26", "threads:6")
+    completed = Signal(object)  # ai.calibrate.Calibration
+    failed = Signal(str)
+
+    def __init__(self, orchestrator, parent=None) -> None:
+        super().__init__(parent)
+        self._orchestrator = orchestrator
+        import threading
+
+        self.cancel_event = threading.Event()
+
+    def run(self) -> None:
+        try:
+            result = self._orchestrator.calibrate_performance(
+                progress=lambda done, total, label: self.progress.emit(done, total, label),
+                cancel=self.cancel_event,
+            )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+        self.completed.emit(result)

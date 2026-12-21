@@ -31,6 +31,8 @@ class Conversation(BaseModel):
     summary: str = ""
     summary_upto: int = 0
     pinned: bool = False
+    # Folder BardoCode may work in during this conversation ("" = none). Only the user sets it.
+    workspace: str = ""
     # Lazy loading bookkeeping (not persisted): how many messages the store holds and
     # whether ``messages`` has been filled from it yet.
     message_count: int = Field(default=0, exclude=True)
@@ -182,6 +184,12 @@ class ContextManager:
             conv.pinned = pinned
             self._persist_meta(conv)
 
+    def set_workspace(self, conversation_id: str, folder: str) -> None:
+        conv = self._find(conversation_id)
+        if conv is not None:
+            conv.workspace = folder
+            self._persist_meta(conv)
+
     def search(self, text: str) -> list[Conversation]:
         """Conversations whose title or messages contain ``text`` (same order as ``conversations``)."""
         needle = text.strip().lower()
@@ -295,6 +303,7 @@ class ContextManager:
         system_prompt: str,
         token_budget: int | None = None,
         estimator: TokenEstimator | None = None,
+        turn_notes: str | None = None,
     ) -> list[ChatMessage]:
         """System prompt plus the newest messages that fit ``token_budget`` tokens.
 
@@ -309,14 +318,28 @@ class ContextManager:
             self.last_dropped = len(conv.messages) - len(history)
         else:
             summary_cost = estimator.estimate(conv.summary) if conv.summary else 0
-            available = token_budget - estimator.estimate(system_prompt) - summary_cost
+            notes_cost = estimator.estimate(turn_notes) if turn_notes else 0
+            available = token_budget - estimator.estimate(system_prompt) - summary_cost - notes_cost
             history, self.last_dropped = select_window(
                 conv.messages, max(256, available), estimator, self._max_context_messages
             )
+            request = next((m for m in reversed(conv.messages) if m.role == "user"), None)
+            if request is not None and not any(m is request for m in history):
+                # A long run of tool calls pushed the question itself out: without it the model
+                # forgets what it was asked. Make room and put it back in front.
+                room = max(256, available - estimator.estimate_message(request))
+                history, _ = select_window(conv.messages, room, estimator, max(1, self._max_context_messages - 1))
+                history = [request, *history]
         prompt = system_prompt
         if conv.summary and self.last_dropped > 0:
             prompt += "\n\nCONVERSATION SUMMARY (earlier messages that no longer fit in context):\n" + conv.summary
-        return [ChatMessage(role="system", content=prompt), *history]
+        messages = [ChatMessage(role="system", content=prompt), *history]
+        if turn_notes:
+            # Right before the latest question: everything before it stays identical between
+            # turns, so Ollama can reuse what it already read.
+            last_user = max((i for i, m in enumerate(messages) if m.role == "user"), default=len(messages) - 1)
+            messages.insert(last_user, ChatMessage(role="system", content=turn_notes))
+        return messages
 
     def needs_summary(self, min_new_messages: int = 4) -> bool:
         """True when enough dropped messages are not yet covered by the summary."""

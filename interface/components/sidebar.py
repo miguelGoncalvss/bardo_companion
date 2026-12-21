@@ -11,6 +11,7 @@ from core.states import BardoState
 from interface.components.icons import icon_size, make_icon
 from interface.components.mascot import mascot_pixmap
 from interface.components.status_indicator import StatusIndicator
+from interface.motion import animate_width
 from interface.styles.theme import PALETTE, px, repolish
 from localization.i18n import TranslationManager
 
@@ -21,6 +22,7 @@ class Sidebar(QFrame):
     page_selected = Signal(int)
     new_chat_requested = Signal()
     theme_toggle_requested = Signal()
+    collapse_toggle_requested = Signal()
 
     NAV_ITEMS: ClassVar[list[tuple[str, str]]] = [
         ("home", "nav.home"),
@@ -94,6 +96,15 @@ class Sidebar(QFrame):
 
         layout.addStretch(1)
 
+        # Collapse to an icon rail (or expand back), whatever the window width.
+        self._collapse_btn = QPushButton(self)
+        self._collapse_btn.setObjectName("NavButton")
+        self._collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._collapse_btn.setIconSize(icon_size(18))
+        self._collapse_btn.setFixedHeight(px(36))
+        self._collapse_btn.clicked.connect(self.collapse_toggle_requested.emit)
+        layout.addWidget(self._collapse_btn)
+
         # One click from anywhere: dark ⇄ light.
         self._theme_btn = QPushButton(self)
         self._theme_btn.setObjectName("NavButton")
@@ -110,7 +121,7 @@ class Sidebar(QFrame):
         self._status_frame = status_frame
         self._status_layout = status_layout
         status_layout.setContentsMargins(12, 12, 12, 12)
-        self._status_indicator = StatusIndicator(i18n=self._i18n, orb_size=40, parent=status_frame)
+        self._status_indicator = StatusIndicator(i18n=self._i18n, orb_size=40, parent=status_frame, lute=True)
         status_layout.addWidget(self._status_indicator)
         layout.addWidget(status_frame)
 
@@ -152,12 +163,28 @@ class Sidebar(QFrame):
             btn.setIcon(make_icon(icon_name, color, 18))
             repolish(btn)
 
-    def set_compact(self, compact: bool) -> None:
-        """Icon-only rail for narrow windows (labels move into tooltips)."""
+    def set_compact(self, compact: bool, animate: bool = False) -> None:
+        """Icon-only rail for narrow windows (labels move into tooltips).
+
+        ``animate`` slides the edge: collapsing keeps the full layout until the edge has
+        passed over the labels; expanding shows them first and reveals them.
+        """
         if compact == self._compact:
             return
         self._compact = compact
-        self.setFixedWidth(self.COMPACT_WIDTH if compact else self.FULL_WIDTH)
+        width = self.COMPACT_WIDTH if compact else self.FULL_WIDTH
+        if not animate:
+            self._apply_layout(compact)
+            animate_width(self, width, duration=0)
+        elif compact:
+            animate_width(self, width, content_width=self.FULL_WIDTH, on_done=lambda: self._apply_layout(True))
+        else:
+            self._apply_layout(False)
+            animate_width(self, width, content_width=self.FULL_WIDTH)
+
+    def _apply_layout(self, compact: bool) -> None:
+        if compact != self._compact:
+            return  # the user changed their mind mid-animation
         self._layout.setContentsMargins(*((12, 20, 12, 16) if compact else (16, 20, 16, 16)))
         self._brand_layout.setContentsMargins(8, 0, 0, 0)
         self._brand_title.setVisible(not compact)
@@ -211,6 +238,13 @@ class Sidebar(QFrame):
 
         to_light = theme.CURRENT_THEME == "dark"
         label = self._i18n.t("sidebar.theme_light" if to_light else "sidebar.theme_dark")
+        collapse = self._i18n.t("nav.expand" if self._compact else "nav.collapse")
+        self._collapse_btn.setIcon(make_icon("sidebar", PALETTE["text_muted"], 18))
+        self._collapse_btn.setText("" if self._compact else f"  {collapse}")
+        self._collapse_btn.setToolTip(collapse if self._compact else "")
+        self._collapse_btn.setAccessibleName(collapse)
+        self._collapse_btn.setProperty("compact", self._compact)
+        repolish(self._collapse_btn)
         self._theme_btn.setIcon(make_icon("sun" if to_light else "moon", PALETTE["text_muted"], 18))
         self._theme_btn.setText("" if self._compact else f"  {label}")
         self._theme_btn.setToolTip(label if self._compact else "")

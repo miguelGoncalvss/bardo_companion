@@ -83,3 +83,16 @@ def display_name(path: str | Path) -> str:
     """Original file name of an attached document (drops the ``<id>-`` prefix)."""
     name = Path(path).name
     return name.split("-", 1)[1] if "-" in name and len(name.split("-", 1)[0]) == 8 else name
+
+
+def copy_attachment(source: str | Path, folder: Path | None = None) -> str | None:
+    """Exact copy of a file in the attachments folder (``<id>-<name>``), e.g. a scanned PDF
+    whose text cannot be read but whose metadata can still be removed."""
+    origin = Path(source)
+    if not origin.is_file():
+        return None
+    target_dir = (folder or attachments_dir()) / "docs"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{uuid.uuid4().hex[:8]}-{origin.name}"
+    shutil.copy2(origin, target)
+    return str(target)

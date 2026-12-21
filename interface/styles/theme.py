@@ -805,6 +805,22 @@ def build_stylesheet() -> str:
     QPushButton#ThumbRemove:hover {{ background-color: {p["danger"]}; }}
     QPushButton#IconButton[recording="true"] {{ background-color: {p["danger"]}; }}
     QPushButton#IconButton[speaking="true"] {{ background-color: {p["accent_soft"]}; }}
+    QFrame#ConfirmCard {{
+        background-color: {p["surface"]};
+        border: 1px solid {p["accent"]};
+        border-radius: {r["md"]}px;
+    }}
+    QFrame#ConfirmCard[settled="true"] {{ background-color: transparent; border-color: {p["border"]}; }}
+    QLabel#ConfirmTitle {{ color: {p["text_primary"]}; font-size: {fs["body"]}px; font-weight: 600; }}
+    QLabel#ConfirmWhat {{
+        color: {p["text_primary"]};
+        background-color: {p["bg_app"]};
+        border: 1px solid {p["border"]};
+        border-radius: {r["sm"]}px;
+        padding: 8px;
+        font-family: "Cascadia Mono", Consolas, monospace;
+        font-size: {fs["caption"]}px;
+    }}
     QFrame#SuggestionBar {{
         background-color: {p["accent_soft"]};
         border: 1px solid {p["accent_border"]};

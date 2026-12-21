@@ -26,6 +26,7 @@ from interface.components.image_thumb import ImageThumb
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
+from interface.motion import fade_to
 from interface.styles.theme import PALETTE, px
 
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp")
@@ -262,6 +263,7 @@ class ChatMessageWidget(QWidget):
         # in the layout, transparent, so nothing jumps and Tab still reaches them.
         self._actions_pinned = False
         self._hovered = False
+        self._actions_target = 0.0
         self._actions_effect = QGraphicsOpacityEffect(self._action_bar)
         self._action_bar.setGraphicsEffect(self._actions_effect)
         for button in self._action_bar.findChildren(QPushButton):
@@ -274,11 +276,13 @@ class ChatMessageWidget(QWidget):
         self._update_actions()
 
     def actions_shown(self) -> bool:
-        return self._actions_effect.opacity() > 0.5
+        """Whether the actions are shown (or fading in)."""
+        return self._actions_target > 0.5
 
     def _update_actions(self) -> None:
         focused = any(b.hasFocus() for b in self._action_bar.findChildren(QPushButton))
-        self._actions_effect.setOpacity(1.0 if self._actions_pinned or self._hovered or focused else 0.0)
+        self._actions_target = 1.0 if self._actions_pinned or self._hovered or focused else 0.0
+        fade_to(self._actions_effect, self._actions_target)
 
     def enterEvent(self, event) -> None:
         self._hovered = True

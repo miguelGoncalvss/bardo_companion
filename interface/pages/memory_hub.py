@@ -13,6 +13,7 @@ from core.orchestrator import BardoOrchestrator
 from interface.components.icons import set_label_icon
 from interface.components.layout import PageHeader, card, clear_layout, divider, page_top, scroll_page
 from interface.components.tabs import SegmentedTabs
+from interface.motion import fade_in
 from interface.pages.memory_page import MemoryPage
 from interface.pages.profile_page import ProfilePage, conflict_card
 from interface.styles.theme import px, set_tone
@@ -159,9 +160,12 @@ class MemoryHubPage(QWidget):
         self.retranslate()
 
     def show_tab(self, index: int) -> None:
+        changed = index != self._stack.currentIndex()
         self._tabs.set_current(index, emit=False)
         self._stack.setCurrentIndex(index)
         self.refresh()
+        if changed and (page := self._stack.currentWidget()) is not None:
+            fade_in(page)
 
     def current_tab(self) -> int:
         return self._stack.currentIndex()

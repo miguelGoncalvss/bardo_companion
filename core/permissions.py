@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -58,6 +58,8 @@ class PermissionLevel(str, Enum):
     SENSITIVE_ACTION = "sensitive_action"
     # Sends data off the machine (e.g. a web search query). Off by default.
     NETWORK = "network"
+    # Changes files, but only inside the folder the user chose for the conversation.
+    PROJECT_WRITE = "project_write"
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class ToolConfirmationRequest:
     description: str
     permission_level: PermissionLevel
     arguments: dict[str, Any]
+    # Exactly what will happen, when the tool can say it better than its arguments do.
+    preview: dict[str, str] = field(default_factory=dict)
 
 
 ConfirmationCallback = Callable[[ToolConfirmationRequest], bool]
@@ -112,6 +116,8 @@ class PermissionManager:
     ) -> None:
         self._db = db
         self._tools_enabled = tools_enabled
+        # Tools allowed only while the current answer runs (web search for BardoCode).
+        self.turn_grants: frozenset[str] = frozenset()
         self._authorized_directories: list[Path] = []
         self._allowed_applications: dict[str, str] = {}
         self._disabled_tools: set[str] = set()
@@ -200,7 +206,7 @@ class PermissionManager:
         self._disabled_tools = {name.strip() for name in tool_names if name.strip()}
 
     def is_tool_enabled(self, tool_name: str) -> bool:
-        return self._tools_enabled and tool_name not in self._disabled_tools
+        return self._tools_enabled and (tool_name not in self._disabled_tools or tool_name in self.turn_grants)
 
     def set_tool_enabled(self, tool_name: str, enabled: bool) -> None:
         if enabled:
@@ -245,6 +251,11 @@ class PermissionManager:
     ) -> ToolAuditEntry:
         """Record a tool execution, denial, or security block in SQLite (or in-memory fallback)."""
         now = utc_now()
+        # Whole files travel through the project tools; the log only needs to say what ran.
+        arguments = {
+            key: f"{value[:500]}… ({len(value)} characters)" if isinstance(value, str) and len(value) > 500 else value
+            for key, value in arguments.items()
+        }
         if self._db is not None:
             with self._db.session() as session:
                 rec = ToolAuditRecord(

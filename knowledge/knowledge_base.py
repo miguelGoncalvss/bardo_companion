@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import array
 import logging
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from sqlalchemy import delete, func, select
 
-from knowledge.documents import chunk_text, iter_supported_files, read_text
+from knowledge.documents import PAGE_MARK, chunk_text, iter_supported_files, read_text, strip_page_marks
 from knowledge.embedder import Embedder, cosine_many
 from memory.database import (
     DatabaseManager,
@@ -30,6 +31,9 @@ from memory.database import (
 from memory.long_term import _tokenize
 
 logger = logging.getLogger(__name__)
+
+# Reciprocal-rank fusion constant: how much a top position counts against a lower one.
+RRF_K = 60
 
 ProgressCallback = Callable[[int, int, str], None]  # done, total, current file
 
@@ -51,6 +55,7 @@ class SearchHit:
     text: str
     score: float
     ordinal: int = 0
+    page: int | None = None  # PDF page the passage starts on (documents indexed with page marks)
 
 
 @dataclass
@@ -111,6 +116,7 @@ class KnowledgeBase:
         self._embedder = embedder
         self._lock = threading.Lock()
         self._cache: tuple[list[int], list[list[float]]] | None = None
+        self._kw_cache: tuple[list[int], list[frozenset[str]], dict[str, int], list[int]] | None = None
 
     def _min_similarity(self) -> float:
         return getattr(self._embedder, "floor", self.MIN_SIMILARITY)
@@ -118,6 +124,7 @@ class KnowledgeBase:
     def set_embedder(self, embedder: Embedder | None) -> None:
         self._embedder = embedder
         self._cache = None
+        self._kw_cache = None
 
     # ----- indexing --------------------------------------------------------
 
@@ -190,7 +197,7 @@ class KnowledgeBase:
                 notify("ocr", _name, (page, pages))
 
             try:
-                text = read_text(path, ocr=True, on_page=on_page, cancel=cancel)
+                text = read_text(path, ocr=True, on_page=on_page, cancel=cancel, page_marks=True)
                 if cancel is not None and cancel.is_set():
                     report.cancelled = True  # pages read so far stay in the OCR cache
                     break
@@ -223,6 +230,7 @@ class KnowledgeBase:
             ]
             report.removed += self._delete_documents(stale)
         self._cache = None
+        self._kw_cache = None
         return report
 
     def _embed(self, chunks, on_batch) -> list[list[float]]:
@@ -243,6 +251,7 @@ class KnowledgeBase:
         folder in ``keep``; returns how many were removed."""
         removed = self._delete_documents(self._records_in(folder, keep))
         self._cache = None
+        self._kw_cache = None
         return removed
 
     def _records_in(self, folder: str, keep: list[str] | None) -> list[KnowledgeDocumentRecord]:
@@ -296,11 +305,12 @@ class KnowledgeBase:
     def index_file(self, path: Path) -> int:
         """(Re)index a single file now (e.g. a note just saved); returns its chunk count."""
         stat = path.stat()
-        chunks = chunk_text(read_text(path))
+        chunks = chunk_text(read_text(path, page_marks=True))
         vectors = self._embedder.embed_documents([c.text for c in chunks]) if self._embedder and chunks else []
         model = self._embedder.model if self._embedder else None
         self._store_document(str(path.resolve()), path, stat.st_size, stat.st_mtime, model, chunks, vectors)
         self._cache = None
+        self._kw_cache = None
         return len(chunks)
 
     def clear(self) -> None:
@@ -308,6 +318,7 @@ class KnowledgeBase:
             session.execute(delete(KnowledgeChunkRecord))
             session.execute(delete(KnowledgeDocumentRecord))
         self._cache = None
+        self._kw_cache = None
 
     def stats(self) -> KnowledgeStats:
         with self._db.session() as session:
@@ -338,8 +349,14 @@ class KnowledgeBase:
                 self._cache = ([r[0] for r in rows], [_unpack(r[1]) for r in rows])
             return self._cache
 
-    def search(self, query: str, max_results: int = 5) -> list[SearchHit]:
-        """Best passages for ``query``: cosine similarity plus a small keyword bonus."""
+    def search(self, query: str, max_results: int = 5, document: str | None = None) -> list[SearchHit]:
+        """Best passages for ``query``: meaning (embeddings) and exact words, fused by rank.
+
+        Each kind of search brings its own candidates (a passage with the exact name or term
+        is found even when its embedding is not among the closest) and the two rankings are
+        combined with reciprocal-rank fusion. ``document`` limits the search to documents
+        whose name contains it.
+        """
         query_tokens = _tokenize(query)
         similarities: dict[int, float] = {}
         if self._embedder is not None:
@@ -350,35 +367,135 @@ class KnowledgeBase:
                     similarities = dict(zip(ids, sims, strict=True))
             except Exception as exc:
                 logger.warning("Semantic knowledge search unavailable, using keywords only: %s", exc)
+        keyword_scores = self._keyword_scores(query_tokens)
+        pool = max_results * 8
 
         with self._db.session() as session:
-            if similarities:
-                candidate_ids = sorted(similarities, key=lambda i: similarities[i], reverse=True)[: max_results * 8]
-                chunks = session.scalars(
-                    select(KnowledgeChunkRecord).where(KnowledgeChunkRecord.id.in_(candidate_ids))
-                ).all()
-            else:
-                chunks = session.scalars(select(KnowledgeChunkRecord)).all()
-            scored: list[tuple[float, KnowledgeChunkRecord]] = []
-            for chunk in chunks:
+            allowed: set[int] | None = None
+            if document:
+                doc_ids = select(KnowledgeDocumentRecord.id).where(
+                    func.lower(KnowledgeDocumentRecord.title).contains(document.strip().lower())
+                )
+                allowed = set(
+                    session.scalars(
+                        select(KnowledgeChunkRecord.id).where(KnowledgeChunkRecord.document_id.in_(doc_ids))
+                    ).all()
+                )
+
+            def ranked(scores: dict[int, float]) -> list[int]:
+                items = scores.items() if allowed is None else ((i, v) for i, v in scores.items() if i in allowed)
+                return [i for i, _ in sorted(items, key=lambda kv: kv[1], reverse=True)[:pool]]
+
+            semantic = ranked(similarities)
+            lexical = ranked(keyword_scores)
+            fused: dict[int, float] = {}
+            for ranking in (semantic, lexical):
+                for position, chunk_id in enumerate(ranking):
+                    fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (RRF_K + position)
+            if allowed is not None and not fused:
+                fused = {i: 0.0 for i in list(allowed)[:pool]}  # a document with no match: its start
+            if not fused:
+                return []
+            chunks = {
+                c.id: c
+                for c in session.scalars(select(KnowledgeChunkRecord).where(KnowledgeChunkRecord.id.in_(list(fused))))
+            }
+            scored: list[tuple[float, float, KnowledgeChunkRecord]] = []
+            for chunk_id, rank_score in fused.items():
+                chunk = chunks.get(chunk_id)
+                if chunk is None:
+                    continue
                 overlap = len(query_tokens & _tokenize(chunk.text)) if query_tokens else 0
                 similarity = similarities.get(chunk.id, 0.0)
-                if similarity < self._min_similarity() and overlap == 0:
+                if similarity < self._min_similarity() and overlap == 0 and not document:
                     continue
-                if not similarities and overlap == 0:
+                if not similarities and overlap == 0 and not document:
                     continue
-                scored.append((similarity + min(0.15, 0.04 * overlap), chunk))
-            scored.sort(key=lambda pair: pair[0], reverse=True)
+                scored.append((rank_score, similarity + min(0.15, 0.04 * overlap), chunk))
+            scored.sort(key=lambda item: item[0], reverse=True)
             return [
                 SearchHit(
                     path=chunk.document.path,
                     title=chunk.document.title,
-                    text=chunk.text,
+                    text=strip_page_marks(chunk.text),
                     score=round(score, 3),
                     ordinal=chunk.ordinal,
+                    page=self._page_of(session, chunk),
                 )
-                for score, chunk in scored[:max_results]
+                for _rank, score, chunk in scored[:max_results]
             ]
+
+    def confident(self, hits: list[SearchHit]) -> bool:
+        """Whether the best passage is really about the query (the embedder's measured "match")."""
+        if not hits:
+            return False
+        if self._embedder is None:
+            return True  # keyword hits share words with the query by construction
+        return max(h.score for h in hits) >= getattr(self._embedder, "match", 0.58)
+
+    def _keyword_scores(self, query_tokens: set[str]) -> dict[int, float]:
+        """IDF-weighted word matches per chunk (rare words count more), length-normalised."""
+        if not query_tokens:
+            return {}
+        ids, token_sets, doc_freq, lengths = self._keyword_cache()
+        total = len(ids) or 1
+        idf = {t: math.log(1 + (total - doc_freq.get(t, 0) + 0.5) / (doc_freq.get(t, 0) + 0.5)) for t in query_tokens}
+        average = (sum(lengths) / total) if lengths else 1.0
+        scores: dict[int, float] = {}
+        for chunk_id, tokens, length in zip(ids, token_sets, lengths, strict=True):
+            common = query_tokens & tokens
+            if common:
+                norm = 0.25 + 0.75 * length / average  # BM25-style length normalisation (b = 0.75)
+                scores[chunk_id] = sum(idf[t] for t in common) * 2.2 / (1 + 1.2 * norm)
+        return scores
+
+    def _keyword_cache(self) -> tuple[list[int], list[frozenset[str]], dict[str, int], list[int]]:
+        with self._lock:
+            if self._kw_cache is None:
+                with self._db.session() as session:
+                    rows = session.execute(select(KnowledgeChunkRecord.id, KnowledgeChunkRecord.text)).all()
+                ids = [r[0] for r in rows]
+                token_sets = [frozenset(_tokenize(r[1])) for r in rows]
+                doc_freq: dict[str, int] = {}
+                for tokens in token_sets:
+                    for token in tokens:
+                        doc_freq[token] = doc_freq.get(token, 0) + 1
+                self._kw_cache = (ids, token_sets, doc_freq, [len(t) for t in token_sets])
+            return self._kw_cache
+
+    def neighbour_text(self, path: str, ordinal: int, chars: int = 350) -> str:
+        """Start of the passage that follows ``ordinal`` (to finish a sentence cut at the edge)."""
+        with self._db.session() as session:
+            text = session.scalar(
+                select(KnowledgeChunkRecord.text)
+                .join(KnowledgeDocumentRecord)
+                .where(KnowledgeDocumentRecord.path == path, KnowledgeChunkRecord.ordinal == ordinal + 1)
+            )
+        return strip_page_marks(text or "")[:chars]
+
+    # How far back to look for the page mark of a passage that starts mid-page.
+    PAGE_LOOKBACK = 40
+
+    def _page_of(self, session, chunk: KnowledgeChunkRecord) -> int | None:
+        """Page where a passage starts, from the "[[p.N]]" marks in it or before it."""
+        first = PAGE_MARK.match(chunk.text)
+        if first:
+            return int(first.group(1))
+        earlier = session.scalars(
+            select(KnowledgeChunkRecord.text)
+            .where(
+                KnowledgeChunkRecord.document_id == chunk.document_id,
+                KnowledgeChunkRecord.ordinal < chunk.ordinal,
+            )
+            .order_by(KnowledgeChunkRecord.ordinal.desc())
+            .limit(self.PAGE_LOOKBACK)
+        ).all()
+        for text in earlier:
+            marks = PAGE_MARK.findall(text)
+            if marks:
+                return int(marks[-1])
+        inside = PAGE_MARK.search(chunk.text)
+        return max(1, int(inside.group(1)) - 1) if inside else None
 
     # ----- past conversations ---------------------------------------------------
 

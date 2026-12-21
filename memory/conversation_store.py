@@ -86,6 +86,7 @@ class SQLiteConversationRepository:
                         updated_at=_ensure_utc(conv.updated_at),
                     )
                     session.add(rec)
+                rec.workspace = conv.workspace or None
                 if existing is not None:
                     rec.title = conv.title
                     rec.summary = conv.summary or None
@@ -207,6 +208,7 @@ class SQLiteConversationRepository:
         rec.summary = conv.summary or None
         rec.summary_upto = conv.summary_upto
         rec.pinned = conv.pinned
+        rec.workspace = conv.workspace or None
         rec.updated_at = _ensure_utc(conv.updated_at)
 
     @staticmethod
@@ -217,6 +219,7 @@ class SQLiteConversationRepository:
             summary=rec.summary or "",
             summary_upto=rec.summary_upto or 0,
             pinned=bool(rec.pinned),
+            workspace=rec.workspace or "",
             created_at=_ensure_utc(rec.created_at),
             updated_at=_ensure_utc(rec.updated_at),
         )

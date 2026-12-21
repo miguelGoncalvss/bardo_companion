@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import socket
 import threading
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -78,7 +80,9 @@ class OllamaClient:
             write=30.0,
             pool=self._connect_timeout,
         )
-        return httpx.Client(base_url=self._base_url, timeout=timeout)
+        # Loading the certificate store takes over a second and plain http never uses it.
+        secure = not self._base_url.lower().startswith("http://")
+        return httpx.Client(base_url=self._base_url, timeout=timeout, verify=secure)
 
     @property
     def base_url(self) -> str:
@@ -223,6 +227,43 @@ class OllamaClient:
         except httpx.HTTPError as exc:
             raise OllamaConnectionError(f"Could not reach Ollama: {exc}") from exc
 
+    def run_raw(
+        self, model: str, prompt: str, options: dict[str, Any], keep_alive: str | None = None
+    ) -> dict[str, Any]:
+        """One non-streaming /api/chat call returning Ollama's full answer (timings included)."""
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "think": False,
+            "options": options,
+        }
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        try:
+            response = self._client.post("/api/chat", json=payload, timeout=httpx.Timeout(600.0))
+        except httpx.HTTPError as exc:
+            raise OllamaConnectionError(f"Could not reach Ollama: {exc}") from exc
+        if response.status_code >= 400:
+            raise OllamaResponseError(
+                f"Ollama /api/chat failed ({response.status_code}): {self._extract_error_message(response)}"
+            )
+        return dict(response.json())
+
+    def unload(self, model: str) -> None:
+        """Free the model's memory now (keep_alive 0)."""
+        try:
+            self._client.post("/api/generate", json={"model": model, "keep_alive": 0})
+        except httpx.HTTPError:
+            pass
+
+    def preload(self, model: str, options: dict[str, Any], keep_alive: str | None) -> None:
+        """Load the model ahead of the first question (an empty prompt only loads it)."""
+        payload: dict[str, Any] = {"model": model, "prompt": "", "options": options}
+        if keep_alive is not None:
+            payload["keep_alive"] = keep_alive
+        self._client.post("/api/generate", json=payload, timeout=httpx.Timeout(300.0))
+
     def list_running(self) -> dict[str, tuple[int, int]]:
         """Loaded models from /api/ps as {name: (total_bytes, bytes_in_vram)}."""
         response = self._client.get("/api/ps", timeout=httpx.Timeout(self._connect_timeout + 2.0))
@@ -361,6 +402,84 @@ class OllamaClient:
             )
         return models
 
+    def _chat_lines(
+        self,
+        http: httpx.Client,
+        payload: dict[str, Any],
+        model: str,
+        **extra: Any,  # timeout, extensions
+    ) -> Iterator[str]:
+        """Raw lines of one /api/chat stream."""
+        with http.stream("POST", "/api/chat", json=payload, **extra) as response:
+            with self._stream_lock:
+                self._active_response = response
+
+            if response.status_code == 404:
+                error_body = self._extract_error_message(response)
+                raise OllamaModelError(f"Model '{model}' not found in Ollama. {error_body}".strip())
+            if response.status_code >= 400:
+                error_body = self._extract_error_message(response)
+                raise OllamaResponseError(f"Ollama /api/chat failed ({response.status_code}): {error_body}")
+            yield from response.iter_lines()
+
+    def _patient_lines(
+        self, payload: dict[str, Any], model: str, patience: float, cancel_event: threading.Event | None
+    ) -> Iterator[str]:
+        """``_chat_lines`` read by a helper thread, so a long silence never delays "stop"."""
+        # Its own connection: closing it is what tells Ollama to stop writing.
+        own = None if self._external_client else self._create_client()
+        timeout = httpx.Timeout(connect=self._connect_timeout, read=patience, write=30.0, pool=self._connect_timeout)
+        inbox: queue.Queue[str | BaseException | None] = queue.Queue()
+        sockets: list[socket.socket] = []
+        leaving = threading.Event()
+
+        def hang_up() -> None:
+            for connection in sockets:
+                try:
+                    connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        def trace(event: str, info: dict[str, Any]) -> None:
+            if event == "connection.connect_tcp.complete":
+                sockets.append(info["return_value"].get_extra_info("socket"))
+                if leaving.is_set():  # stopped while still connecting
+                    hang_up()
+
+        def pump() -> None:
+            try:
+                for line in self._chat_lines(
+                    own or self._client, payload, model, timeout=timeout, extensions={"trace": trace}
+                ):
+                    inbox.put(line)
+                inbox.put(None)
+            except BaseException as exc:  # delivered to the reader below
+                inbox.put(exc)
+
+        reader = threading.Thread(target=pump, name="bardo-ollama-stream", daemon=True)
+        reader.start()
+        try:
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise GenerationCancelledError("Generation cancelled by user.")
+                try:
+                    item = inbox.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    return
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+        finally:
+            # Hang up: a plain close would wait for the blocked read, and Ollama would keep
+            # generating (and holding the GPU) for nobody.
+            leaving.set()
+            hang_up()
+            reader.join(timeout=2.0)
+            if own is not None:
+                own.close()
+
     def chat_stream(
         self,
         messages: list[ChatMessage],
@@ -368,10 +487,15 @@ class OllamaClient:
         options: ChatOptions | None = None,
         tools: list[dict[str, Any]] | None = None,
         cancel_event: threading.Event | None = None,
+        patience: float | None = None,
     ) -> Iterator[StreamChunk]:
         """Stream assistant responses from Ollama's /api/chat endpoint.
 
         Supports structured tool-call chunks and cooperative + socket cancellation.
+
+        Ollama sends nothing while the model writes the arguments of a tool call (a whole file,
+        for BardoCode), which can take minutes. ``patience`` allows that much silence, in
+        seconds, and keeps cancellation immediate meanwhile.
         """
         payload: dict[str, Any] = {
             "model": model,
@@ -391,30 +515,23 @@ class OllamaClient:
             raise GenerationCancelledError("Generation cancelled before request started.")
 
         try:
-            with self._client.stream("POST", "/api/chat", json=payload) as response:
-                with self._stream_lock:
-                    self._active_response = response
-
-                if response.status_code == 404:
-                    error_body = self._extract_error_message(response)
-                    raise OllamaModelError(f"Model '{model}' not found in Ollama. {error_body}".strip())
-                if response.status_code >= 400:
-                    error_body = self._extract_error_message(response)
-                    raise OllamaResponseError(f"Ollama /api/chat failed ({response.status_code}): {error_body}")
-
-                for raw_line in response.iter_lines():
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise GenerationCancelledError("Generation cancelled by user.")
-                    if not raw_line or not raw_line.strip():
-                        continue
-                    yield self._parse_stream_line(raw_line)
+            if patience is None:
+                lines = self._chat_lines(self._client, payload, model)
+            else:
+                lines = self._patient_lines(payload, model, patience, cancel_event)
+            for raw_line in lines:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise GenerationCancelledError("Generation cancelled by user.")
+                if not raw_line or not raw_line.strip():
+                    continue
+                yield self._parse_stream_line(raw_line)
 
         except GenerationCancelledError:
             raise
         except httpx.ConnectError as exc:
             raise OllamaConnectionError(f"Cannot connect to Ollama at {self._base_url}.") from exc
         except httpx.TimeoutException as exc:
-            raise OllamaTimeoutError(f"Ollama timed out after {self._request_timeout:.0f}s.") from exc
+            raise OllamaTimeoutError(f"Ollama timed out after {patience or self._request_timeout:.0f}s.") from exc
         except httpx.HTTPError as exc:
             if cancel_event is not None and cancel_event.is_set():
                 raise GenerationCancelledError("Generation cancelled by user.") from exc

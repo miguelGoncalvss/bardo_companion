@@ -131,11 +131,18 @@ class ChatOptions(BaseModel):
     think: bool | None = None
     # Top-level `keep_alive` (e.g. "30m"); None = Ollama default.
     keep_alive: str | None = None
+    # Layers on the GPU and CPU threads (from "Calibrar desempenho"); None = Ollama decides.
+    num_gpu: int | None = Field(default=None, ge=0, le=999)
+    num_thread: int | None = Field(default=None, ge=1, le=256)
 
     def to_ollama_payload(self) -> dict[str, Any]:
         options: dict[str, Any] = {"temperature": self.temperature}
         if self.num_ctx is not None:
             options["num_ctx"] = self.num_ctx
+        if self.num_gpu is not None:
+            options["num_gpu"] = self.num_gpu
+        if self.num_thread is not None:
+            options["num_thread"] = self.num_thread
         return options
 
 
