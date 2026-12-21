@@ -21,7 +21,10 @@ import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
+
+from core.changes import FileChange, RoundChanges, compare
 
 SKIPPED_FOLDERS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", "target",
@@ -73,6 +76,7 @@ class UndoReport:
     removed: list[str] = field(default_factory=list)
     # Changed by someone else after Bardo: left alone.
     kept: list[str] = field(default_factory=list)
+    round_id: str = ""
 
 
 class Workspace:
@@ -258,6 +262,8 @@ class Workspace:
                 (round_folder / entry["backup"]).write_bytes(before)
             self._manifest["files"].append(entry)
         entry["after"] = _digest(after)
+        entry["result"] = f"{self._manifest['files'].index(entry)}.new"
+        (round_folder / entry["result"]).write_bytes(after)  # to show later what Bardo changed
         self.revision += 1
         self._store_manifest()  # the way back is on disk before the file changes
         # A temporary file swapped in: never a half-written file, and a hard link to a file
@@ -268,6 +274,36 @@ class Workspace:
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
+
+    # ----- what changed --------------------------------------------------------------------
+
+    @property
+    def round_id(self) -> str:
+        """The current round, once it has changed something."""
+        return self._round.name if self._round is not None else ""
+
+    def history(self) -> list[RoundChanges]:
+        """The rounds that can still be undone, oldest first, with what each one changed."""
+        rounds = [self._changes_of(folder, manifest) for folder, manifest in self._undoable()]
+        return [r for r in rounds if r is not None]
+
+    def changes_of(self, round_id: str) -> RoundChanges | None:
+        return next((self._changes_of(f, m) for f, m in self._undoable() if f.name == round_id), None)
+
+    def _changes_of(self, folder: Path, manifest: dict) -> RoundChanges | None:
+        files: list[FileChange] = []
+        try:
+            when = datetime.fromtimestamp(int(folder.name) / 1e9, UTC)
+            for entry in manifest["files"]:
+                if "result" not in entry:
+                    return None  # made before Bardo kept the result: better no list than half of one
+                before = (folder / entry["backup"]).read_bytes() if entry["backup"] else None
+                change = compare(entry["path"], before, (folder / entry["result"]).read_bytes())
+                if change is not None:
+                    files.append(change)
+        except (OSError, ValueError, KeyError):
+            return None
+        return RoundChanges(folder.name, when, files) if files else None
 
     # ----- undo -------------------------------------------------------------------------------
 
@@ -311,7 +347,7 @@ class Workspace:
         if not rounds:
             return None
         folder, manifest = rounds[-1]
-        report = UndoReport()
+        report = UndoReport(round_id=folder.name)
         for entry in reversed(manifest["files"]):
             path = self.resolve(entry["path"], writing=True)
             current = _digest(path.read_bytes()) if path.is_file() else None

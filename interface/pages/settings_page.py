@@ -37,7 +37,7 @@ from config.settings import (
     get_user_data_dir,
     resolve_database_path,
 )
-from core.backup import create_backup, inspect_backup, stage_restore
+from core.backup import auto_backups, create_backup, inspect_backup, stage_restore
 from core.orchestrator import BardoOrchestrator
 from interface.components.flow_layout import FlowLayout
 from interface.components.icons import icon_size, make_icon
@@ -268,6 +268,12 @@ class SettingsPage(QWidget):
             data_buttons.addWidget(button)
         data_buttons.addStretch(1)
         data_layout.addLayout(data_buttons)
+        self._auto_backup_check = WrappingCheckBox(data_card)
+        data_layout.addWidget(self._auto_backup_check)
+        self._auto_backup_status = QLabel(data_card)
+        self._auto_backup_status.setObjectName("SectionHint")
+        self._auto_backup_status.setWordWrap(True)
+        data_layout.addWidget(self._auto_backup_status)
         self._data_feedback = QLabel(data_card)
         self._data_feedback.setObjectName("Feedback")
         self._data_feedback.setWordWrap(True)
@@ -703,6 +709,7 @@ class SettingsPage(QWidget):
             self._keep_ready_check,
             self._auto_think_check,
             self._encrypt_check,
+            self._auto_backup_check,
             self._project_web_check,
         ):
             check.toggled.connect(later)
@@ -768,6 +775,18 @@ class SettingsPage(QWidget):
 
     def _db_path(self) -> Path:
         return self._orchestrator.db.db_path or resolve_database_path(self._orchestrator.settings.database_path)
+
+    def refresh_backup_status(self) -> None:
+        settings = self._orchestrator.settings
+        folder = Path(settings.backup_directory)
+        made = auto_backups(folder)
+        if settings.auto_backup and settings.encrypt_database:
+            text = self._i18n.t("backup.paused")
+        elif made:
+            text = self._i18n.t("backup.last", date=f"{made[-1][0]:%d/%m/%Y}", folder=folder)
+        else:
+            text = self._i18n.t("backup.none", folder=folder)
+        self._auto_backup_status.setText(text)
 
     def _on_backup(self) -> None:
         t = self._i18n.t
@@ -931,6 +950,8 @@ class SettingsPage(QWidget):
         self._keep_ready_check.setChecked(settings.keep_model_ready)
         self._auto_think_check.setChecked(settings.auto_think)
         self._encrypt_check.setChecked(settings.encrypt_database)
+        self._auto_backup_check.setChecked(settings.auto_backup)
+        self.refresh_backup_status()
         self._show_calibration_status()
         self._fill_presets(settings.personality_preset)
         self._instructions_edit.setPlainText(settings.personality_instructions)
@@ -1077,6 +1098,7 @@ class SettingsPage(QWidget):
                         keep_model_ready=self._keep_ready_check.isChecked(),
                         auto_think=self._auto_think_check.isChecked(),
                         encrypt_database=self._encrypt_check.isChecked(),
+                        auto_backup=self._auto_backup_check.isChecked(),
                         personality_preset=self._preset_combo.currentData() or "balanced",
                         personality_instructions=self._instructions_edit.toPlainText().strip()[:1500],
                     ),
@@ -1140,6 +1162,8 @@ class SettingsPage(QWidget):
         self._restore_btn.setText(self._i18n.t("data.restore"))
         self._logs_btn.setText(self._i18n.t("data.logs"))
         self._data_hint.setText(self._i18n.t("data.hint"))
+        self._auto_backup_check.setText(self._i18n.t("settings.auto_backup"))
+        self.refresh_backup_status()
         self._stt_label.setText(self._i18n.t("voice.stt_model"))
         self._voice_label.setText(self._i18n.t("voice.voice"))
         self._voice_download_btn.setText(self._i18n.t("voice.download"))

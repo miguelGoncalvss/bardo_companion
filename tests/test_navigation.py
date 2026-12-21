@@ -163,3 +163,20 @@ def test_main_sidebar_collapses_and_expands_on_demand(tmp_path) -> None:
     window._sidebar._collapse_btn.click()
     assert not window._sidebar.compact and orch.settings.sidebar_mode == "expanded"
     window.close()
+
+
+def test_a_narrow_window_opens_the_chat_with_the_history_closed(tmp_path: Path) -> None:
+    from tests.layout_audit import demo_window, pump
+
+    _get_qapp()
+    window = demo_window(tmp_path, "dark", 1.0)
+    window._switch_page(window.PAGE_HOME)
+    for width in (820, 1100):  # compact (drawer) and medium (docked)
+        window.resize(width, 720)
+        pump(30)
+        window._switch_page(window.PAGE_CHAT)
+        pump(300)
+        assert window._chat_page._history_panel.isHidden(), width
+        window._switch_page(window.PAGE_HOME)
+        pump(300)
+    window.close()

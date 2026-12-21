@@ -821,6 +821,35 @@ def build_stylesheet() -> str:
         font-family: "Cascadia Mono", Consolas, monospace;
         font-size: {fs["caption"]}px;
     }}
+    QFrame#ChangesCard {{
+        background-color: {p["surface"]};
+        border: 1px solid {p["border"]};
+        border-radius: {r["md"]}px;
+    }}
+    QLabel#DiffCount {{ font-size: {fs["caption"]}px; font-weight: 600; }}
+    QLabel#DiffCount[tone="success"] {{ color: {p["success_text"]}; }}
+    QLabel#DiffCount[tone="danger"] {{ color: {p["danger_text"]}; }}
+    QPushButton#DiffFile {{
+        background-color: transparent;
+        color: {p["text_secondary"]};
+        border: 1px solid transparent;
+        border-radius: {r["sm"]}px;
+        padding: 4px;
+        text-align: left;
+    }}
+    QPushButton#DiffFile:hover, QPushButton#DiffFile:checked {{
+        background-color: {p["overlay"]};
+        color: {p["text_primary"]};
+    }}
+    QPlainTextEdit#DiffView {{
+        background-color: {p["code_bg"]};
+        color: {p["code_text"]};
+        border: 1px solid {p["border"]};
+        border-radius: {r["sm"]}px;
+        padding: 4px;
+        font-family: "Cascadia Mono", Consolas, monospace;
+        font-size: {fs["caption"]}px;
+    }}
     QFrame#SuggestionBar {{
         background-color: {p["accent_soft"]};
         border: 1px solid {p["accent_border"]};
@@ -990,6 +1019,7 @@ def build_stylesheet() -> str:
     QPushButton:focus,
     QToolButton:focus,
     QPushButton#DangerButton:focus,
+    QPushButton#DiffFile:focus,
     QPushButton#GhostButton:focus,
     QPushButton#IconButton:focus,
     QPushButton#NavButton:focus,

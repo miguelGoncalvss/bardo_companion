@@ -74,6 +74,7 @@
 
 ### ✅ Robustez e conforto
 - ✅ Backup/restauração com um botão · ✅ visualizador de logs.
+- ✅ **Backup automático semanal** em `Documentos\Bardo Backups` (guarda os 4 últimos; pausa quando o banco é criptografado).
 - ✅ Repositório no GitHub ([bardo_companion](https://github.com/miguelGoncalvss/bardo_companion)). Os testes rodam localmente antes de cada commit (hook de pre-commit), não no GitHub.
 - ✅ Tamanho do texto (90–125%) · ✅ tema claro · ✅ navegação completa por teclado (F6, setas, F2/Delete, anel de foco).
 - ✅ Roteamento de modelos (rápido × forte, desligado por padrão) · ✅ plugins de ferramentas (pasta de plugins, ativação um a um).
@@ -216,6 +217,7 @@ São problemas pequenos (uma função ou classe); em tarefas de projeto inteiro 
 - ✅ **Confere o que escreveu** sem rodar: erro de sintaxe e `import` esquecido (Python), JSON e TOML.
 - ✅ **Roda os testes do projeto e corrige o que falhar** (`pytest` ou o `npm test` do projeto). O comando é fixo, o modelo não escreve comandos, e o Bardo mostra o comando e pergunta **toda vez, dentro do próprio chat**: um programa em execução pode mexer fora da pasta, e "Desfazer" não volta o que ele fizer. Para sozinho após 2 minutos.
 - ✅ **Resposta final curta e sem saída inventada**; não pede para rodar testes que ainda não existem.
+- ✅ **Ver o que mudou:** embaixo de cada resposta, os arquivos da rodada; um clique mostra as linhas em verde e vermelho. Fica na conversa mesmo depois de reabrir.
 - ✅ **Exportar mostra o trabalho:** arquivos escritos, testes rodados com o resultado, pesquisas e o que você permitiu ou não.
 - ✅ **Arquivos longos sem travar:** o Ollama fica em silêncio enquanto escreve um arquivo; o Bardo espera até 20 minutos, e o botão parar funciona na hora.
 

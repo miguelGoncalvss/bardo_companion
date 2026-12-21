@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 from ai.schemas import GenerationStats
 from config.settings import get_user_data_dir
 from core.assistant import GenerationResult
+from core.changes import RoundChanges
 from core.context import Conversation
 from core.export import Step, conversation_to_markdown, safe_filename
 from core.orchestrator import BardoOrchestrator
@@ -50,6 +51,7 @@ from interface.attachments import (
     save_attachment,
     save_document,
 )
+from interface.components.changes_card import ChangesCard
 from interface.components.chat_message import ChatMessageWidget
 from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
@@ -123,6 +125,7 @@ class ChatPage(QWidget):
         self._mood: tuple[str | None, str] = (None, "")
         self._history_forced: bool | None = None  # user's explicit show/hide, if any
         self._history_auto_visible = True
+        self._changes_cards: dict[str, ChangesCard] = {}  # by BardoCode round
         self._confirm_card: ConfirmCard | None = None  # permission Bardo is waiting for
         self._confirm_subject = ""
         self._history_shown = True  # where the panel is heading (it may still be sliding)
@@ -547,7 +550,7 @@ class ChatPage(QWidget):
                 panel.raise_()
                 if changed:
                     slide_in(panel, panel.WIDTH)
-            elif panel.isVisible():
+            elif not panel.isHidden():  # not isVisible(): the page itself may not be showing yet
                 self._scrim.hide()
                 slide_out(panel, panel.WIDTH) if animate else panel.hide()
             return
@@ -557,7 +560,7 @@ class ChatPage(QWidget):
                 panel.setFixedWidth(0 if animate else panel.WIDTH)
                 panel.show()
             animate_width(panel, panel.WIDTH, content_width=panel.WIDTH, duration=None if animate else 0)
-        elif panel.isVisible():
+        elif not panel.isHidden():
             if not animate:
                 panel.hide()
                 animate_width(panel, panel.WIDTH, duration=0)
@@ -1322,6 +1325,7 @@ class ChatPage(QWidget):
 
         self._active_assistant_bubble = None
         self._set_generating_ui(False)
+        self._show_latest_changes()
         self._refresh_history_list()
         self._scroll_to_bottom()
 
@@ -1374,6 +1378,7 @@ class ChatPage(QWidget):
 
         self._active_assistant_bubble = None
         self._set_generating_ui(False)
+        self._show_latest_changes()
         self._refresh_history_list()
 
         self._error_label.setText(f"{self._i18n.t('chat.error_prefix')} {error_message}")
@@ -1593,7 +1598,23 @@ class ChatPage(QWidget):
             if report.kept:
                 text += " " + self._i18n.t("project.undo_kept", names=", ".join(report.kept[:5]))
             self._show_notice(text, "warning" if report.kept else "success")
+            card = self._changes_cards.pop(report.round_id, None)
+            if card is not None:
+                card.mark_undone()
         self._refresh_project_bar()
+
+    def _show_changes(self, changes: RoundChanges) -> None:
+        if changes.id not in self._changes_cards:
+            card = ChangesCard(changes, self._i18n, self._messages_container)
+            self._changes_cards[changes.id] = card
+            self._messages_layout.insertWidget(max(0, self._messages_layout.count() - 1), card)
+
+    def _show_latest_changes(self) -> None:
+        """Under the reply that just ended (or was stopped): the files it changed."""
+        workspace = self._orchestrator.workspace_for(self._orchestrator.context.active_conversation)
+        changes = workspace.changes_of(workspace.round_id) if workspace is not None and workspace.round_id else None
+        if changes is not None:
+            self._show_changes(changes)
 
     # ----- asking about one document ---------------------------------------------------
 
@@ -1825,6 +1846,7 @@ class ChatPage(QWidget):
 
     def _clear_message_widgets(self) -> None:
         self._message_widgets.clear()
+        self._changes_cards.clear()
         self._schedule_place_stage()
         self._last_day = None
         while self._messages_layout.count() > 1:
@@ -1879,7 +1901,12 @@ class ChatPage(QWidget):
 
         tool_images: list[str] = []  # e.g. screenshots, shown in the reply that follows
         self._last_day = None
+        workspace = self._orchestrator.workspace_for(conv)
+        rounds = workspace.history() if workspace is not None else []
         for msg in conv.messages:
+            # Each round goes back under the reply that made it: before the next question.
+            while msg.role == "user" and rounds and rounds[0].when < msg.timestamp:
+                self._show_changes(rounds.pop(0))
             if msg.role != "tool":
                 self._maybe_day_separator(msg.timestamp)
             if msg.role == "tool":
@@ -1899,6 +1926,8 @@ class ChatPage(QWidget):
                 bubble.set_sources(msg.sources, self._i18n.t("chat.sources"))
             self._insert_bubble(bubble)
 
+        for changes in rounds:
+            self._show_changes(changes)
         self._refresh_message_actions()
         self._refresh_context_meter()
         self._refresh_topic()

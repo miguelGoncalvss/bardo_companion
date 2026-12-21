@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import zipfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -25,6 +27,12 @@ SETTINGS_NAME = "settings.json"
 MANIFEST_NAME = "bardo-backup.json"
 PENDING_NAME = "pending_restore.json"
 REQUIRED_TABLES = {"conversations", "messages", "long_term_memories"}
+
+
+# Automatic backups: one a week, the last four kept.
+AUTO_EVERY_DAYS = 7
+AUTO_KEEP = 4
+_AUTO_NAME = re.compile(r"bardo-auto-(\d{4}-\d{2}-\d{2})\.zip")
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,44 @@ def create_backup(db_path: Path, settings_path: Path | None, target: Path, app_v
             archive.writestr(MANIFEST_NAME, json.dumps(info.__dict__, ensure_ascii=False, indent=2))
     logger.info("Backup written to %s", target)
     return info
+
+
+def auto_backups(folder: Path) -> list[tuple[date, Path]]:
+    """The automatic backups in ``folder``, oldest first (nothing else there is looked at)."""
+    found: list[tuple[date, Path]] = []
+    if folder.is_dir():
+        for path in folder.iterdir():
+            match = _AUTO_NAME.fullmatch(path.name)
+            try:
+                if match and path.is_file():
+                    found.append((date.fromisoformat(match[1]), path))
+            except ValueError:
+                continue
+    return sorted(found)
+
+
+def auto_backup(
+    db_path: Path, settings_path: Path | None, folder: Path, app_version: str, today: date | None = None
+) -> Path | None:
+    """Make this week's backup unless there is one already; returns the new file."""
+    today = today or date.today()
+    earlier = auto_backups(folder)
+    if earlier and 0 <= (today - earlier[-1][0]).days < AUTO_EVERY_DAYS:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"bardo-auto-{today.isoformat()}.zip"
+    temporary = folder / "bardo-auto.tmp"
+    try:
+        create_backup(db_path, settings_path, temporary, app_version)
+        info = inspect_backup(temporary)  # only a backup that opens replaces an older one
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    # An empty database (a new one, or one that got lost) must not push the good copies out.
+    if info.conversations or info.memories:
+        for _day, path in auto_backups(folder)[:-AUTO_KEEP]:
+            path.unlink(missing_ok=True)
+    return target
 
 
 def _count(db_file: Path, table: str) -> int:

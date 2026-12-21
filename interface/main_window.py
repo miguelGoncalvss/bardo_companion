@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QIODevice, QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
     # to the GUI thread before any widget is touched.
     _activity_arrived = Signal(object)
     _update_found = Signal(object)  # core.updates.Release
+    _backup_ended = Signal(str, str)  # file, error
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
@@ -145,6 +147,15 @@ class MainWindow(QMainWindow):
         self._sidebar.collapse_toggle_requested.connect(self._toggle_sidebar)
         self._update_found.connect(self._on_update_found)
         QTimer.singleShot(4000, self._maybe_check_updates)
+
+        # Weekly backup: after the start-up rush, then checked now and then if Bardo stays open.
+        self._backup_running = False
+        self._backup_ended.connect(self._on_backup_ended)
+        self._backup_timer = QTimer(self)
+        self._backup_timer.setInterval(6 * 60 * 60 * 1000)
+        self._backup_timer.timeout.connect(self._maybe_backup)
+        self._backup_timer.start()
+        QTimer.singleShot(60_000, self._maybe_backup)
 
         # Subscribe to orchestrator events
         self._orchestrator.subscribe_state(self._on_state_changed)
@@ -727,6 +738,46 @@ class MainWindow(QMainWindow):
                 self._update_found.emit(release)
 
         threading.Thread(target=work, name="bardo-updates", daemon=True).start()
+
+    def _maybe_backup(self) -> None:
+        settings = self._orchestrator.settings
+        db_path = self._orchestrator.db.db_path
+        # An encrypted database would be copied in the clear: no automatic copies then.
+        if not self._manage_model or not settings.auto_backup or settings.encrypt_database:
+            return
+        if self._backup_running or db_path is None:
+            return
+        self._backup_running = True
+        import threading
+
+        from config.settings import APP_VERSION
+        from core.backup import auto_backup
+
+        settings_path, folder = self._orchestrator.settings_store.path, Path(settings.backup_directory)
+
+        def work() -> None:
+            made, error = "", ""
+            try:
+                made = str(auto_backup(db_path, settings_path, folder, APP_VERSION) or "")
+            except Exception as exc:
+                logger.exception("Automatic backup failed")
+                error = str(exc) or type(exc).__name__
+            try:
+                self._backup_ended.emit(made, error)
+            except RuntimeError:
+                pass  # Bardo was closed meanwhile
+
+        threading.Thread(target=work, name="bardo-backup", daemon=True).start()
+
+    def _on_backup_ended(self, made: str, error: str) -> None:
+        self._backup_running = False
+        log, t = self._orchestrator.activity_log, self._orchestrator.i18n.t
+        if error:
+            log.record("backup.auto_failed", BardoState.ERROR, error=error)
+            self.notify(t("data.section"), t("backup.auto_failed", error=error))
+        elif made:
+            log.record("backup.auto_done", BardoState.SUCCESS, path=made)
+            self._settings_page.refresh_backup_status()
 
     def _on_update_found(self, release) -> None:
         if release.version == self._orchestrator.settings.last_update_seen:

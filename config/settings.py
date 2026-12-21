@@ -165,6 +165,9 @@ class AppSettings(BaseModel):
     auto_speak_replies: bool = Field(default=False)
     # Folder where save_note writes Markdown notes (also part of the knowledge base).
     notes_directory: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "Bardo Notas"))
+    # A copy of the database and settings every week (paused while the database is encrypted).
+    auto_backup: bool = Field(default=True)
+    backup_directory: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "Bardo Backups"))
     # Folder where clean_image_metadata saves the metadata-free copies of images.
     clean_images_directory: str = Field(
         default_factory=lambda: str(Path.home() / "Documents" / "Bardo" / "imagens_limpas")
