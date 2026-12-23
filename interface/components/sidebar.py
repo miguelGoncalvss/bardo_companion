@@ -23,6 +23,8 @@ class Sidebar(QFrame):
     NAV_ITEMS: ClassVar[list[tuple[str, str]]] = [
         ("ic-home", "nav.home"),
         ("ic-chat", "nav.chat"),
+        ("ic-note", "nav.notebook"),
+        ("ic-print", "nav.print"),
         ("ic-memory", "nav.memory"),
         ("ic-know", "nav.knowledge"),
         ("ic-settings", "nav.settings"),

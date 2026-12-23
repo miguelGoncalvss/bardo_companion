@@ -20,12 +20,12 @@ def window(tmp_path: Path):
     w.close()
 
 
-def test_five_pages_and_a_panel_per_subject(window) -> None:
+def test_seven_pages_and_a_panel_per_subject(window) -> None:
     from interface.components.sidebar import Sidebar
 
     keys = [key for _picture, key in Sidebar.NAV_ITEMS]
-    assert keys == ["nav.home", "nav.chat", "nav.memory", "nav.knowledge", "nav.settings"]
-    assert window._stack.count() == 5
+    assert keys == ["nav.home", "nav.chat", "nav.notebook", "nav.print", "nav.memory", "nav.knowledge", "nav.settings"]
+    assert window._stack.count() == 7
     page = window._settings_page
     for key, _picture, name in page.PANELS:
         window.show_settings_panel(key)

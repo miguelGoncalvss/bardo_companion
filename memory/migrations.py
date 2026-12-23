@@ -69,6 +69,29 @@ def _v7_conversation_workspace(conn: Connection) -> None:
     add_column_if_missing(conn, "conversations", "workspace", "TEXT")
 
 
+def _v8_reminders_into_the_notebook(conn: Connection) -> None:
+    """Pending reminders become notes with a time. The old table is left as it was."""
+    if not column_names(conn, "reminders"):
+        return
+    conn.exec_driver_sql(
+        "INSERT INTO notebook (text, task, done, due_at, repeat, color, position, notified, created_at, updated_at) "
+        "SELECT message, 1, 0, due_at, '', 'blue', id, 0, created_at, created_at FROM reminders WHERE done = 0"
+    )
+
+
+def _v9_print_job_picture(conn: Connection) -> None:
+    add_column_if_missing(conn, "print_jobs", "picture", "BLOB")
+
+
+def _v10_print_job_history(conn: Connection) -> None:
+    add_column_if_missing(conn, "print_jobs", "delivered_at", "DATETIME")
+    add_column_if_missing(conn, "print_jobs", "failures", "INTEGER NOT NULL DEFAULT 0")
+    # Until now the last change of a delivered order was its delivery.
+    conn.exec_driver_sql(
+        "UPDATE print_jobs SET delivered_at = updated_at WHERE stage = 'delivered' AND delivered_at IS NULL"
+    )
+
+
 MIGRATIONS: list[Migration] = [
     Migration(1, "messages: per-reply stats and visible reasoning", _v1_message_stats_and_thinking),
     Migration(2, "messages: attached images", _v2_message_images),
@@ -77,6 +100,9 @@ MIGRATIONS: list[Migration] = [
     Migration(5, "conversations: pinned flag", _v5_conversation_pinned),
     Migration(6, "messages: attached documents", _v6_message_files),
     Migration(7, "conversations: project folder BardoCode works in", _v7_conversation_workspace),
+    Migration(8, "notebook: pending reminders move into it", _v8_reminders_into_the_notebook),
+    Migration(9, "print_jobs: the picture of the piece", _v9_print_job_picture),
+    Migration(10, "print_jobs: when each was delivered and how often it failed", _v10_print_job_history),
 ]
 
 LATEST_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

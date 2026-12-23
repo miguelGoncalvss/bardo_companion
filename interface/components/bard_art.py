@@ -567,6 +567,83 @@ def _held_item(brush: _Brush, pose: Pose) -> None:
             brush.rect(x + 6 * k - width / 2 + 0.5, y + 3 - i, width, 1, "w" if i >= 3 else "o")
 
 
+def _tool(brush: _Brush, pose: Pose) -> None:
+    """What the 3D printing workshop puts in his right hand."""
+    x, y = pose.hand_r
+    angle = math.radians(pose.item_angle)
+    along = (math.cos(angle), math.sin(angle))
+    if pose.item == "wrench":
+        end = (x + along[0] * 8, y + along[1] * 8)
+        brush.limb((x - along[0] * 3, y - along[1] * 3), end, 2, "A")
+        side = (-along[1], along[0])
+        for way in (-1, 1):  # the open jaw
+            corner = (end[0] + side[0] * 2.4 * way, end[1] + side[1] * 2.4 * way)
+            brush.limb(end, corner, 3, "a")
+            brush.limb(corner, (corner[0] + along[0] * 3, corner[1] + along[1] * 3), 2, "A")
+    elif pose.item == "brush":
+        tip = (x + along[0] * 6, y + along[1] * 6)
+        brush.limb((x - along[0] * 6, y - along[1] * 6), (x + along[0] * 3, y + along[1] * 3), 1, "Y")
+        brush.limb((x + along[0] * 3, y + along[1] * 3), tip, 2, "A")
+        brush.limb(tip, (tip[0] + along[0] * 1.5, tip[1] + along[1] * 1.5), 2, "K")
+    elif pose.item == "sander":
+        brush.rect(x - 6, y - 2, 7, 4, "g")
+        brush.rect(x - 7, y - 2, 1, 4, "Y")
+    elif pose.item == "tape":
+        brush.rect(x - 1, y - 6, 6, 6, "U")
+        brush.rect(x + 1, y - 4, 2, 2, "Y")
+        brush.rect(x - 3, y - 1, 9, 2, "x")
+
+
+def _bottle(brush: _Brush, pose: Pose) -> None:
+    """A bottle of resin between both hands."""
+    x = (pose.hand_l[0] + pose.hand_r[0]) / 2
+    y = (pose.hand_l[1] + pose.hand_r[1]) / 2
+    slant = pose.item_angle / 14.0
+    for row in range(13):
+        dx = slant * (6 - row) * 0.28
+        if row < 3:
+            brush.rect(x - 2 + dx, y - 9 + row, 4, 1, "a")
+        else:
+            brush.rect(x - 4 + dx, y - 9 + row, 8, 1, "P" if 6 <= row <= 9 else "B")
+            brush.rect(x + 3 + dx, y - 9 + row, 1, 1, "p" if 6 <= row <= 9 else "b")
+
+
+# A little knight on its cork: grey resin first, then its colours from the feet up.
+_MINI = ["..11..", ".1111.", ".1SS1.", "..SS..", ".2222.", "322223", "322223", ".2222.", ".4..4.", ".4..4."]
+_MINI_COLORS = {"1": "A", "S": "S", "2": "R", "3": "A", "4": "O"}
+
+
+def _miniature(brush: _Brush, pose: Pose) -> None:
+    x, y = pose.hand_l[0] - 3, pose.hand_l[1] - 14
+    painted = len(_MINI) * (1 - pose.work)
+    for row, line in enumerate(_MINI):
+        for column, mark in enumerate(line):
+            if mark != ".":
+                brush.rect(x + column, y + row, 1, 1, _MINI_COLORS[mark] if row >= painted else "V")
+    brush.rect(x, y + len(_MINI), 6, 3, "L")
+    brush.rect(x, y + len(_MINI) + 2, 6, 1, "l")
+
+
+def _box(brush: _Brush) -> None:
+    """A parcel hugged against the chest."""
+    brush.rect(9, 30, 19, 13, "0")
+    brush.rect(9, 30, 19, 2, "U")
+    brush.rect(17, 30, 3, 13, "U")
+    brush.rect(9, 42, 19, 1, "Y")
+    brush.rect(21, 37, 5, 3, "P")
+
+
+def _ticket(brush: _Brush, pose: Pose) -> None:
+    """An order between his hands."""
+    x = (pose.hand_l[0] + pose.hand_r[0]) / 2 - 6
+    y = min(pose.hand_l[1], pose.hand_r[1]) - 7
+    brush.rect(x, y, 13, 10, "w")
+    brush.rect(x, y, 13, 2, "F")
+    for row in (4, 6):
+        brush.rect(x + 2, y + row, 7, 1, "q")
+    brush.rect(x + 8, y + 8, 4, 1, "x")
+
+
 def _broom(brush: _Brush, pose: Pose) -> None:
     top, low = pose.hand_l, pose.hand_r
     dx, dy = low[0] - top[0], low[1] - top[1]
@@ -654,12 +731,18 @@ def bard_image(pose: Pose, accessory: str | None = None) -> QImage:
     held = (
         _layer(lambda b: _held_item(b, pose), *body) if pose.item in ("book", "hammer", "magnifier", "quill") else None
     )
+    if pose.item in ("wrench", "tape"):
+        held = _layer(lambda b: _tool(b, pose), *body)
     if pose.item == "broom":
         painter.drawImage(0, 0, _layer(lambda b: _broom(b, pose), body[0], 0.0))
+    elif pose.item == "bottle":
+        painter.drawImage(0, 0, _layer(lambda b: _bottle(b, pose), *body))
     if held is not None and not raised_r:
         painter.drawImage(0, 0, held)
     if pose.item == "carried":
         painter.drawImage(round(body[0]), round(body[1]), _layer(_carried_book))
+    elif pose.item == "box":
+        painter.drawImage(round(body[0]), round(body[1]), _layer(_box))
     near_last = [] if raised_l else [left]
     if not raised_r and not pose.far_r:  # chest turned to the right: his left arm is the far one
         near_last.insert(0 if pose.turn > 0.5 else len(near_last), right)
@@ -672,6 +755,11 @@ def bard_image(pose: Pose, accessory: str | None = None) -> QImage:
         if held is not None:
             painter.drawImage(0, 0, held)
         painter.drawImage(*at, right)
+    if pose.item == "ticket":
+        painter.drawImage(0, 0, _layer(lambda b: _ticket(b, pose), *body))
+    if pose.item in ("brush", "sander"):  # held up in front of his face
+        painter.drawImage(0, 0, _layer(lambda b: _miniature(b, pose), *body))
+        painter.drawImage(0, 0, _layer(lambda b: _tool(b, pose), *body))
     if pose.item == "magnifier":  # the lens is glass: a ring around the big eye
         _lens(painter, pose, head)
     painter.end()

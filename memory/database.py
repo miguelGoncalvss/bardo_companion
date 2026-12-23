@@ -201,16 +201,87 @@ class ActivityRecord(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
-class ReminderRecord(Base):
-    """A local reminder (set_reminder tool); the UI notifies when it is due."""
+class NotebookRecord(Base):
+    """A sticky note: words, maybe a task to tick, maybe a time to be reminded of."""
 
-    __tablename__ = "reminders"
+    __tablename__ = "notebook"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    message: Mapped[str] = mapped_column(Text, nullable=False)
-    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    task: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     done: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
+    repeat: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    color: Mapped[str] = mapped_column(String(16), default="yellow", nullable=False)
+    position: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    notified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class PrinterRecord(Base):
+    """The user's 3D printer, what its parts cost and how worn they are."""
+
+    __tablename__ = "printers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    life_hours: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    watts: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    display_price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    display_life: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    display_hours: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    film_price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    film_life: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    film_layers: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    total_hours: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    layer_mm: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    layer_seconds: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+
+class ResinRecord(Base):
+    __tablename__ = "resins"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    color: Mapped[str] = mapped_column(String(16), default="grey", nullable=False)
+    price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    bottle_ml: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    stock_ml: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+
+class PrintJobRecord(Base):
+    """A 3D printing job on its way through the production board."""
+
+    __tablename__ = "print_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    client: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    stage: Mapped[str] = mapped_column(String(16), default="todo", index=True, nullable=False)
+    position: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    printer_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    resin_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ml: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    minutes: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    layers: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    pieces: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    cost: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    counted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    notified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    picture: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
 
 
 class DatabaseManager:

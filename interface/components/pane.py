@@ -142,7 +142,7 @@ class Pane(QFrame):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         width, height = self.width() - SHADOW, self.height() - SHADOW
-        shadow = QColor(*_shadow_colour())
+        shadow = QColor(*shadow_colour())
         painter.fillRect(SHADOW, height, width, SHADOW, shadow)
         painter.fillRect(width, SHADOW, SHADOW, height - SHADOW, shadow)
         painter.fillRect(0, 0, width, height, QColor(PALETTE["border_strong"]))
@@ -150,7 +150,7 @@ class Pane(QFrame):
         painter.end()
 
 
-def _shadow_colour() -> tuple[int, int, int, int]:
+def shadow_colour() -> tuple[int, int, int, int]:
     return (0, 0, 0, 140) if QColor(PALETTE["surface"]).lightness() < 128 else (21, 21, 28, 90)
 
 
@@ -164,7 +164,7 @@ class Note(QFrame):
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         width, height = self.width() - SHADOW, self.height() - SHADOW
-        shadow = QColor(*_shadow_colour())
+        shadow = QColor(*shadow_colour())
         painter.fillRect(SHADOW, height, width, SHADOW, shadow)
         painter.fillRect(width, SHADOW, SHADOW, height - SHADOW, shadow)
         painter.fillRect(0, 0, width, height, QColor(PALETTE["note_line"]))

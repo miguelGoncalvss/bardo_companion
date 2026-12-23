@@ -11,7 +11,17 @@ import math
 import random
 from dataclasses import dataclass
 
-from interface.components.bard_pose import FEET_Y, HAMMER_HIT, HAMMER_PERIOD, STRIDE, WIDTH
+from interface.components.bard_pose import (
+    FEET_Y,
+    HAMMER_HIT,
+    HAMMER_PERIOD,
+    PACK_LOOP,
+    PAINT_LOOP,
+    STRIDE,
+    WIDTH,
+    WRENCH_BOLT,
+    WRENCH_PERIOD,
+)
 
 SHAPES: dict[str, list[str]] = {
     "note": ["..qq", "..q.", "..q.", "qqq.", "qq.."],
@@ -186,9 +196,21 @@ class Effects:
             self.add(
                 Particle("bubble", prop_x + 7 + rnd.uniform(-2, 2), feet - 27, 0, -11.0, 1.1, 0, 1.8, rnd.uniform(0, 6))
             )
+        elif name == "sanding" and every(0.2):
+            self.add(
+                Particle("dot", at(9) + rnd.uniform(-3, 3), top + 32, rnd.uniform(-9, 9), 4.0, 0.7, 40.0, fade=0.8)
+            )
+        elif name == "wrench" and every(WRENCH_PERIOD, WRENCH_PERIOD * 0.6):
+            self.add(Particle("glint", at(WRENCH_BOLT[0]), top + 33, life=0.4, fade=0.6))
+        elif name == "painting" and every(PAINT_LOOP, 4.4):
+            self.add(Particle("glint", at(8), top + 18, 0, -5.0, 0.8, fade=0.6))
+        elif name == "shaking" and every(0.5):
+            self.add(Particle("bubble", at(18) + rnd.uniform(-5, 5), top + 24, 0, -9.0, 0.8, 0, 1.2, fade=0.7))
+        elif name == "packing" and every(PACK_LOOP, PACK_LOOP * 0.6):
+            self.add(Particle("heart", at(38), top + 26, 0, -9.0, 1.2, 0, 1.4, rnd.uniform(0, 6)))
         elif name == "celebrate" and every(0.66, 0.2):
             self.confetti(at(18), top + 6)
-        if name in ("walk", "walk_no_lute", "carry"):
+        if name in ("walk", "walk_no_lute", "carry", "carry_box", "carry_ticket"):
             steps = int(abs(walked) / STRIDE)
             if steps != self._steps:
                 self.dust(at(14), feet, 1, 7.0)

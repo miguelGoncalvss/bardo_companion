@@ -103,7 +103,15 @@ class Toss:
     height: int = 9
 
 
-Step = Anim | Hold | Walk | Face | Lute | Put | Remove | Toss
+@dataclass(frozen=True)
+class Set:
+    """Change how he goes on: ``load`` (what he walks with) or ``hurry`` (times his pace)."""
+
+    name: str
+    value: str | float | None
+
+
+Step = Anim | Hold | Walk | Face | Lute | Put | Remove | Toss | Set
 
 
 @dataclass
@@ -190,6 +198,7 @@ def scene(name: str) -> Scene:
         "telescope": ("telescope", "searching"),
         "hourglass": ("hourglass", "thinking"),
         "camera": ("camera", "searching"),
+        "print": ("printer", "searching"),
         "polish": ("frame", "executing"),
         "memory": ("chest", "memory"),
     }
@@ -279,9 +288,17 @@ TOOL_SCENES = {
     "set_reminder": "hourglass",
     "list_reminders": "hourglass",
     "cancel_reminder": "hourglass",
+    "notebook_list": "hourglass",
+    "notebook_add": "quill",
+    "notebook_done": "quill",
     "save_note": "quill",
     "read_clipboard": "quill",
     "clipboard_history": "quill",
+    # The workshop
+    "print_quote": "print",
+    "print_jobs": "print",
+    "print_job_add": "print",
+    "print_job_move": "print",
     # Images
     "capture_screen": "camera",
     "read_screen_text": "camera",
@@ -329,6 +346,8 @@ class Performer:
         self.walked = 0.0  # sprite pixels since this walk began (his steps follow it)
         self.leaving: list[Prop] = []  # props fading out
         self.landed: list[float] = []  # where something touched the floor (for the dust)
+        self.load: str | None = None  # how he walks while he carries something
+        self.hurry = 1.0  # times his usual pace
         self._queue: deque[Step] = deque()
         self._step_left = 0.0
         self._toss: tuple[Toss, float] | None = None
@@ -371,6 +390,13 @@ class Performer:
             # Released before reaching the waiting part: skip it, then put things away.
             self._queue = deque(step for step in self._queue if not isinstance(step, Hold))
             self._queue.extend(self.scene.exit)
+
+    def drop_everything(self) -> None:
+        """Forget what was coming: the next scene starts now."""
+        self._queue.clear()
+        self.scene, self.holding, self._toss = None, False, None
+        self._step_left = self.speed = 0.0
+        self.load, self.hurry = None, 1.0
 
     def set_base(self, animation: str) -> None:
         self.base = animation
@@ -424,8 +450,9 @@ class Performer:
             seconds = ms / 1000.0
             distance = current.x - self.x
             # Speed up, then slow down in time to stop right there.
-            pace = min(abs(self.speed) + WALK_ACCELERATION * seconds, WALK_SPEED)
-            pace = max(4.0, min(pace, math.sqrt(2 * WALK_ACCELERATION * abs(distance))))
+            push = WALK_ACCELERATION * self.hurry * self.hurry
+            pace = min(abs(self.speed) + push * seconds, WALK_SPEED * self.hurry)
+            pace = max(4.0, min(pace, math.sqrt(2 * push * abs(distance))))
             step = pace * seconds
             if abs(distance) <= step:
                 self.walked += abs(distance) * UNIT
@@ -476,7 +503,9 @@ class Performer:
                     self._queue.popleft()
                     continue
                 self.facing = 1 if step.x > self.x else -1
-                if self.lute:
+                if self.load is not None:
+                    walk = self.load
+                elif self.lute:
                     walk = "walk"
                 elif self.scene is not None and self.scene.name == "library" and self._carrying_book():
                     walk = "carry"
@@ -484,6 +513,9 @@ class Performer:
                     walk = "walk_no_lute"
                 self._set_animation(walk)
                 return
+            elif isinstance(step, Set):
+                setattr(self, step.name, step.value)
+                self._queue.popleft()
             elif isinstance(step, Face):
                 self.facing = step.direction
                 self._queue.popleft()

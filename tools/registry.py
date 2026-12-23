@@ -458,6 +458,10 @@ def create_default_tool_registry(
         registry.register(SetReminderTool(reminder_store))
         registry.register(ListRemindersTool(reminder_store))
         registry.register(CancelReminderTool(reminder_store))
+        from tools.notebook import NotebookAddTool, NotebookDoneTool, NotebookListTool
+
+        for notebook_tool in (NotebookAddTool, NotebookListTool, NotebookDoneTool):
+            registry.register(notebook_tool(reminder_store.notebook))
     if notes_dir is not None:
         from tools.notes import SaveNoteTool
 

@@ -53,6 +53,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402", "E501"]  # long inline JSON fixtures read better on one line
+"core/workshop_facts.py" = ["E501"]  # each sentence sits beside its translation
+"core/workshop_guide.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

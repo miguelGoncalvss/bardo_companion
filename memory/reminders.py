@@ -1,13 +1,12 @@
-"""Local reminders stored in SQLite; the UI checks for due ones and notifies."""
+"""Reminders as the conversation tools see them: notes of the notebook that have a time."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-
-from memory.database import DatabaseManager, ReminderRecord
+from memory.database import DatabaseManager
+from memory.notebook import Notebook, Sticky
 
 
 @dataclass(frozen=True)
@@ -15,44 +14,35 @@ class Reminder:
     id: int
     message: str
     due_at: datetime  # aware, UTC
+    repeat: str = ""
 
 
-def _aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+def _reminder(sticky: Sticky) -> Reminder:
+    assert sticky.due_at is not None
+    return Reminder(sticky.id, sticky.text, sticky.due_at, sticky.repeat)
 
 
 class ReminderStore:
-    def __init__(self, db: DatabaseManager) -> None:
-        self._db = db
+    def __init__(self, db: DatabaseManager, notebook: Notebook | None = None) -> None:
+        self.notebook = notebook or Notebook(db)
 
-    def add(self, message: str, due_at: datetime) -> Reminder:
-        with self._db.session() as session:
-            record = ReminderRecord(message=message.strip()[:300], due_at=_aware(due_at), done=False)
-            session.add(record)
-            session.flush()
-            return Reminder(record.id, record.message, _aware(record.due_at))
+    def add(self, message: str, due_at: datetime, repeat: str = "") -> Reminder:
+        return _reminder(self.notebook.add(message.strip()[:300], task=True, due_at=due_at, repeat=repeat))
 
     def pending(self) -> list[Reminder]:
-        with self._db.session() as session:
-            rows = session.scalars(
-                select(ReminderRecord).where(ReminderRecord.done.is_(False)).order_by(ReminderRecord.due_at)
-            ).all()
-            return [Reminder(r.id, r.message, _aware(r.due_at)) for r in rows]
+        waiting = [s for s in self.notebook.open() if s.due_at is not None and not s.notified]
+        return sorted(map(_reminder, waiting), key=lambda r: r.due_at)
 
     def due(self, now: datetime | None = None) -> list[Reminder]:
-        moment = _aware(now or datetime.now(UTC))
-        return [r for r in self.pending() if r.due_at <= moment]
+        return [_reminder(s) for s in self.notebook.ringing(now or datetime.now(UTC))]
 
     def mark_done(self, reminder_id: int) -> None:
-        with self._db.session() as session:
-            record = session.get(ReminderRecord, reminder_id)
-            if record is not None:
-                record.done = True
+        self.notebook.set_done(reminder_id)
 
     def cancel(self, reminder_id: int) -> bool:
-        with self._db.session() as session:
-            record = session.get(ReminderRecord, reminder_id)
-            if record is None or record.done:
-                return False
-            record.done = True
-            return True
+        """Drop the time; the words stay in the notebook as a task."""
+        sticky = self.notebook.get(reminder_id)
+        if sticky is None or sticky.done or sticky.due_at is None:
+            return False
+        self.notebook.remind(reminder_id, None)
+        return True

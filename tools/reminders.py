@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from core.permissions import PermissionLevel, PermissionManager
+from core.when import parse_when, without_lead
 from memory.reminders import ReminderStore
 from tools.registry import BaseTool, ToolResult
 
@@ -18,6 +19,10 @@ class SetReminderArgs(BaseModel):
     message: str = Field(..., description="What to remind the user about.")
     minutes: int | None = Field(default=None, ge=1, le=60 * 24 * 30, description="Remind in this many minutes.")
     at: str | None = Field(default=None, description="Or a local clock time 'HH:MM' (today, or tomorrow if past).")
+    when: str | None = Field(
+        default=None,
+        description="Or the time in the user's own words: 'amanhã às 9h', 'sexta às 15h', 'todo dia às 8'.",
+    )
 
     @field_validator("message")
     @classmethod
@@ -29,13 +34,25 @@ class SetReminderArgs(BaseModel):
 
     @model_validator(mode="after")
     def one_time(self) -> SetReminderArgs:
-        if (self.minutes is None) == (self.at is None):
-            raise ValueError("Give either 'minutes' or 'at' (HH:MM).")
+        if self.at is not None and not _TIME.match(self.at.strip()) and self.when is None:
+            self.at, self.when = None, self.at  # words in the wrong place
+        if sum(value is not None for value in (self.minutes, self.at, self.when)) != 1:
+            raise ValueError("Give one of 'minutes', 'at' (HH:MM) or 'when' (words).")
+        if self.when is not None and parse_when(self.when) is None:
+            raise ValueError("'when' was not understood. Use words like 'amanhã às 9h' or 'todo dia às 8'.")
         if self.at is not None and not _TIME.match(self.at.strip()):
             raise ValueError("'at' must be a time like 18:30.")
         return self
 
+    def repeats(self) -> str:
+        found = parse_when(self.when) if self.when else None
+        return found.repeat if found is not None else ""
+
     def due_at(self, now: datetime) -> datetime:
+        if self.when is not None:
+            found = parse_when(self.when, now)
+            assert found is not None
+            return found.due.astimezone(UTC)
         if self.minutes is not None:
             return now + timedelta(minutes=self.minutes)
         match = _TIME.match((self.at or "").strip())
@@ -47,11 +64,16 @@ class SetReminderArgs(BaseModel):
         return due.astimezone(UTC)
 
 
+def _clock_of(due: datetime) -> tuple[int, int]:
+    local = due.astimezone()
+    return local.hour, local.minute
+
+
 class SetReminderTool(BaseTool):
     name = "set_reminder"
     description = (
-        "Schedules a local reminder that pops up as a desktop notification, in N minutes or at a "
-        "clock time (HH:MM). Use it for 'me lembra de…', timers and alarms."
+        "Schedules a local reminder that pops up as a desktop notification and stays in the user's "
+        "notebook. Any day, also repeating. Use it for 'me lembra de…', timers and alarms."
     )
     args_schema = SetReminderArgs
     permission_level = PermissionLevel.SAFE_READ
@@ -62,13 +84,26 @@ class SetReminderTool(BaseTool):
 
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, SetReminderArgs)
-        reminder = self._store.add(args.message, args.due_at(datetime.now(UTC)))
+        now = datetime.now(UTC)
+        message, due, repeat = args.message, args.due_at(now), args.repeats()
+        # Models tend to leave the time in the message, and to forget that it repeats.
+        said = parse_when(message, now)
+        if said is not None and said.rest and (said.due.hour, said.due.minute) == _clock_of(due):
+            message, repeat = said.rest, repeat or said.repeat
+            if said.repeat:
+                due = said.due.astimezone(UTC)
+        reminder = self._store.add(without_lead(message), due, repeat)
         local = reminder.due_at.astimezone()
         return ToolResult(
             tool_name=self.name,
             success=True,
             summary=f"Reminder #{reminder.id} set for {local:%d/%m %H:%M}: {reminder.message}",
-            data={"id": reminder.id, "message": reminder.message, "due_local": local.strftime("%Y-%m-%d %H:%M")},
+            data={
+                "id": reminder.id,
+                "message": reminder.message,
+                "due_local": local.strftime("%Y-%m-%d %H:%M"),
+                "repeats": reminder.repeat or "no",
+            },
         )
 
 

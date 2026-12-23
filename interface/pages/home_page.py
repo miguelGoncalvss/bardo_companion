@@ -9,6 +9,7 @@ from typing import ClassVar
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QBoxLayout,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -24,7 +25,7 @@ from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.components.icons import icon_size, make_icon, set_label_icon
 from interface.components.layout import DESK_MARGIN, clear_layout, divider, scroll_area
-from interface.components.list_row import ListRow, list_head
+from interface.components.list_row import ElidedLabel, ListRow, PixelIcon, list_head
 from interface.components.meter_row import MeterRow
 from interface.components.pane import Note, Pane
 from interface.components.stage import StageWidget
@@ -188,10 +189,14 @@ class HomePage(QWidget):
         close.setIcon(make_icon("close", PALETTE["note_text"], 13))
         close.setIconSize(icon_size(13))
         close.setFixedSize(px(26), px(26))
-        close.clicked.connect(lambda: self._briefing.setVisible(False))
+        close.clicked.connect(self._dismiss_note)
+        self._briefing_shown = self._dismissed = False
         self._briefing_close = close
         head.addWidget(close)
         inside.addLayout(head)
+        self._today_rows = QVBoxLayout()  # what the notebook has for today
+        self._today_rows.setSpacing(4)
+        inside.addLayout(self._today_rows)
         self._briefing_rows = QVBoxLayout()
         self._briefing_rows.setSpacing(8)
         inside.addLayout(self._briefing_rows)
@@ -321,8 +326,8 @@ class HomePage(QWidget):
         """Fill the note of the day (items may carry an action button)."""
         clear_layout(self._briefing_rows)
         for entry in briefing.items:
-            if entry.kind == "system":
-                continue  # already said in "Sobre este computador"
+            if entry.kind in ("system", "reminders"):
+                continue  # already said in "Sobre este computador", and in the lines of the notebook
             row = QWidget()
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
@@ -338,11 +343,84 @@ class HomePage(QWidget):
                 button.clicked.connect(lambda _c=False, a=entry.action: self.briefing_action.emit(a))
                 row_layout.addWidget(button)
             self._briefing_rows.addWidget(row)
+        busy = self._orchestrator.notebook.today() or self._orchestrator.workshop.due_today()
+        if not self._briefing_rows.count() and not busy:
+            clear = QLabel(self._i18n.t("briefing.all_clear"))  # an empty note would look broken
+            clear.setObjectName("BodyText")
+            clear.setWordWrap(True)
+            self._briefing_rows.addWidget(clear)
         # The greeting (with the user's name) goes in the page title, not twice on screen.
         self._briefing_greeting = briefing.greeting.rstrip("!").strip()
         self._greeting_label.setText(self._briefing_greeting)
         self._briefing_title.setText(self._i18n.t("briefing.title"))
-        self._briefing.setVisible(True)
+        self._briefing_shown = bool(self._briefing_rows.count())
+        self._dismissed = False
+        self.refresh_today()
+
+    TODAY = 4
+
+    def refresh_today(self) -> None:
+        """Tasks and reminders for today (or late), ready to tick."""
+        clear_layout(self._today_rows)
+        due = self._orchestrator.notebook.today()
+        for sticky in due[: self.TODAY]:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 8, 0)
+            line.setSpacing(8)
+            box = QCheckBox(row)
+            box.setToolTip(f"{self._i18n.t('notebook.done')}: {sticky.text}")  # also its name for screen readers
+            box.clicked.connect(lambda _on, i=sticky.id: self._orchestrator.notebook.set_done(i))
+            line.addWidget(box)
+            text = ElidedLabel(" ".join(sticky.text.split()), row)
+            text.setObjectName("BodyText")
+            text.setToolTip(sticky.text)
+            line.addWidget(text, stretch=1)
+            assert sticky.due_at is not None
+            local = sticky.due_at.astimezone()
+            today = local.date() == datetime.now().date()
+            when = QLabel(f"{local:%H:%M}" if today else day_label(self._i18n, local.date()), row)
+            when.setObjectName("LateTime" if sticky.late() else "BodyText")
+            line.addWidget(when)
+            self._today_rows.addWidget(row)
+        jobs = self._orchestrator.workshop.due_today()
+        for job in jobs[: self.TODAY]:
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 8, 0)
+            line.setSpacing(12)
+            line.addWidget(PixelIcon("sm-note", px(16), row))
+            text = ElidedLabel(self._i18n.t("workshop.deliver_today", title=job.title), row)
+            text.setObjectName("BodyText")
+            text.setToolTip(" · ".join(part for part in (job.title, job.client) if part))
+            line.addWidget(text, stretch=1)
+            assert job.due_at is not None
+            day = job.due_at.astimezone().date()
+            when = QLabel(day_label(self._i18n, day), row)
+            when.setObjectName("LateTime" if day < datetime.now().date() else "BodyText")
+            line.addWidget(when)
+            self._today_rows.addWidget(row)
+        if jobs:
+            board = QPushButton(self._i18n.t("workshop.see_board"))
+            board.setObjectName("TextAction")
+            board.setCursor(Qt.CursorShape.PointingHandCursor)
+            board.clicked.connect(lambda: self.briefing_action.emit("production"))
+            self._today_rows.addWidget(board, alignment=Qt.AlignmentFlag.AlignLeft)
+        more = QPushButton(
+            self._i18n.t("notebook.more_today", count=len(due) - self.TODAY)
+            if len(due) > self.TODAY
+            else self._i18n.t("notebook.open")
+        )
+        more.setObjectName("TextAction")
+        more.setCursor(Qt.CursorShape.PointingHandCursor)
+        more.clicked.connect(lambda: self.briefing_action.emit("notebook"))
+        more.setVisible(bool(due))
+        self._today_rows.addWidget(more, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._briefing.setVisible(not self._dismissed and (bool(due or jobs) or self._briefing_shown))
+
+    def _dismiss_note(self) -> None:
+        self._dismissed = True
+        self._briefing.setVisible(False)
 
     RECENT = 5
     RECENT_WIDTHS: ClassVar[list[int]] = [96, 104]
@@ -376,6 +454,7 @@ class HomePage(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.refresh_recent()
+        self.refresh_today()
         self.stage.set_reduce_motion(reduced_motion())
         self.stage.setVisible(self._orchestrator.settings.mascot_stage)
 
@@ -492,6 +571,7 @@ class HomePage(QWidget):
         self._quick_input.setPlaceholderText(self._i18n.t("home.quick_placeholder"))
         self._quick_btn.setText(self._i18n.t("home.quick_button"))
         self._briefing_close.setToolTip(self._i18n.t("undo.close"))
+        self._briefing_title.setText(self._i18n.t("briefing.title"))
 
         self._computer_pane.set_title(self._i18n.t("home.section.computer"))
         self._recent_pane.set_title(self._i18n.t("home.section.recent"))

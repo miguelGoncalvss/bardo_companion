@@ -3,12 +3,15 @@
 The heavy lifting lives in components: HistoryPanel (conversation list), Composer
 (input + "Pensar" + send/stop), ReplyStatsTracker (per-reply metrics), ChatMessageWidget
 (one message) and build_welcome (empty state). Whole subjects have their own file too:
-chat_voice, chat_files, chat_tools (permissions), chat_project (BardoCode) and chat_history.
+chat_voice, chat_files, chat_tools (permissions), chat_project (BardoCode), chat_history and
+chat_aside (questions from other pages).
 This page coordinates them with the orchestrator and the background ChatStreamWorker.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import cast
@@ -29,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ai.schemas import GenerationStats
+from ai.schemas import ChatMessage, GenerationStats
 from core.assistant import GenerationResult
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
@@ -49,9 +52,10 @@ from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.pane import Pane
 from interface.components.project_bar import ProjectBar
-from interface.components.stage import STAGE_W, StageWidget
+from interface.components.stage import STAGE_W, StageWidget, scene_for_tool
 from interface.dates import day_label
 from interface.motion import animate_width, fade_in, fade_out, reduced_motion, slide_in, slide_out, smooth_scroll
+from interface.pages.chat_aside import ChatAside
 from interface.pages.chat_files import ChatFiles
 from interface.pages.chat_history import ChatHistory
 from interface.pages.chat_project import ChatProject
@@ -62,6 +66,7 @@ from interface.undo import pending_deletes
 from interface.workers import ChatStreamWorker, SummaryWorker
 from memory.long_term import MemoryCategory
 from tools.image_metadata import DOCUMENT_SUFFIXES, HEIC_SUFFIXES, wants_metadata_clean
+from tools.registry import ToolResult
 
 
 class ChatPage(QWidget):
@@ -103,6 +108,7 @@ class ChatPage(QWidget):
         self.tools = ChatTools(self)
         self.project = ChatProject(self)
         self.history = ChatHistory(self)
+        self.aside = ChatAside(self)
         self._renderer = MarkdownRenderer()
         self._worker: ChatStreamWorker | None = None
         self._summary_worker: SummaryWorker | None = None
@@ -846,6 +852,12 @@ class ChatPage(QWidget):
 
     # ----- public API --------------------------------------------------------------
 
+    def draft(self, text: str) -> None:
+        """Put words in the message field for the user to finish and send."""
+        self._input_edit.setPlainText(text)
+        self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
+        self.focus_composer()
+
     def send_prompt(self, text: str) -> bool:
         """Programmatically submit a prompt (Home quick command, quick-ask window).
 
@@ -857,6 +869,29 @@ class ChatPage(QWidget):
         self._input_edit.setPlainText(cleaned)
         self._on_send_clicked()
         return True
+
+    def ask_directly(self, text: str) -> None:
+        """Send ``text`` as it is, without going through the message field."""
+        write = self._orchestrator.write_in_notebook(text, self.tools.notebook_reply)
+        if write is not None:
+            self.answer_here(text, write)
+        else:
+            self._start_turn(text, [], coding=False)
+
+    @contextmanager
+    def composer_kept(self) -> Iterator[None]:
+        """What was being written stays there, whatever is sent meanwhile."""
+        words, attached = self._composer.text(), self._composer.attachments()
+        try:
+            yield
+        finally:
+            if words:
+                self._input_edit.blockSignals(True)
+                self._input_edit.setPlainText(words)
+                self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
+                self._input_edit.blockSignals(False)
+            for path in attached:
+                self._composer.add_attachment(path)
 
     def stop_generation(self) -> None:
         """Abort the active streaming request."""
@@ -909,6 +944,11 @@ class ChatPage(QWidget):
         if (attached or cleanable) and wants_metadata_clean(text):
             self.files.clean_images_turn(text, attached, cleanable)
             return
+        if text and not attached and not files:
+            write = self._orchestrator.write_in_notebook(text, self.tools.notebook_reply)
+            if write is not None:
+                self.answer_here(text, write)
+                return
         images = attached if self.files.vision_allowed() else []
         if attached and not images:
             self._show_notice(
@@ -920,7 +960,51 @@ class ChatPage(QWidget):
             text = self._i18n.t("chat.describe_file" if files else "chat.describe_image")
         self._start_turn(text, images, files)
 
-    def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
+    def answer_here(
+        self,
+        text: str,
+        run: Callable[[], tuple[ToolResult, ChatMessage]],
+        scene: str = "",  # "" = the one of the tool
+        images: list[str] | None = None,
+        files: list[str] | None = None,
+    ) -> None:
+        """A request Bardo carries out himself, at once and without the model."""
+        self.history.commit_pending_clear()
+        self._refresh_topic(pending_text=text)
+        self._idle_reset_timer.stop()
+        self._hide_suggestion()
+        self._error_banner.setVisible(False)
+        self._memory_notice.setVisible(False)
+        self._composer.clear_silently()
+        self._composer.clear_attachments()
+        if not self._message_widgets:
+            self._clear_message_widgets()
+        self._maybe_day_separator(None)
+        self._insert_bubble(self._make_bubble("user", text, images=images, files=files or []))
+
+        result, answer = run()
+        self._stage.flash_scene((scene or scene_for_tool(result.tool_name) or "quill") if result.success else "error")
+        bubble = self._make_bubble("assistant", answer.content, message=answer)
+        self._insert_bubble(bubble)
+        bubble.set_sources(answer.sources, self._i18n.t("chat.sources"))
+        self._orchestrator.activity_log.record(
+            "home.activity.tool_executed",
+            BardoState.SUCCESS if result.success else BardoState.ERROR,
+            tool=self.tools.tool_label(result.tool_name),
+            status=self._i18n.t(f"tools.audit.status.{'success' if result.success else 'error'}"),
+        )
+        self._set_mood(None)
+        self._orchestrator.set_state(BardoState.SUCCESS if result.success else BardoState.IDLE)
+        self._idle_reset_timer.start()
+        self.history.refresh()
+        self._refresh_context_meter()
+        self._scroll_to_bottom()
+        self.tools_updated.emit()
+        self.reply_completed.emit(answer.content)  # the quick-ask box may be waiting
+
+    def _start_turn(
+        self, text: str, images: list[str], files: list[str] | None = None, coding: bool | None = None
+    ) -> None:
         """Show the user's message and stream Bardo's reply to it."""
         self.history.commit_pending_clear()  # the new message must not be cleared with the old ones
         self._refresh_topic(pending_text=text)
@@ -944,9 +1028,8 @@ class ChatPage(QWidget):
 
         self._stage.set_reduce_motion(reduced_motion())
         self._stage.request_started(text)
-        route = self._orchestrator.route(
-            text, has_images=bool(images), has_documents=bool(files), force_coding=self._code_btn.isChecked()
-        )
+        forced = self._code_btn.isChecked() if coding is None else coding
+        route = self._orchestrator.route(text, has_images=bool(images), has_documents=bool(files), force_coding=forced)
         if route.reason == "coding_heavy":
             self._show_notice(self._i18n.t("chat.coding.notice_heavy", model=route.model), "info")
         elif route.reason == "coding" and route.model != self._orchestrator.model_manager.active_model:
@@ -1126,6 +1209,7 @@ class ChatPage(QWidget):
         if self._worker is not None:
             self._worker.deleteLater()
             self._worker = None
+        self.aside.settle()
 
     def _start_summary_if_needed(self) -> None:
         """Old messages fell out of the context window → refresh the summary off-thread."""
@@ -1420,6 +1504,7 @@ class ChatPage(QWidget):
         self._stream_status.setText(t("chat.streaming_indicator"))
         self._input_edit.setPlaceholderText(t("chat.input_placeholder"))
         self._context_meter.retranslate()
+        self._orchestrator.assistant.nothing_written_note = t("notebook.reply.nothing")
         self._renderer.copy_label = t("chat.copy_code")
         self._suggestion_accept.setText(t("chat.suggest_accept"))
         self._suggestion_dismiss.setText(t("chat.suggest_dismiss"))

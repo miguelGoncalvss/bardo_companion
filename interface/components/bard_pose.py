@@ -80,8 +80,9 @@ class Pose:
     lute: bool = True
     lute_at: Point = LUTE_AT
     lute_angle: float = LUTE_ANGLE
-    item: str | None = None  # book, carried, open_book, hammer, broom, magnifier, quill
+    item: str | None = None  # book, hammer, quill... (see bard_art)
     item_angle: float = 0.0
+    work: float = 0.0  # how far along the piece in his hands is (0..1)
     # Follow-through (filled in by the animator)
     feather: float = 0.0
     cape: float = 0.0
@@ -715,6 +716,188 @@ def _quill(t: float, walked: float) -> Pose:
     )
 
 
+# ----- the 3D printing workshop -----------------------------------------------------------------
+
+
+def _shaking(t: float, walked: float) -> Pose:
+    # Resin settles: shake the bottle hard, then hold it up to the light.
+    p = t % 3.2
+    look = smooth((p - 2.1) / 0.25) * (1 - smooth((p - 2.95) / 0.25))
+    s = wave(t, 0.24) * (1 - look)
+    return Pose(
+        **_breathing(t, 1.6),  # type: ignore[arg-type]
+        lean=0.5 * s,
+        tilt=-0.5 * s + 1.4 * look,
+        hand_l=(12.4, 39.6 + 2.2 * s - 1.4 * look),
+        hand_r=(24.2, 38.6 + 2.4 * s - 1.6 * look),
+        item="bottle",
+        item_angle=14.0 * wave(t, 0.24, -0.1) * (1 - look),
+        look=(0.4, 0.9),
+        lid=0.45 * (1 - look),
+        brow=1.2 * look - 0.5,
+        mouth="flat" if look < 0.5 else "smile",
+        lute=False,
+    )
+
+
+WRENCH_PERIOD = 1.3
+WRENCH_BOLT: Point = (40.5, 37.0)
+
+
+def _wrench(t: float, walked: float) -> Pose:
+    # A ratchet: a slow, heavy pull down and a quick way back.
+    p = (t % WRENCH_PERIOD) / WRENCH_PERIOD
+    pull = smooth(p / 0.62) if p < 0.62 else 1 - smooth((p - 0.62) / 0.38)
+    effort = math.sin(math.pi * min(1.0, p / 0.62))
+    angle = lerp(34.0, -30.0, pull)
+    a = math.radians(angle)
+    return Pose(
+        lean=2.0 + 0.9 * effort,
+        crouch=1.4 * effort,
+        head=(0.0, 0.8 * effort),
+        hand_l=(8.0, 40.6),
+        hand_r=(WRENCH_BOLT[0] - 9.0 * math.cos(a), WRENCH_BOLT[1] - 9.0 * math.sin(a)),
+        item="wrench",
+        item_angle=angle,
+        look=(1.8, 0.7),
+        lid=0.35 * effort,
+        brow=-1.0 * effort,
+        mouth="flat",
+        foot_l=(-1.0, 0.0),
+        lute=False,
+    )
+
+
+PAINT_LOOP = 5.2
+
+
+def _painting(t: float, walked: float) -> Pose:
+    # Small strokes on the miniature, a trip to the paint pot, and a look from further away.
+    p = t % PAINT_LOOP
+    dip = smooth((p - 2.4) / 0.35) * (1 - smooth((p - 3.0) / 0.4))
+    far = smooth((p - 4.2) / 0.25) * (1 - smooth((p - 4.9) / 0.25))
+    stroke = 1 - max(dip, far)
+    return Pose(
+        breathe=wave(t, 3.2),
+        head=(0.0, 1.0 * stroke + 0.5 * wave(t, 3.2, -0.12)),
+        tilt=0.8 * wave(t, 4.1) - 1.6 * far,
+        # The piece is held up on its cork, beside his face.
+        hand_l=(7.6 - 0.8 * far, 36.8 - 0.8 * far),
+        hand_r=swing_r(
+            (16.0 + 0.9 * wave(t, 0.52) * stroke + 3.0 * far, 33.0 + 1.5 * wave(t, 0.26) * stroke), (33.4, 38.4), dip
+        ),
+        item="brush",
+        item_angle=lerp(200.0 + 8.0 * wave(t, 0.52), 80.0, dip),
+        work=min(1.0, (t % (PAINT_LOOP * 3)) / (PAINT_LOOP * 2.6)),
+        look=(lerp(-1.6, 1.8, dip), 1.0 - 0.5 * far),
+        glasses=True,
+        brow=-0.5 * stroke + 1.2 * far,
+        mouth="smile" if far > 0.5 else "flat",
+        lute=False,
+    )
+
+
+def _sanding(t: float, walked: float) -> Pose:
+    # Quick strokes back and forth, then blow the dust away.
+    p = t % 3.6
+    blow = smooth((p - 2.6) / 0.2) * (1 - smooth((p - 3.3) / 0.2))
+    s = wave(t, 0.34) * (1 - blow)
+    return Pose(
+        lean=0.5 * s,
+        head=(0.0, 0.8 + 0.8 * blow),
+        hand_l=(7.6 - 0.3 * s, 36.8 - 1.2 * blow),
+        hand_r=(16.4 + 1.6 * s + 3.0 * blow, 32.8 - 1.8 * s),
+        wrist_r=10.0 * s,
+        item="sander",
+        work=1.0,
+        look=(-1.6, 0.9),
+        lid=0.2,
+        brow=-0.6,
+        mouth="o" if blow > 0.4 else "flat",
+        open=0.25 * blow,
+        lute=False,
+    )
+
+
+PACK_LOOP = 2.8
+
+
+def _packing(t: float, walked: float) -> Pose:
+    # One long pull of tape across the lid, a pat on the box, and again.
+    p = (t % PACK_LOOP) / PACK_LOOP
+    pull = smooth(p / 0.5) if p < 0.5 else 1 - smooth((p - 0.72) / 0.28)
+    pat = max(0.0, wave(t, 0.28)) if 0.5 < p < 0.72 else 0.0
+    return Pose(
+        **_breathing(t, 2.6),  # type: ignore[arg-type]
+        lean=1.4 + 1.2 * pull,
+        turn=1.0,
+        hand_l=(25.0, 38.6 - 1.8 * pat),
+        hand_r=(lerp(28.6, 35.0, pull), 35.4),
+        item="tape",
+        look=(1.7, 0.9),
+        brow=-0.3 if p < 0.5 else 0.7,
+        mouth="flat" if p < 0.5 else "smile",
+        lute=False,
+    )
+
+
+def _carry_box(t: float, walked: float) -> Pose:
+    return replace(_carry(t, walked), item="box", hand_l=(11.4, 40.4), hand_r=(25.4, 40.4))
+
+
+CATCH_AT = 0.6  # seconds into "catch" when the paper reaches his hands
+THROW_AT = 0.36  # and into "hang" when it leaves them
+
+
+def _catch(t: float, walked: float) -> Pose:
+    # Eyes on the paper coming down, arms up, on his toes; then it goes to his chest.
+    up = smooth(t / 0.26) * (1 - smooth((t - CATCH_AT) / 0.28))
+    ready = 0.8 * wave(t, 0.5) * up  # he steps from side to side under it
+    given = max(0.0, 1 - abs(t - CATCH_AT - 0.06) / 0.12)
+    return Pose(
+        y=-1.8 * up,
+        crouch=1.8 * given,
+        lean=ready,
+        head=(0.0, -0.8 * up + 1.2 * given),
+        hand_l=swing_l((13.2, 39.6), (7.6 + ready, 21.6), up),
+        hand_r=swing_r((24.4, 39.6), (28.4 + ready, 21.6), up),
+        palm_l="open" if t < CATCH_AT else "fist",
+        palm_r="open" if t < CATCH_AT else "fist",
+        look=(0.4 * ready, -1.6 * up),
+        brow=1.2 * up,
+        mouth="o" if t < CATCH_AT else "grin",
+        open=0.2 if t < CATCH_AT else 0.0,
+        item="ticket" if t >= CATCH_AT else None,
+        lute=False,
+    )
+
+
+def _carry_ticket(t: float, walked: float) -> Pose:
+    return replace(_carry(t, walked), item="ticket", mouth="grin")
+
+
+def _hang(t: float, walked: float) -> Pose:
+    # Bend with it in his hands, jump, let go at the top, land and look at it.
+    y, crouch = _hop(min(t, 0.62), 0.62, 8.0)
+    up = smooth((t - 0.13) / 0.23) * (1 - smooth((t - 0.5) / 0.32))
+    return Pose(
+        y=y,
+        crouch=crouch,
+        hand_l=swing_l((13.2, 39.6), (9.0, 21.4), up),
+        hand_r=swing_r((24.4, 39.6), (27.0, 21.4), up),
+        palm_l="open" if t > THROW_AT else "fist",
+        palm_r="open" if t > THROW_AT else "fist",
+        look=(0.0, -1.4 if t > 0.12 else 0.0),
+        brow=0.9,
+        mouth="grin",
+        item="ticket" if t < THROW_AT else None,
+        item_angle=up,
+        foot_l=(-1.0, max(0.0, -y / 6)),
+        foot_r=(1.0, max(0.0, -y / 9)),
+        lute=False,
+    )
+
+
 # Small things he does when nobody asks for anything (name, seconds).
 FIDGETS: tuple[tuple[str, float], ...] = (("strum", 2.3), ("hat", 1.5), ("stretch", 2.0), ("look", 1.9), ("tap", 2.0))
 
@@ -798,6 +981,15 @@ ANIMATIONS: dict[str, Callable[[float, float], Pose]] = {
     "inspecting": _inspecting,
     "mixing": _mixing,
     "quill": _quill,
+    "shaking": _shaking,
+    "wrench": _wrench,
+    "painting": _painting,
+    "sanding": _sanding,
+    "packing": _packing,
+    "carry_box": _carry_box,
+    "catch": _catch,
+    "carry_ticket": _carry_ticket,
+    "hang": _hang,
     "strum": _strum,
     "hat": _hat,
     "stretch": _stretch,

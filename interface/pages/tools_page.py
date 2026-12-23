@@ -70,7 +70,19 @@ _TOOL_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "undo_folder_organization",
         ),
     ),
-    ("routine", ("set_reminder", "list_reminders", "cancel_reminder", "search_conversations")),
+    ("workshop", ("print_quote", "print_jobs", "print_job_add", "print_job_move")),
+    (
+        "routine",
+        (
+            "notebook_add",
+            "notebook_list",
+            "notebook_done",
+            "set_reminder",
+            "list_reminders",
+            "cancel_reminder",
+            "search_conversations",
+        ),
+    ),
     ("apps_web", ("open_application", "web_search", "read_web_page")),
     (
         "project",

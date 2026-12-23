@@ -13,7 +13,15 @@ from __future__ import annotations
 # Reading text is modern; titles, menus and buttons use the pixel font, drawn at 20 px (one
 # font pixel per screen pixel) or 18 px. caption: hints, times · body: text, fields ·
 # subtitle: names · title: numbers · display: greetings.
-FONT_SIZE: dict[str, int] = {"caption": 13, "body": 14, "subtitle": 16, "title": 18, "display": 22, "chrome": 20}
+FONT_SIZE: dict[str, int] = {
+    "caption": 13,
+    "body": 14,
+    "subtitle": 16,
+    "title": 18,
+    "chrome": 20,
+    "display": 22,
+    "figure": 40,  # the price of a print
+}
 FONT_WEIGHT: dict[str, int] = {"regular": 400, "medium": 500, "semibold": 600}
 
 # ----- shape --------------------------------------------------------------------------
@@ -111,6 +119,18 @@ DARK_PALETTE: dict[str, str] = _with_tints(
         "note": "#4A4420",
         "note_text": "#FBEFB4",
         "note_line": "#7F84A6",
+        "note_blue": "#27405E",
+        "note_green": "#294A35",
+        "note_pink": "#5A3040",
+        # A guest check on its red tray
+        "check_paper": "#1F2740",
+        "check_tint": "#263152",
+        "check_line": "#8FA8F5",
+        "check_ink": "#E6ECFF",
+        "check_red": "#FF8F98",
+        "check_tray": "#6B1D27",
+        "check_shine": "#93404B",
+        "check_edge": "#7F84A6",
         # Overlays and extras
         "overlay": "rgba(255, 255, 255, 0.06)",
         "overlay_strong": "rgba(255, 255, 255, 0.10)",
@@ -167,6 +187,18 @@ LIGHT_PALETTE: dict[str, str] = _with_tints(
         "note": "#FFF3A6",
         "note_text": "#3B3510",
         "note_line": "#15151C",
+        "note_blue": "#CFE2FF",
+        "note_green": "#D2F0C8",
+        "note_pink": "#FFD6E0",
+        # A guest check on its red tray
+        "check_paper": "#F7F9FE",
+        "check_tint": "#E4ECFB",
+        "check_line": "#2F4FAE",
+        "check_ink": "#1B2450",
+        "check_red": "#B8232F",
+        "check_tray": "#A82A35",
+        "check_shine": "#D8737B",
+        "check_edge": "#15151C",
         # Overlays and extras
         "overlay": "rgba(21, 21, 28, 0.06)",
         "overlay_strong": "rgba(21, 21, 28, 0.10)",

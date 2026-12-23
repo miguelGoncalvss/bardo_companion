@@ -19,6 +19,12 @@ class ElidedLabel(QLabel):
         self.setMinimumWidth(px(24))
         self.setAccessibleName(text)
 
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self.setAccessibleName(text)
+        self.updateGeometry()
+        self.update()
+
     def full_text(self) -> str:
         return self._full
 

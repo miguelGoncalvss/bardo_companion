@@ -15,6 +15,7 @@ from ai.ollama_client import GenerationCancelledError, OllamaClient, OllamaRespo
 from ai.prompts import PromptBuilder
 from ai.schemas import ChatMessage, ChatOptions, GenerationStats, Source, StreamChunk, ToolCall
 from core.context import ContextManager, Conversation
+from core.notebook_commands import claims_to_have_written
 from core.permissions import ConfirmationCallback
 from core.token_budget import TokenEstimator
 from core.turn import Turn, TurnCallbacks
@@ -182,6 +183,16 @@ class BardoAssistant:
         self._embedder: Embedder | None = None
         # Name of the document the user chose to ask about (None = the whole knowledge base).
         self.knowledge_scope: str | None = None
+        # Facts about the 3D printing workshop for a question about it. Given the text and, if
+        # they were about it too, the question before it and the last messages: what to tell the
+        # model, and the tools it may use (None = another subject).
+        self.workshop_brief: Callable[[str, str, tuple[str, ...]], tuple[str, frozenset[str]] | None] = (
+            lambda _text, _before, _said: None
+        )
+        self.workshop_rooms: set[str] = set()  # conversations held in the workshop itself
+        self._workshop_talk: set[str] = set()  # conversations whose latest question was about it
+        # Added to a reply that says it wrote something down when nothing was ("" = never).
+        self.nothing_written_note = ""
         # Tool groups offered per conversation (see core.tool_selection).
         self._tool_groups: dict[str, set[str]] = {}
         # Finds the project folder of a conversation (set by the orchestrator). The one of the
@@ -481,6 +492,7 @@ class BardoAssistant:
             tools = self._tool_registry.get_ollama_tools()
             if tools:
                 tools = self._tools_for_turn(text, tools)
+        tools = self._brief_on_workshop(text, turn, tools)
         turn.tools, turn.allow_tools = tools, bool(tools)
         if self.knowledge_scope:
             turn.instructions.append(
@@ -501,6 +513,33 @@ class BardoAssistant:
                 self._client.unload(everyday)
         turn.system_prompt = self._prompt_builder.build_system_prompt(extra_instructions=fixed or None)
         turn.set_notes()
+
+    def _brief_on_workshop(
+        self, text: str, turn: Turn, tools: list[dict[str, Any]] | None
+    ) -> list[dict[str, Any]] | None:
+        """A question about the workshop is answered from its facts, not by looking for them."""
+        conversation = self._context.active_conversation.id
+        if turn.workspace is not None or self.knowledge_scope:
+            return tools
+        try:
+            asked = [m.content for m in self._context.active_conversation.messages if m.role == "user"]
+            before = asked[-2] if conversation in self._workshop_talk and len(asked) > 1 else ""
+            if not before and conversation in self.workshop_rooms:
+                before = " "  # nothing asked yet, but there he can only mean the workshop
+            earlier = self._context.active_conversation.messages[-7:-1] if before else []
+            brief = self.workshop_brief(text, before, tuple(m.content for m in reversed(earlier) if m.content))
+        except Exception as exc:
+            logger.warning("Could not read the workshop: %s", exc)
+            return tools
+        if brief is None:
+            self._workshop_talk.discard(conversation)
+            return tools
+        self._workshop_talk.add(conversation)
+        facts, allowed = brief
+        turn.instructions.append(facts)
+        if turn.options is not None:  # numbers to copy, nothing to imagine
+            turn.options = turn.options.model_copy(update={"temperature": 0.1})
+        return [tool for tool in tools or [] if tool.get("function", {}).get("name") in allowed]
 
     # ----- the rounds -----------------------------------------------------------------------
 
@@ -531,6 +570,7 @@ class BardoAssistant:
                 turn.set_notes(EMPTY_REPLY_NOTE)
                 continue
 
+            text += self._own_up(turn, text)
             stats = turn.finish()
             if text or calls:
                 self._context.append_message(
@@ -544,6 +584,20 @@ class BardoAssistant:
                     )
                 )
             return
+
+    def _own_up(self, turn: Turn, text: str) -> str:
+        """Small models may say "anotado!" having written nothing: tell the user the truth."""
+        wrote = {"notebook_add", "notebook_done", "set_reminder", "save_note"}
+        offered = any(t["function"]["name"] in wrote for t in turn.tools or [])
+        if not self.nothing_written_note or not offered or turn.workspace is not None:
+            return ""
+        if any(r.success and r.tool_name in wrote for r in turn.results) or not claims_to_have_written(text):
+            return ""
+        note = f"\n\n{self.nothing_written_note}"
+        turn.text.append(note)
+        if turn.callbacks.on_chunk is not None:
+            turn.callbacks.on_chunk(StreamChunk(content=note))
+        return note
 
     def _stream_round(self, turn: Turn, tools: list[dict[str, Any]] | None) -> list[ToolCall] | None:
         """One request. Returns the tools the model asked for, or None to send it again."""

@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
+from core.workshop import money
 from interface.components.confirm_card import ConfirmCard
+from interface.components.sticky import when_text
 from interface.pages.chat_part import ChatPart
 from interface.styles.theme import set_tone
 from tools.project_files import PROJECT_TOOLS
@@ -34,6 +36,46 @@ class ChatTools(ChatPart):
         key = f"tools.name.{tool_name}"
         label = self._i18n.t(key)
         return tool_name if label == key else label
+
+    def notebook_reply(self, result: ToolResult) -> str:
+        """What was written, exactly as it was kept."""
+        t = self._i18n.t
+        if not result.success:
+            return t("notebook.reply.failed", error=result.error or "")
+        if result.tool_name == "print_quote":
+            return self._quote_reply(result)
+        if result.tool_name == "print_job_move":
+            stage = result.data["step"]
+            text = t(f"workshop.reply.{stage}", title=result.data["title"])
+            return f"{text} {t('workshop.reply.counted')}" if result.data["wear_counted"] else text
+        notebook = self._orchestrator.notebook
+        if result.tool_name == "notebook_done":
+            sticky = notebook.get(int(result.data["id"]))
+            text = sticky.text if sticky is not None else ""
+            if sticky is not None and not sticky.done:  # it repeats: say when it comes back
+                return t("notebook.reply.done_repeats", text=text, when=when_text(self._i18n, sticky))
+            return t("notebook.reply.done", text=text)
+        lines = []
+        for item in result.data["added"]:
+            sticky = notebook.get(int(item["id"]))
+            if sticky is not None:
+                when = when_text(self._i18n, sticky)
+                lines.append(f"- **{sticky.text}**" + (f" · {when}" if when else ""))
+        timed = any(item.get("when") for item in result.data["added"])
+        return t("notebook.reply.reminder" if timed else "notebook.reply.added") + "\n\n" + "\n".join(lines)
+
+    def _quote_reply(self, result: ToolResult) -> str:
+        t, data, language = self._i18n.t, result.data, self._i18n.language
+        rows = [f"| {t('workshop.reply.what')} | {t('workshop.reply.value')} |", "|---|---:|"]
+        rows += [f"| {t(f'workshop.line.{name}')} | {money(v, language)} |" for name, v in data["costs_brl"].items()]
+        rows.append(f"| **{t('workshop.reply.cost')}** | **{money(data['cost_brl'], language)}** |")
+        price = money(data["charge_brl"], language)
+        text = t("workshop.reply.price", value=price, profit=money(data["profit_brl"], language))
+        if data["charge_per_piece_brl"] < data["charge_brl"]:
+            text += " " + t("workshop.each", value=money(data["charge_per_piece_brl"], language)) + "."
+        if not data["prices_reviewed_by_user"]:
+            text += "\n\n" + t("workshop.reply.example")
+        return text + "\n\n" + "\n".join(rows)
 
     def on_tool_started(self, tool_name: str, args: object) -> None:
         self.page._set_mood("searching" if tool_name in self.SEARCH_TOOLS else "tool", tool_name)

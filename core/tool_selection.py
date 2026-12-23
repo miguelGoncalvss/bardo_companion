@@ -38,7 +38,10 @@ GROUPS: dict[str, frozenset[str]] = {
             "clipboard_history",
         }
     ),
-    "routine": frozenset({"set_reminder", "list_reminders", "cancel_reminder"}),
+    "routine": frozenset(
+        {"set_reminder", "list_reminders", "cancel_reminder", "notebook_add", "notebook_list", "notebook_done"}
+    ),
+    "workshop": frozenset({"print_quote", "print_jobs", "print_job_add", "print_job_move"}),
     "web": frozenset({"web_search", "read_web_page"}),
     # Offered only while the conversation has a project folder (see project_tools).
     "project": frozenset(
@@ -73,7 +76,15 @@ _HINTS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "routine": re.compile(
-        r"lembre-me|me lembr|lembrete|avis(e|a)-me|me avis|alarme|amanh[ãa]|[àa]s \d|remind", re.IGNORECASE
+        r"lembre-me|me lembr|lembrete|avis(e|a)-me|me avis|alarme|amanh[ãa]|[àa]s \d|remind|"
+        r"caderno|anot(a|e|ar)\b|tarefa|afazer|pend[eê]n|lista\b|compras|post-?it|preciso (fazer|comprar)|"
+        r"tenho (que|pra) fazer|notebook|to-?do|task|shopping",
+        re.IGNORECASE,
+    ),
+    "workshop": re.compile(
+        r"\b3d\b|resina|impress(ora|[ãa]o|[õo]es)|imprim|miniatura|or[cç]amento|precific|quanto cobr|halot|"
+        r"encomenda|pedidos?\b|cliente|pintar|pintei|entreg(ar|a|uei)|\bml\b|resin|print job|quote",
+        re.IGNORECASE,
     ),
     "web": re.compile(
         r"internet|web|pesquis|google|not[íi]cia|hoje|atual|pre[cç]o|cota[cç][ãa]o|search", re.IGNORECASE

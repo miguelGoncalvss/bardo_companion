@@ -15,7 +15,17 @@ from ai.schemas import ChatMessage
 
 WEB_TOOLS = frozenset({"web_search", "read_web_page"})
 # Tools whose results say nothing about the user. Any other one (plugins too) counts as private.
-_HARMLESS = WEB_TOOLS | {"open_application", "get_system_info", "set_reminder", "cancel_reminder", "save_note"}
+_HARMLESS = WEB_TOOLS | {
+    "open_application",
+    "get_system_info",
+    "set_reminder",
+    "cancel_reminder",
+    "save_note",
+    "notebook_add",
+    "notebook_done",
+    "print_job_add",
+    "print_job_move",
+}
 
 
 def _words(text: str) -> set[str]:

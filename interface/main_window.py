@@ -9,8 +9,8 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QProcess, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QProcess, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget
 
 from ai.schemas import HealthStatus
@@ -25,6 +25,7 @@ from interface.components.mascot import mascot_icon, mascot_pixmap
 from interface.components.pane import Desk
 from interface.components.sidebar import Sidebar
 from interface.components.speech_bubble import SpeechBubble
+from interface.components.ticket_flight import TicketFlight
 from interface.components.toast import Toast
 from interface.components.topbar import MenuBuilder, TopBar
 from interface.first_run import FirstRunDialog, missing_requirements
@@ -32,14 +33,16 @@ from interface.frameless import NativeFrame
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
 from interface.keyboard import RegionCycler, install_focus_policy
-from interface.motion import fade_in, set_reduce_motion
+from interface.motion import fade_in, reduced_motion, set_reduce_motion
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
 from interface.pages.memory_page import MemoryPage
+from interface.pages.notebook_page import NotebookPage
+from interface.pages.print_page import PrintPage
 from interface.pages.settings_page import SettingsPage
 from interface.quick_window import QuickAskWindow
-from interface.styles.theme import build_stylesheet
+from interface.styles.theme import build_stylesheet, px
 from interface.styles.tokens import MOTION_MS
 from interface.tray import TrayController
 from interface.undo import pending_deletes
@@ -57,14 +60,18 @@ class MainWindow(QMainWindow):
     # Activity can be recorded from worker threads (indexing, chat): this signal brings it
     # to the GUI thread before any widget is touched.
     _activity_arrived = Signal(object)
+    _notebook_changed = Signal()
+    _workshop_changed = Signal()
     _update_found = Signal(object)  # core.updates.Release
     _backup_ended = Signal(str, str)  # file, error
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
-    PAGE_MEMORY = 2
-    PAGE_KNOWLEDGE = 3
-    PAGE_SETTINGS = 4
+    PAGE_NOTEBOOK = 2
+    PAGE_PRINT = 3
+    PAGE_MEMORY = 4
+    PAGE_KNOWLEDGE = 5
+    PAGE_SETTINGS = 6
 
     def __init__(
         self,
@@ -133,12 +140,22 @@ class MainWindow(QMainWindow):
         self._alert_notices = AlertNotices(orchestrator.settings.alerts_notified)
         self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
+        self._notebook_page = NotebookPage(self._orchestrator, parent=self._stack)
+        self._print_page = PrintPage(self._orchestrator, parent=self._stack)
         self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
         self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
         self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
         self._tools_page = self._settings_page._tools_page
 
-        for page in (self._home_page, self._chat_page, self._memory_page, self._knowledge_page, self._settings_page):
+        for page in (
+            self._home_page,
+            self._chat_page,
+            self._notebook_page,
+            self._print_page,
+            self._memory_page,
+            self._knowledge_page,
+            self._settings_page,
+        ):
             self._stack.addWidget(page)
         desk_layout.addWidget(self._stack)
         self._build_menus()
@@ -159,6 +176,25 @@ class MainWindow(QMainWindow):
         self._settings_page.theme_changed.connect(self.apply_theme)
         self._knowledge_page.indexing_finished.connect(self._on_indexing_finished)
         self._knowledge_page.ask_document.connect(self._ask_about_document)
+        self._notebook_page.ask_requested.connect(self._ask_about_note)
+        self._notebook_page.question_asked.connect(self._on_quick_command)
+        self._notebook_page.production.shop_told.connect(self._print_page.keep_shop)
+        talk = self._notebook_page.production.talk
+        self._room_waiting = False  # the answer being written belongs in Bardo's balloon
+        talk.asked.connect(self._on_room_ask)
+        talk.ended.connect(self._on_room_talk_ended)
+        talk.chat_wanted.connect(self._open_chat_from_room)
+        # The notebook changes from the conversation too (another thread).
+        self._notebook_changed.connect(self._on_notebook_changed)
+        self._notebook_listener = self._notebook_changed.emit
+        self._orchestrator.notebook.listeners.append(self._notebook_listener)
+        self._workshop_changed.connect(self._on_workshop_changed)
+        self._workshop_listener = self._workshop_changed.emit
+        self._orchestrator.workshop.listeners.append(self._workshop_listener)
+        for teller in (self._notebook_page.told, self._print_page.told):
+            teller.connect(self._tell)
+        self._flight: TicketFlight | None = None
+        self._print_page.sent.connect(self._take_to_board)
         self._update_found.connect(self._on_update_found)
         QTimer.singleShot(4000, self._maybe_check_updates)
 
@@ -258,6 +294,7 @@ class MainWindow(QMainWindow):
         file = make.menu("menu.file")
         make.add(file, "chat.new_conversation", self.start_new_chat, "Ctrl+N")
         make.add(file, "palette.quick", self.toggle_quick_window, "Ctrl+Alt+B")
+        make.add(file, "menu.new_note", self.write_note, "Ctrl+T")
         file.addSeparator()
         make.add(file, "chat.menu.export_md", lambda: history.export(active(), "md"))
         make.add(file, "chat.menu.export_pdf", lambda: history.export(active(), "pdf"))
@@ -376,6 +413,10 @@ class MainWindow(QMainWindow):
         if kind == "open_chat" and value:
             self._chat_page.open_conversation(value)
             self._switch_page(self.PAGE_CHAT)
+        elif kind == "production":
+            self.show_production()
+        elif kind == "notebook":
+            self._switch_page(self.PAGE_NOTEBOOK)
         elif kind == "profile":  # memories to confirm
             self._switch_page(self.PAGE_MEMORY)
 
@@ -401,16 +442,33 @@ class MainWindow(QMainWindow):
         return bytes(buffer.data().data())
 
     def _check_reminders(self) -> None:
+        orch, t = self._orchestrator, self._orchestrator.i18n.t
         try:
-            due = self._orchestrator.reminders.due()
+            ringing = orch.notebook.ringing()
+            printed = orch.workshop.just_finished()
         except Exception as exc:
             logger.warning("Could not read reminders: %s", exc)
             return
-        t = self._orchestrator.i18n.t
-        for reminder in due:
-            self._orchestrator.reminders.mark_done(reminder.id)
-            self.notify(t("notify.reminder_title"), reminder.message)
-            self._orchestrator.activity_log.record("home.activity.reminder", BardoState.SUCCESS, text=reminder.message)
+        for job in printed:
+            text = t("workshop.status_ready", title=job.title)
+            self.notify(t("nav.print"), text)
+            self._toast.show_message(
+                text, t("workshop.see_board"), self.show_production, seconds=20.0, close_label=t("undo.close")
+            )
+            orch.activity_log.record("home.activity.printed", BardoState.SUCCESS, title=job.title)
+            self._sidebar.wave()
+        for sticky in ringing:
+            orch.notebook.rang(sticky.id)  # it stays in the notebook until ticked
+            text = " ".join(sticky.text.split())[:200]
+            self.notify(t("notify.reminder_title"), text)
+            self._toast.show_message(
+                f"{t('notify.reminder_title')}: {text}",
+                t("notebook.open"),
+                lambda: self._switch_page(self.PAGE_NOTEBOOK),
+                seconds=20.0,
+                close_label=t("undo.close"),
+            )
+            orch.activity_log.record("home.activity.reminder", BardoState.SUCCESS, text=text)
             self._sidebar.wave()
 
     # ----- keyboard shortcuts ---------------------------------------------------------
@@ -420,9 +478,10 @@ class MainWindow(QMainWindow):
         ("Ctrl+L", "focus_input"),
         ("Ctrl+K", "palette"),
         ("Ctrl+B", "history"),
+        ("Ctrl+T", "note"),
         ("Ctrl+R", "regenerate"),
         ("Esc", "stop"),
-        ("Ctrl+1 … Ctrl+5", "pages"),
+        ("Ctrl+1 … Ctrl+7", "pages"),
         ("Ctrl+,", "settings"),
         ("Ctrl+Alt+B", "quick"),
         ("F6", "regions"),
@@ -464,6 +523,7 @@ class MainWindow(QMainWindow):
             ("Ctrl+R", on_chat(chat.regenerate_last)),
             ("Ctrl+,", lambda: self._switch_page(self.PAGE_SETTINGS)),
             ("Ctrl+B", self.toggle_history),
+            ("Ctrl+T", self.write_note),
             ("F1", self.show_shortcuts),
             ("F6", partial(self._step_region, True)),
             ("Shift+F6", partial(self._step_region, False)),
@@ -495,6 +555,18 @@ class MainWindow(QMainWindow):
             Command(t("chat.new_conversation"), action, self.start_new_chat, "plus", ["nova", "new", "chat"]),
             Command(t("nav.home"), page, lambda: self._switch_page(self.PAGE_HOME), "home"),
             Command(t("nav.chat"), page, lambda: self._switch_page(self.PAGE_CHAT), "chat"),
+            Command(
+                t("nav.notebook"), page, lambda: self._switch_page(self.PAGE_NOTEBOOK), "edit", ["tarefas", "tasks"]
+            ),
+            Command(
+                t("nav.print"),
+                page,
+                lambda: self._switch_page(self.PAGE_PRINT),
+                "bolt",
+                ["orçamento", "resina", "quote", "resin", "preço", "halot"],
+            ),
+            Command(t("workshop.see_board"), page, self.show_production, "edit", ["kanban", "produção", "pedidos"]),
+            Command(t("menu.new_note"), action, self.write_note, "plus", ["lembrete", "reminder", "tarefa", "task"]),
             Command(
                 t("nav.memory"),
                 page,
@@ -592,10 +664,29 @@ class MainWindow(QMainWindow):
             self._hotkey = None
 
     def _on_quick_ask(self, text: str) -> None:
-        if self._chat_page.send_prompt(text):
-            self._quick_waiting = True
-        else:
+        if self._chat_page.is_generating:  # the answer to the one before still comes here
             self._quick.show_answer(self._orchestrator.i18n.t("quick.busy"))
+            return
+        self._quick_waiting = True  # before sending: some answers come at once
+        if not self._chat_page.send_prompt(text):
+            self._quick_waiting = False
+
+    def _on_room_ask(self, text: str) -> None:
+        """Asked to Bardo in his workshop: the answer goes to his balloon."""
+        if self._chat_page.is_generating:
+            self._notebook_page.production.talk.failed(self._orchestrator.i18n.t("quick.busy"))
+            return
+        self._room_waiting = True
+        if not self._chat_page.aside.ask(text):
+            self._room_waiting = False
+
+    def _on_room_talk_ended(self) -> None:
+        self._room_waiting = False
+        self._chat_page.aside.leave()
+
+    def _open_chat_from_room(self) -> None:
+        self._chat_page.aside.stay()
+        self._switch_page(self.PAGE_CHAT)
 
     def _open_chat_from_quick(self) -> None:
         self._quick.hide()
@@ -605,6 +696,8 @@ class MainWindow(QMainWindow):
     def _on_reply_progress(self, text: str) -> None:
         if self._quick_waiting and self._quick.isVisible():
             self._quick.show_answer(text)
+        elif self._room_waiting:
+            self._notebook_page.production.talk.answering(text)
 
     def _on_attention_requested(self, title: str, body: str) -> None:
         """Bardo waits for a yes/no in the chat: make sure the question is found."""
@@ -612,6 +705,8 @@ class MainWindow(QMainWindow):
         if self._quick_waiting:  # asked from the quick box: the answer is given in the chat
             self._switch_page(self.PAGE_CHAT)
             self.bring_to_front()
+        elif self._room_waiting:
+            self._open_chat_from_room()
         elif not self.isActiveWindow():
             self._switch_page(self.PAGE_CHAT)  # there when they come back
             QApplication.alert(self)
@@ -622,8 +717,10 @@ class MainWindow(QMainWindow):
             )
 
     def _on_reply_completed(self, text: str) -> None:
-        from_quick = self._quick_waiting
-        self._quick_waiting = False
+        from_quick, from_room = self._quick_waiting, self._room_waiting
+        self._quick_waiting = self._room_waiting = False
+        if from_room:
+            self._notebook_page.production.talk.answered(text)
         if from_quick and self._quick.isVisible():
             self._quick.show_answer(text)
             return
@@ -639,10 +736,14 @@ class MainWindow(QMainWindow):
     def _on_reply_failed(self, message: str) -> None:
         if self._quick_waiting and self._quick.isVisible():
             self._quick.show_answer(f"⚠ {message}")
-        self._quick_waiting = False
+        elif self._room_waiting:
+            self._notebook_page.production.talk.failed(f"⚠ {message}")
+        self._quick_waiting = self._room_waiting = False
 
     def _switch_page(self, index: int) -> None:
         changed = index != self._stack.currentIndex()
+        if changed:
+            self._notebook_page.production.talk.close()  # the chat is back as it was before it shows
         self._stack.setCurrentIndex(index)
         self._sidebar.set_active_index(index)
         if changed and (page := self._stack.currentWidget()) is not None:
@@ -703,6 +804,60 @@ class MainWindow(QMainWindow):
     def _on_language_changed(self, _language_code: str) -> None:
         self._retranslate_window()
 
+    def _on_notebook_changed(self) -> None:
+        self._notebook_page.refresh()
+        self._home_page.refresh_today()
+
+    def _on_workshop_changed(self) -> None:
+        self._notebook_page.refresh()
+        if self._print_page.isVisible():
+            self._print_page.refresh()
+        self._home_page.refresh_today()
+
+    def _tell(self, text: str) -> None:
+        self._toast.show_message(text, close_label=self._orchestrator.i18n.t("undo.close"))
+
+    def _take_to_board(self, job_id: int, slip: QPixmap, on_screen: QRect) -> None:
+        """The bill is torn off, the page changes behind it, and it is hung under "to do"."""
+        production = self._notebook_page.production
+        if self._flight is not None:
+            self._flight.finish()
+
+        def landed() -> None:
+            self._flight = None
+            production.arrived(job_id)
+            self._notebook_page.refresh()  # the number on the tab counts it now
+            job = self._orchestrator.workshop.job(job_id)
+            if job is not None:
+                self._tell(self._orchestrator.i18n.t("workshop.on_board", title=job.title))
+
+        def target() -> tuple[QRect, QPixmap] | None:
+            found = production.make_room(job_id)
+            if found is None:
+                return None
+            place, card = found
+            return QRect(self.mapFromGlobal(place.topLeft()), place.size()), card
+
+        if reduced_motion() or not self.isVisible():
+            self.show_production()
+            landed()
+            return
+        production.expect(job_id)
+        start = QRect(self.mapFromGlobal(on_screen.topLeft()), on_screen.size())
+        self._flight = TicketFlight(self, slip, start, self.show_production, target, landed)
+
+    def show_production(self) -> None:
+        self._switch_page(self.PAGE_NOTEBOOK)
+        self._notebook_page.show_production()
+
+    def _ask_about_note(self, text: str) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.draft(self._orchestrator.i18n.t("notebook.ask_prompt", text=text))
+
+    def write_note(self) -> None:
+        self._switch_page(self.PAGE_NOTEBOOK)
+        self._notebook_page.focus_input()
+
     def _on_activity_recorded(self, entry: ActivityEntry) -> None:
         self._home_page.refresh_activity()
         if entry.message_key == "home.activity.memory_saved":
@@ -710,7 +865,8 @@ class MainWindow(QMainWindow):
 
     def _apply_sidebar_mode(self, animate: bool = False) -> None:
         mode = self._orchestrator.settings.sidebar_mode
-        compact = {"collapsed": True, "expanded": False}.get(mode, band(self.width()) == "compact")
+        little = band(self.width()) == "compact" or self.height() < px(700)  # seven pictures with names need height
+        compact = {"collapsed": True, "expanded": False}.get(mode, little)
         self._sidebar.set_compact(compact, animate=animate)
         self._top_bar.set_narrow(band(self.width()) == "compact")
 
@@ -748,6 +904,8 @@ class MainWindow(QMainWindow):
         self._sidebar.retranslate()
         self._home_page.retranslate()
         self._chat_page.retranslate()
+        self._notebook_page.retranslate()
+        self._print_page.retranslate()
         self._memory_page.retranslate()
         self._knowledge_page.retranslate()
         self._settings_page.retranslate()
@@ -767,9 +925,15 @@ class MainWindow(QMainWindow):
             i18n.t("quick.open_chat"),
         )
 
+    def _end_flight(self) -> None:
+        flight: TicketFlight | None = getattr(self, "_flight", None)
+        if flight is not None:  # its places on the screen are no longer true
+            flight.finish()
+
     def resizeEvent(self, event) -> None:
         """In a narrow window the side menu shows pictures only."""
         super().resizeEvent(event)
+        self._end_flight()
         self._apply_sidebar_mode()
         if hasattr(self, "_toast"):
             self._toast.reposition()
@@ -965,6 +1129,12 @@ class MainWindow(QMainWindow):
             self._hotkey.unregister()
         self._quick.close()
         self._tray.hide()
+        self._end_flight()
+        self._notebook_page.save_all()
+        if self._notebook_listener in self._orchestrator.notebook.listeners:
+            self._orchestrator.notebook.listeners.remove(self._notebook_listener)
+        if self._workshop_listener in self._orchestrator.workshop.listeners:
+            self._orchestrator.workshop.listeners.remove(self._workshop_listener)
         # Indexing writes to the database: stop it before the database is closed.
         self._knowledge_page.shutdown_worker(5000)
         if self._manage_model:

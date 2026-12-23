@@ -262,6 +262,29 @@ def _rocket(p: Pen, t: float) -> None:
     p.box(6, 19, 2, flame - 1, "F")
 
 
+def _printer(p: Pen, t: float) -> None:
+    """A resin printer: the piece grows from the plate, one flash of light per layer."""
+    grown = min(9, int(t % 8.0 * 1.4))
+    cycle = t % 0.8
+    lifted = 0 if cycle < 0.4 else 2
+    plate = 16 - grown - lifted
+    p.box(9, 0, 4, 17, "a")
+    p.box(10, 1, 1, 15, "A")
+    p.box(5, plate - 2, 12, 2, "V")
+    widths = (8, 8, 6, 4, 4, 6, 8, 6, 4)
+    for row in range(grown):
+        p.box(11 - widths[row] / 2, plate + row, widths[row], 1, "T")
+        p.box(11 - widths[row] / 2, plate + row, 1, 1, "Q")
+    p.box(2, 14, 18, 1, "I")
+    p.box(1, 12, 1, 6, "a")
+    p.box(20, 12, 1, 6, "a")
+    p.box(1, 17, 20, 1, "w" if cycle < 0.4 else "a")
+    p.box(0, 18, 22, 9, "A")
+    p.box(0, 18, 22, 1, "V")
+    p.box(6, 20, 10, 5, "Z")
+    p.box(7, 23, 8 * grown / 9, 1, "T")
+
+
 @dataclass(frozen=True)
 class PropArt:
     width: int
@@ -285,6 +308,7 @@ ART: dict[str, PropArt] = {
     "boxes": PropArt(23, 23, _boxes),
     "papers": PropArt(22, 23, _papers, 10),
     "rocket": PropArt(14, 24, _rocket, 14),
+    "printer": PropArt(22, 27, _printer, 5),
 }
 
 

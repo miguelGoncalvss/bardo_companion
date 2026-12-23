@@ -102,6 +102,28 @@ def get_default_allowed_applications() -> dict[str, str]:
     return {}
 
 
+class WorkshopRules(BaseModel):
+    """The user's own prices for 3D printing (the defaults are only examples)."""
+
+    kwh_price: float = Field(default=0.95, ge=0.0, le=100.0)
+    waste_percent: float = Field(default=10.0, ge=0.0, le=200.0)  # left in the vat, cleaned away
+    failure_percent: float = Field(default=10.0, ge=0.0, le=200.0)
+    supplies_per_print: float = Field(default=3.0, ge=0.0, le=10000.0)  # alcohol, gloves, paper
+    hour_price: float = Field(default=20.0, ge=0.0, le=10000.0)  # washing, supports, sanding
+    paint_hour_price: float = Field(default=30.0, ge=0.0, le=10000.0)
+    margin_percent: float = Field(default=50.0, ge=0.0, le=1000.0)
+    fee_percent: float = Field(default=0.0, ge=0.0, le=90.0)  # marketplace, card
+    round_to: float = Field(default=1.0, ge=0.0, le=100.0)
+    # What the customer reads on the quote.
+    shop_name: str = Field(default="", max_length=200)
+    shop_contact: str = Field(default="", max_length=200)
+    shop_logo: str = Field(default="", max_length=1000)  # a picture's path ("" = the printed cube)
+    quote_payment: str = Field(default="", max_length=300)
+    quote_notes: str = Field(default="", max_length=600)
+    quote_days: int = Field(default=7, ge=0, le=365)  # how long the price holds (0 = not said)
+    reviewed: bool = Field(default=False)  # the user looked at these numbers
+
+
 class AppSettings(BaseModel):
     """Validated user and runtime settings for Bardo."""
 
@@ -119,6 +141,7 @@ class AppSettings(BaseModel):
     authorized_directories: list[str] = Field(default_factory=get_default_authorized_directories)
     allowed_applications: dict[str, str] = Field(default_factory=get_default_allowed_applications)
     disabled_tools: list[str] = Field(default_factory=list)
+    workshop: WorkshopRules = Field(default_factory=WorkshopRules)
     auto_scroll: bool = Field(default=True)
     # Tokens of context Ollama keeps per request (its own default is only 4096).
     context_window: int = Field(default=16384, ge=2048, le=131072)

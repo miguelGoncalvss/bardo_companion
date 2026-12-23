@@ -6,7 +6,6 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog
 
-from core.states import BardoState
 from interface.attachments import (
     IMAGE_EXTENSIONS,
     copy_attachment,
@@ -77,37 +76,13 @@ class ChatFiles(ChatPart):
 
     def clean_images_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Strip the metadata of the attached images and hand the clean copies back."""
-        self.page.history.commit_pending_clear()
-        self.page._refresh_topic(pending_text=text)
-        self.page._idle_reset_timer.stop()
-        self.page._hide_suggestion()
-        self.page._error_banner.setVisible(False)
-        self.page._memory_notice.setVisible(False)
-        self.page._composer.clear_silently()
-        self.page._composer.clear_attachments()
-        if not self.page._message_widgets:
-            self.page._clear_message_widgets()
-        self.page._maybe_day_separator(None)
-        self.page._insert_bubble(self.page._make_bubble("user", text, images=images, files=files or []))
-
-        result, answer = self._orchestrator.clean_attached_images(text, images, self.clean_reply, files=files)
-        self.page._stage.flash_scene("polish" if result.success else "error")
-        bubble = self.page._make_bubble("assistant", answer.content, message=answer)
-        self.page._insert_bubble(bubble)
-        bubble.set_sources(answer.sources, self._i18n.t("chat.sources"))
-        self._orchestrator.activity_log.record(
-            "home.activity.tool_executed",
-            BardoState.SUCCESS if result.success else BardoState.ERROR,
-            tool=self.page.tools.tool_label(result.tool_name),
-            status=self._i18n.t(f"tools.audit.status.{'success' if result.success else 'error'}"),
+        self.page.answer_here(
+            text,
+            lambda: self._orchestrator.clean_attached_images(text, images, self.clean_reply, files=files),
+            scene="polish",
+            images=images,
+            files=files,
         )
-        self.page._set_mood(None)
-        self._orchestrator.set_state(BardoState.SUCCESS if result.success else BardoState.IDLE)
-        self.page._idle_reset_timer.start()
-        self.page.history.refresh()
-        self.page._refresh_context_meter()
-        self.page._scroll_to_bottom()
-        self.page.tools_updated.emit()
 
     def mention_roots(self) -> list[Path]:
         settings = self._orchestrator.settings

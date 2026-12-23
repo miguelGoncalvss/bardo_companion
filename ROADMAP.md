@@ -238,6 +238,34 @@ São problemas pequenos (uma função ou classe); em tarefas de projeto inteiro 
 - ✅ **Barra de título própria** que continua encaixando nas bordas e maximizando como qualquer janela do Windows.
 - ⬜ Publicar a versão no GitHub (o aviso de versão nova só funciona depois disso) e escolher a licença.
 
+### ✅ Caderno — notas, tarefas e lembretes
+- ✅ **Post-its na mesa do Bardo:** escrever, editar no lugar, colorir, marcar como feito, arrastar para ordenar; apagar tem desfazer.
+- ✅ **Entende o horário escrito:** "dentista amanhã às 15h", "remédio todo dia às 8". Mostra o que entendeu antes de colar, e dá para dizer que não é lembrete.
+- ✅ **Lembretes que repetem** (todo dia, dias úteis, toda semana) e que ficam no caderno até você marcar.
+- ✅ **Hoje no Início:** o que vence hoje ou atrasou, com a caixinha para marcar ali mesmo.
+- ✅ **Pela conversa, na hora:** "anota na lista: leite, pão", "me lembra do dentista amanhã às 15h", "já comprei o leite" são gravados sem passar pelo modelo.
+- ✅ **Sem promessa falsa:** se o modelo disser "anotado!" sem ter gravado nada, o Bardo avisa na própria resposta.
+
+### ✅ Impressão 3D — orçamento, desgaste e produção
+- ✅ **Orçamento a partir do arquivo fatiado:** Creality (`.cxdlp`, `.cxdlpv4`), Chitubox, Elegoo, Anycubic e Prusa; `.stl` vira estimativa. Só os números são lidos.
+- ✅ **Custo de verdade:** resina, energia, desgaste da máquina, da tela e da película, falhas, acabamento, pintura e taxa de venda, com os seus preços.
+- ✅ **Contador de desgaste:** cada impressão soma horas e camadas e desconta a resina da garrafa; "Troquei a tela" zera.
+- ✅ **Kanban no Caderno:** a fazer, fazendo, cura e acabamento, pintura e finalização, entregar. Aviso quando a impressão deve ter terminado; entregas do dia no Início.
+- ✅ **Porta-comandas:** os pedidos ficam pendurados em trilhos como comandas de lanchonete; editar um pedido abre a comanda inteira.
+- ✅ **A oficina do Bardo atrás do quadro:** ele sacode a resina, vigia e conserta a impressora, pinta, lixa, embala e varre, em volta contínua. Fica mais onde há pedidos e corre para onde algo acabou de chegar.
+- ✅ **O Bardo leva a comanda:** ao mudar de etapa, ele corre até ela, pega o papel no ar, carrega e pendura no trilho seguinte; na entrega, ela vira miniatura na prateleira.
+- ✅ **Oficina viva:** gato que dorme, passeia e corre quando o Bardo toca; luzinhas, janela com nuvens ou estrelas, café fumegando, relógio e calendário de verdade. Cada pedido entregue vira uma miniatura na prateleira.
+- ✅ **Impressora animada** que mostra a impressão em andamento, na cor da resina.
+- ✅ **Pergunte qualquer coisa sobre a oficina:** lucro por período, prazos, clientes, resinas, desgaste, um pedido em particular e problemas de impressão. As contas são feitas antes e o modelo só recebe as linhas que respondem (56 perguntas de prova com o `qwen3.5:2b`, ~1 s cada).
+- ✅ **Pergunte dentro da oficina:** clique no Bardo e ele para, escuta, pensa e responde num balão ao lado dele. A conversa do chat e o rascunho ficam como estavam.
+- ✅ **Pelo chat:** "quanto cobrar por 45 ml e 6h30?", "terminei de imprimir o dragão".
+- ✅ **Conferido com um arquivo real da Halot R6** (`.cxdlpv4`): resina, camadas e altura; o tempo, que o HALOT BOX deixa em zero, é calculado pelas camadas.
+- ✅ **Tela com cara de oficina:** orçamento em comanda que é destacada do bloco, atravessa a troca de tela e é pendurada no trilho, impressora na bancada com o Bardo (e o desgaste à vista), resinas como garrafas com o nível que resta.
+- ✅ **Foto da peça:** a prévia do arquivo vira pixel art na cor da resina, com os suportes clarinhos atrás; aparece no orçamento, nas comandas e saindo da impressora.
+- ✅ **Formulário em três passos** (a peça, o trabalho, o preço); o resto fica em "Mais opções".
+- ✅ **Orçamento para o cliente:** papel timbrado com nome, contato e logo da oficina, número, validade, entrega, pagamento e observações; a peça na cor da resina ou uma foto sua. Copiar, salvar ou só o texto, sem nenhum custo à vista.
+- ⬜ Próximo: Modo Estudo com os seus PDFs.
+
 ---
 
 ## Limitações conhecidas

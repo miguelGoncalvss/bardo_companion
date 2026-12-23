@@ -229,6 +229,44 @@ def build_stylesheet() -> str:
     QFrame#PaneFooter {{ background-color: {p["bg_app"]}; border-top: {line}; }}
     QFrame#PaneHeader {{ background-color: {p["surface_raised"]}; border-bottom: {line}; }}
     QFrame#SuggestionBar {{ background-color: {p["note"]}; border: {line}; }}
+    QLabel#LateTime {{ font-size: {fs["caption"]}px; font-weight: 700; }}
+    QFrame#StickyNote QLabel#LateTime {{ color: {p["danger_text"]}; }}
+    QLabel#JobTitle {{ font-size: {fs["body"]}px; font-weight: 600; color: {p["check_ink"]}; }}
+    QLabel#JobText, QLabel#JobWho {{ font-size: {fs["caption"]}px; color: {p["check_ink"]}; }}
+    QLabel#JobWho[late="true"] {{ font-weight: 700; color: {p["check_red"]}; }}
+    QLabel#JobNumber {{ {chrome} font-size: {fs["title"]}px; color: {p["note_text"]}; }}
+    QLabel#JobPrice {{ {chrome} font-size: {fs["chrome"]}px; color: {p["check_red"]}; }}
+    QScrollArea#OverRoom, QScrollArea#OverRoom > QWidget, QScrollArea#OverRoom > QWidget > QWidget {{
+        background: transparent;
+    }}
+    QPushButton#JobNext {{
+        {chrome}
+        font-size: {fs["title"]}px;
+        color: {p["check_line"]};
+        background: transparent;
+        border: none;
+        padding: 0px 4px;
+        text-align: left;
+    }}
+    QPushButton#JobNext:hover {{ background-color: {p["overlay_strong"]}; }}
+    QPlainTextEdit#StickyText, QPlainTextEdit#StickyText:focus {{
+        background-color: transparent;
+        color: {p["note_text"]};
+        border: none;
+        padding: 0px;
+    }}
+    QPushButton#StickyWhen {{
+        font-family: {FONT_FAMILY};
+        font-size: {fs["caption"]}px;
+        background-color: transparent;
+        color: {p["note_text"]};
+        border: 1px solid transparent;
+        padding: 1px 4px;
+        text-align: left;
+    }}
+    QPushButton#StickyWhen[late="true"] {{ font-weight: 700; color: {p["danger_text"]}; }}
+    QPushButton#StickyWhen:hover {{ background-color: {p["overlay_strong"]}; }}
+    QFrame#StickyNote QCheckBox {{ color: {p["note_text"]}; }}
     QFrame#StickyNote QLabel, QFrame#SuggestionBar QLabel {{ color: {p["note_text"]}; }}
     QFrame#DropArea {{ border: 2px dashed {p["text_muted"]}; background-color: transparent; }}
     QFrame#IndexCard {{ background-color: {p["surface"]}; border: {line}; }}
@@ -410,7 +448,7 @@ def build_stylesheet() -> str:
     QPushButton#ThumbRemove:hover {{ background-color: {p["danger"]}; }}
 
     /* ---------- Fields ---------- */
-    QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox {{
+    QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit {{
         background-color: {p["input"]};
         color: {p["text_primary"]};
         border: {line};
@@ -420,7 +458,8 @@ def build_stylesheet() -> str:
         selection-background-color: {p["accent_fill"]};
         selection-color: {p["on_accent"]};
     }}
-    QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+    QDateTimeEdit:focus {{
         border: 2px solid {p["accent"]};
         padding: 5px 7px;
     }}
@@ -456,6 +495,12 @@ def build_stylesheet() -> str:
         selection-color: {p["on_accent"]};
     }}
     QSpinBox, QDoubleSpinBox {{ padding-right: 24px; }}
+    QDateTimeEdit::drop-down, QDateEdit::drop-down {{ subcontrol-position: center right; width: 24px; border: none; }}
+    QDateTimeEdit::down-arrow, QDateEdit::down-arrow {{
+        image: url({a}/caret-down-{mark}.svg);
+        width: 11px;
+        height: 11px;
+    }}
     QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
         subcontrol-origin: border;
         width: 20px;
@@ -480,6 +525,46 @@ def build_stylesheet() -> str:
         width: 9px;
         height: 9px;
     }}
+    /* Written on the lines of a guest check. */
+    QLineEdit#CheckField, QDoubleSpinBox#CheckField, QDateEdit#CheckField, QDoubleSpinBox#CheckTotal {{
+        background: transparent;
+        border: none;
+        color: {p["check_ink"]};
+        padding: 0px 8px;
+        min-height: 0px;
+        font-weight: 600;
+    }}
+    QDoubleSpinBox#CheckTotal {{ {chrome} font-size: {fs["display"]}px; font-weight: 400; color: {p["check_red"]}; }}
+    QLineEdit#CheckField:hover, QDoubleSpinBox#CheckField:hover, QDateEdit#CheckField:hover,
+    QDoubleSpinBox#CheckTotal:hover {{ background-color: {p["overlay"]}; }}
+    QLineEdit#CheckField:focus, QDoubleSpinBox#CheckField:focus, QDateEdit#CheckField:focus,
+    QDoubleSpinBox#CheckTotal:focus {{
+        background-color: {p["check_paper"]};
+        border: 2px solid {p["check_line"]};
+        padding: 0px 6px;
+    }}
+    QDateEdit#CheckField, QDateEdit#CheckField:focus {{ padding: 0px 2px; }}
+    FieldGrid QLineEdit, FieldGrid QDoubleSpinBox {{ min-height: {px(24)}px; }}
+    FieldGrid QComboBox {{ min-height: {px(28)}px; }}
+    QFrame#StepCard {{ background-color: {p["surface"]}; border: {line}; }}
+    QLabel#StepNumber {{
+        {chrome}
+        font-size: {fs["title"]}px;
+        color: {p["on_accent"]};
+        background-color: {p["accent_fill"]};
+    }}
+    QLabel#CheckPrice {{ {chrome} font-size: {fs["figure"]}px; color: {p["check_red"]}; }}
+    QLabel#CheckDetails {{ font-size: {fs["body"]}px; color: {p["check_ink"]}; }}
+    QPushButton#CheckLink {{
+        font-size: {fs["caption"]}px;
+        color: {p["check_red"]};
+        background: transparent;
+        border: none;
+        padding: 0px;
+        text-align: left;
+        text-decoration: underline;
+    }}
+    QCheckBox#CheckBox {{ color: {p["check_ink"]}; }}
     QCheckBox, QRadioButton {{ spacing: 10px; font-size: {fs["body"]}px; }}
     QCheckBox::indicator, QRadioButton::indicator {{
         width: 14px;

@@ -28,9 +28,9 @@ class SaveNoteArgs(BaseModel):
 class SaveNoteTool(BaseTool):
     name = "save_note"
     description = (
-        "Saves a Markdown note (summary, decision, how-to from this chat) into the user's notes "
+        "Writes a long Markdown document (summary, decision, how-to from this chat) into the user's notes "
         "folder, which is part of the knowledge base, so it can be found later with "
-        "search_knowledge. The user must confirm before the file is written."
+        "search_knowledge. For short notes, lists and to-dos use notebook_add. The user must confirm first."
     )
     args_schema = SaveNoteArgs
     permission_level = PermissionLevel.SENSITIVE_ACTION

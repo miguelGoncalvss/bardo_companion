@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 from ai.model_manager import ModelManager
@@ -21,9 +22,13 @@ from config.settings import (
 from core.assistant import BardoAssistant, ContextUsage
 from core.context import Conversation, ConversationRepository
 from core.events import ActivityLog
+from core.notebook_commands import parse_command
 from core.permissions import PermissionManager
 from core.router import RouteDecision, choose_model
 from core.states import BardoState
+from core.workshop import parse_quote, parse_step
+from core.workshop_facts import Facts, Shop, about_workshop, briefing, wants_action
+from core.workshop_guide import advice
 from core.workspace import Workspace, folder_problem
 from knowledge.embedder import Embedder
 from knowledge.knowledge_base import IndexReport, KnowledgeBase
@@ -32,9 +37,11 @@ from memory.activity_store import SQLiteActivityStore
 from memory.conversation_store import SQLiteConversationRepository
 from memory.database import DatabaseManager
 from memory.long_term import LongTermMemory, MemoryCategory, MemoryItem, MemorySource
+from memory.notebook import Notebook
 from memory.organizer import Conflict, find_conflicts, find_duplicates, group_profile
 from memory.reminders import ReminderStore
 from memory.short_term import ShortTermMemory
+from memory.workshop import Workshop
 from monitoring.system_monitor import SystemMonitor
 from tools.plugins import PluginManager
 from tools.registry import ToolRegistry, ToolResult, create_default_tool_registry
@@ -95,7 +102,9 @@ class BardoOrchestrator:
             tools_enabled=self.settings.enable_tools,
         )
         self.knowledge = KnowledgeBase(self.db)
-        self.reminders = ReminderStore(self.db)
+        self.notebook = Notebook(self.db)
+        self.reminders = ReminderStore(self.db, self.notebook)
+        self.workshop = Workshop(self.db)
         self.tool_registry: ToolRegistry = create_default_tool_registry(
             permissions=self.permissions,
             system_monitor=self.system_monitor,
@@ -105,7 +114,11 @@ class BardoOrchestrator:
             on_note_saved=self._on_note_saved,
         )
         from tools.image_metadata import CleanImageMetadataTool
+        from tools.workshop import PrintJobAddTool, PrintJobMoveTool, PrintJobsTool, PrintQuoteTool
 
+        self.tool_registry.register(PrintQuoteTool(self.workshop, lambda: self.settings.workshop))
+        for workshop_tool in (PrintJobsTool, PrintJobAddTool, PrintJobMoveTool):
+            self.tool_registry.register(workshop_tool(self.workshop))
         self.tool_registry.register(
             CleanImageMetadataTool(
                 output_dir=lambda: Path(self.settings.clean_images_directory).expanduser(),
@@ -141,6 +154,7 @@ class BardoOrchestrator:
             enable_long_term_memory=self.settings.enable_long_term_memory,
             max_recalled_memories=self.settings.max_recalled_memories,
         )
+        self.assistant.workshop_brief = self._workshop_brief
 
         from tools.project_files import PROJECT_TOOLS
         from tools.project_tests import RunProjectTestsTool
@@ -441,6 +455,68 @@ class BardoOrchestrator:
         answer = ChatMessage(role="assistant", content=reply(result), sources=sources_from_tools([result]))
         self.context.append_message(answer)
         return result, answer
+
+    def shop_now(self) -> Shop:
+        """The workshop as it is at this moment."""
+        return Shop(
+            open=self.workshop.jobs(),
+            delivered=self.workshop.delivered(1000),
+            printer=self.workshop.printer(),
+            resins=self.workshop.resins(),
+            rules=self.settings.workshop,
+            now=datetime.now().astimezone(),
+            language=self.settings.language,
+        )
+
+    def _workshop_brief(self, text: str, before: str, said: tuple[str, ...]) -> tuple[str, frozenset[str]] | None:
+        shop = self.shop_now()
+        if not about_workshop(text, shop, bool(before)):
+            return None
+        tools = frozenset({"print_quote", "print_job_add", "print_job_move"}) if wants_action(text) else frozenset()
+        known = advice(text, shop.language)
+        return briefing(known or Facts(shop).about(text, before, said), shop.language), tools
+
+    def _clear_request(self, text: str) -> tuple[str, dict] | None:
+        """(tool, arguments) for words that leave no doubt."""
+        step = parse_step(text, self.workshop.jobs())
+        if step is not None:
+            return "print_job_move", {"id": step[0], "step": step[1]}
+        inputs = parse_quote(text)
+        if inputs is not None:
+            args = {"ml": inputs.ml, "hours": inputs.minutes / 60, "pieces": inputs.pieces}
+            return "print_quote", {**args, "paint_hours": inputs.paint_minutes / 60}
+        command = parse_command(text, self.notebook.open())
+        if command is None:
+            return None
+        if command.done_id:
+            return "notebook_done", {"id": command.done_id}
+        return "notebook_add", {"items": command.items, "kind": command.kind}
+
+    def write_in_notebook(
+        self, text: str, reply: Callable[[ToolResult], str]
+    ) -> Callable[[], tuple[ToolResult, ChatMessage]] | None:
+        """A clear request ("anota…", "me lembra…", "quanto cobrar por 45 ml e 6h?"), done without the model.
+
+        Returns what to run (it records the message, the tool call and the answer), or None
+        when the words are not such a request.
+        """
+        if self.workspace_for(self.context.active_conversation) is not None:
+            return None
+        found = self._clear_request(text)
+        if found is None or not self.permissions.is_tool_enabled(found[0]):
+            return None
+        tool, args = found
+
+        def run() -> tuple[ToolResult, ChatMessage]:
+            self.context.append_message(ChatMessage(role="user", content=text))
+            result = self.tool_registry.execute_tool(
+                tool, args, conversation_id=self.context.active_conversation.id
+            )
+            answer = ChatMessage(role="assistant", content=reply(result))
+            self.context.append_message(answer)
+            return result, answer
+
+        return run
 
     def last_attached_images(self) -> list[tuple[Path, str]]:
         """(original file, name) of the images attached to the latest user message.
