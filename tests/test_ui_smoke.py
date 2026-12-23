@@ -59,7 +59,7 @@ def test_main_window_launches_switches_pages_and_languages(tmp_path: Path) -> No
 
     # Exercise MemoryPage add & refresh flow
     orchestrator.save_memory_item("Test memory item", category="fact", importance=4, tags=["smoke"])
-    window._memory_page.refresh_memories()
+    window._memory_page.refresh()
     assert orchestrator.long_term.count_memories() == 1
 
     # Exercise all 5 navigation pages

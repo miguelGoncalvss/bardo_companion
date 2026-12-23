@@ -92,7 +92,7 @@ def test_sidebar_and_history_slide_and_settle(tmp_path: Path) -> None:
     window.show()
     _pump(0.3)
     sidebar, page = window._sidebar, window._chat_page
-    window._sidebar._collapse_btn.click()
+    window._toggle_sidebar()
     seen = _sample(lambda: sidebar.width(), until=lambda: sidebar.width() == sidebar.COMPACT_WIDTH)
     assert any(sidebar.COMPACT_WIDTH < w < sidebar.FULL_WIDTH for w in seen)  # it slid there
 

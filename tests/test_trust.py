@@ -334,6 +334,8 @@ def test_the_chat_says_exactly_what_is_being_opened_up(tmp_path: Path) -> None:
         card = page.tools.card
         assert card.what.text() == what and card.title.text() == t(title, name=preview.get("name", ""))
         assert card.note.text()
+        page._place_stage()
+        assert page.stage.isHidden()  # Bardo is in the card, not in two places
         card.allow_button.click()
         assert done.is_set() and decision == [True] and what in card.title.text()
     window._home_page.show_opening()

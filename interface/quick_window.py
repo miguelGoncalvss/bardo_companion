@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication, QKeyEvent
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import MascotWidget
+from interface.components.pane import Pane
 
 
 class QuickAskWindow(QWidget):
@@ -29,21 +30,35 @@ class QuickAskWindow(QWidget):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self._panel = QFrame(self)
-        self._panel.setObjectName("QuickPanel")
+        outer.setSpacing(0)
+        # Bardo stands on the edge of the little window.
+        stand = QHBoxLayout()
+        stand.addStretch(1)
+        self.mascot = MascotWidget(height=68, parent=self)
+        stand.addWidget(self.mascot)
+        stand.addSpacing(24)
+        outer.addLayout(stand)
+        outer.addSpacing(-4)
+        self._panel = Pane(closable=True, parent=self)
+        self._panel.strip.close_requested.connect(self.hide)
         outer.addWidget(self._panel)
-        layout = QVBoxLayout(self._panel)
-        layout.setContentsMargins(16, 16, 16, 16)
+        self.mascot.raise_()
+        layout = QVBoxLayout()
+        layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(12)
+        self._panel.body.addLayout(layout)
 
         row = QHBoxLayout()
         row.setSpacing(12)
-        self.mascot = MascotWidget(height=40, head_only=True, parent=self._panel)
-        row.addWidget(self.mascot)
         self.input = QLineEdit(self._panel)
-        self.input.setObjectName("QuickInput")
+        self.input.setObjectName("ComposerInput")
         self.input.returnPressed.connect(self._submit)
         row.addWidget(self.input, stretch=1)
+        self.ask_button = QPushButton(self._panel)
+        self.ask_button.setObjectName("PrimaryButton")
+        self.ask_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ask_button.clicked.connect(self._submit)
+        row.addWidget(self.ask_button)
         layout.addLayout(row)
 
         self.answer = QTextBrowser(self._panel)
@@ -58,7 +73,7 @@ class QuickAskWindow(QWidget):
         self.hint.setObjectName("MutedText")
         footer.addWidget(self.hint, stretch=1)
         self.open_button = QPushButton(self._panel)
-        self.open_button.setObjectName("GhostButton")
+        self.open_button.setObjectName("TextAction")
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.clicked.connect(self.open_chat_requested.emit)
         footer.addWidget(self.open_button)
@@ -87,7 +102,9 @@ class QuickAskWindow(QWidget):
         bar.setValue(bar.maximum())
         self.adjustSize()
 
-    def retranslate(self, placeholder: str, hint: str, open_label: str) -> None:
+    def retranslate(self, title: str, ask: str, placeholder: str, hint: str, open_label: str) -> None:
+        self._panel.set_title(title)
+        self.ask_button.setText(ask)
         self.input.setPlaceholderText(placeholder)
         self.hint.setText(hint)
         self.open_button.setText(open_label)

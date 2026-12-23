@@ -1,9 +1,11 @@
-"""Segmented tabs: a row of exclusive buttons that switch a stacked view."""
+"""Tabs of a card file: a row of exclusive buttons over what they show."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QButtonGroup, QFrame, QPushButton, QWidget
+
+from interface.components.flow_layout import FlowLayout
 
 
 class SegmentedTabs(QFrame):
@@ -14,9 +16,9 @@ class SegmentedTabs(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("Segmented")
-        self._row = QHBoxLayout(self)
-        self._row.setContentsMargins(4, 4, 4, 4)
-        self._row.setSpacing(4)
+        # A second line of tabs when they do not fit in one (narrow window, large text).
+        self._row = FlowLayout(self, spacing=4)
+        self._row.setContentsMargins(8, 0, 0, 0)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._group.idClicked.connect(self._on_clicked)
@@ -33,8 +35,10 @@ class SegmentedTabs(QFrame):
             self._buttons.append(button)
             if len(self._buttons) == 1:
                 button.setChecked(True)
-        for button, label in zip(self._buttons, labels, strict=False):
-            button.setText(label)
+        for number, button in enumerate(self._buttons):
+            button.setVisible(number < len(labels))
+            if number < len(labels):
+                button.setText(labels[number])
 
     def current(self) -> int:
         return max(0, self._group.checkedId())

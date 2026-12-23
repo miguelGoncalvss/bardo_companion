@@ -27,7 +27,7 @@ from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.mascot import mascot_pixmap
 from interface.components.thinking_block import ThinkingBlock
 from interface.motion import fade_to
-from interface.styles.theme import PALETTE, px
+from interface.styles.theme import PALETTE
 
 _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp")
 
@@ -73,13 +73,11 @@ class _AutoHeightTextBrowser(QTextBrowser):
         self.setFixedHeight(max(20, doc_height))
 
 
-def _action_button(icon: str, parent: QWidget, size: int = 26) -> QPushButton:
+def _action_button(parent: QWidget) -> QPushButton:
+    """A quiet action under a message, by name (the page sets the text)."""
     button = QPushButton(parent)
-    button.setObjectName("IconButton")
+    button.setObjectName("TextAction")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setIcon(make_icon(icon, PALETTE["text_muted"], 15))
-    button.setIconSize(icon_size(15))
-    button.setFixedSize(px(size), px(size))
     return button
 
 
@@ -179,7 +177,7 @@ class ChatMessageWidget(QWidget):
             self._action_bar = QWidget(self)
             bar = QHBoxLayout(self._action_bar)
             bar.setContentsMargins(0, 0, 0, 0)
-            self.edit_button = _action_button("edit", self._action_bar, size=24)
+            self.edit_button = _action_button(self._action_bar)
             bar.addWidget(self.edit_button)
             meta.addWidget(self._action_bar)
             meta.addWidget(time_label)
@@ -209,13 +207,13 @@ class ChatMessageWidget(QWidget):
             actions = QHBoxLayout(self._action_bar)
             actions.setContentsMargins(28, 0, 0, 0)
             actions.setSpacing(4)
-            self.copy_button = _action_button("copy", self._action_bar, size=28)
+            self.copy_button = _action_button(self._action_bar)
             self.copy_button.clicked.connect(self._copy_reply)
             actions.addWidget(self.copy_button)
-            self.regenerate_button = _action_button("refresh", self._action_bar, size=28)
+            self.regenerate_button = _action_button(self._action_bar)
             self.regenerate_button.setVisible(False)  # only on the latest reply
             actions.addWidget(self.regenerate_button)
-            self.speak_button = _action_button("volume", self._action_bar, size=28)
+            self.speak_button = _action_button(self._action_bar)
             self.speak_button.setVisible(False)
             actions.addWidget(self.speak_button)
             actions.addStretch(1)

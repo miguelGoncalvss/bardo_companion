@@ -20,14 +20,13 @@
 | **BardoCode** | Pick **one project folder for a conversation** and Bardo works inside it on his own: lists, reads and searches files, creates folders, writes and edits code (up to 40 steps per request). He never leaves that folder, and `.git` is off limits. Every reply shows **what changed**, line by line, with one-click undo. Running the project's tests (`pytest` / `npm test`) **asks you every time**, inside the chat. |
 | **History** | Search titles and message text, rename, pin to top, export to **Markdown** or **PDF**. |
 | **Quick ask** | **Ctrl+Alt+B** from any app opens a floating box that answers in place; tray icon and desktop notifications. |
-| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. Duplicates merge themselves and contradictions ("moro em SP" × "moro em Campinas") ask which one holds. |
-| **Profile** | "O que o Bardo sabe sobre você": your memories grouped into personal, work, health and preferences, with one-click forget. |
+| **Memory** | SQLite conversations with token-aware context and rolling summaries; long-term memories kept as cards you can edit, recalled by **meaning** (local `bge-m3` embeddings, strong in Portuguese) + keywords. Duplicates merge themselves and contradictions ("moro em SP" × "moro em Campinas") ask which one holds. |
 | **Daily briefing** | When you open Bardo: today's reminders, the chat you left yesterday, a system alert — the mascot says it in one sentence, once a day. |
 | **Knowledge** | Index folders of Markdown, text, code, **PDF** (scanned ones too, via OCR) and **Word**, up to 100 MB per file; Bardo searches them with the `search_knowledge` tool and cites the source file. Past conversations are searchable too. |
 | **Tools** | `get_system_info`, `list_processes`, `search_files`, `read_file`, `analyze_storage`, `open_application`, `search_knowledge`, `search_conversations`, `set_reminder` / `list_reminders` / `cancel_reminder`, `save_note`, `capture_screen`, `read_clipboard`, `web_search` (off by default). Anything that touches your screen, clipboard, files or apps asks first, **inside the conversation**: a folder or program Bardo does not have access to yet is one click away. After he reads something of yours, a web search with words you did not type is shown to you before it is sent. Every call is validated and audited. |
 | **System** | CPU/RAM/GPU/disk dashboard with history sparklines, VRAM and temperature, disk/RAM alerts (at most one notification a day), Ollama opened by itself when it is closed, "Analisar meu PC", persistent activity feed, how much of the model sits on the GPU, and a warning when other AI apps (AnythingLLM, LM Studio…) crowd the GPU. |
 | **Data** | One-click backup (.zip) and restore, in-app log viewer. |
-| **Appearance** | Dark or light theme and text size (90–125%), in Settings → Aparência. |
+| **Appearance** | A System 7 look (striped panes on a desk, pixel titles, control panels) with modern text for reading. Day, night or the same as Windows; text size 90–150%. |
 | **Models** | Optional routing: simple messages to the fast model, hard ones (Pensar, documents, long/code/analysis) to a strong model you pick. Code goes to a coding model, and the **"Programador"** button calls a slower one that reasons first. |
 | **Plugins** | Drop a `.py` defining `bardo_tools()` into `%APPDATA%\Bardo\plugins` and enable it on the Tools page (example: `plugins/examples/roll_dice.py`). |
 | **Keyboard** | Ctrl+N new chat · Ctrl+L message field · Ctrl+K search chats · Ctrl+R regenerate · Esc stop · Ctrl+1…7 pages · F6 regions · Ctrl+Alt+B quick ask · F1 list. Full keyboard navigation with visible focus. |
@@ -114,3 +113,7 @@ Bardo/
 ```
 
 **Design rules:** `ai/`, `core/`, `memory/`, `knowledge/`, `monitoring/`, `voice/` and `config/` never import the UI; Qt threading lives in `interface/workers.py`. Heavy optional features (GPU, documents, voice, embeddings) degrade gracefully when their package or model is missing.
+
+## Credits
+
+Titles and buttons use the font [Jersey 20](https://github.com/scfried/soft-type-jersey), under the SIL Open Font License (`interface/styles/assets/Jersey20-OFL.txt`).

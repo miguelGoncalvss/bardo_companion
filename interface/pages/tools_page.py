@@ -97,7 +97,7 @@ class ToolsPage(QWidget):
     """What Bardo may do on this computer: tools by purpose, folders, apps and history."""
 
     def __init__(self, orchestrator: BardoOrchestrator, parent: QWidget | None = None, embedded: bool = False) -> None:
-        """``embedded``: the "Ferramentas" tab of Configurações (which shows the title)."""
+        """``embedded``: the Permissões panel of Ajustes."""
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n

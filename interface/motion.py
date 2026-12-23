@@ -1,6 +1,6 @@
 """Short, calm transitions (durations from the design tokens) that respect "Reduzir movimento".
 
-Motion is off when the user turns on Configurações › Aparência › Reduzir movimento, or
+Motion is off when the user turns on Ajustes › Aparência › Reduzir movimento, or
 when Windows' own animation setting is off (Acessibilidade › Efeitos visuais).
 """
 

@@ -36,7 +36,7 @@ def test_command_palette_runs_pages_actions_and_chats(window) -> None:
     window.show_command_palette()
     palette = window._palette
     palette.input.setText("sugest")
-    assert palette.results()[0].endswith("Sugestões")
+    assert palette.results()[0] == "Memória"
     palette.input.setText("decorators")  # the demo chat's title
     assert any("decorators" in title for title in palette.results())
     window._switch_page(window.PAGE_HOME)

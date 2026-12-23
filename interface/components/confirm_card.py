@@ -8,6 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from interface.components.mascot import MascotWidget
 from interface.motion import fade_in
 
 
@@ -28,8 +29,14 @@ class ConfirmCard(QFrame):
         super().__init__(parent)
         self.setObjectName("ConfirmCard")
         self._open = True
-        column = QVBoxLayout(self)
-        column.setContentsMargins(16, 12, 16, 12)
+        across = QHBoxLayout(self)
+        across.setContentsMargins(16, 12, 16, 12)
+        across.setSpacing(16)
+        self._bardo = MascotWidget(height=72, parent=self)
+        self._bardo.set_state("present")
+        across.addWidget(self._bardo, alignment=Qt.AlignmentFlag.AlignVCenter)
+        column = QVBoxLayout()
+        across.addLayout(column, stretch=1)
         column.setSpacing(8)
         self.title = self._text(title, "ConfirmTitle")
         self.what = self._text(what, "ConfirmWhat")
@@ -41,16 +48,16 @@ class ConfirmCard(QFrame):
         self._buttons = QWidget(self)
         row = QHBoxLayout(self._buttons)
         row.setContentsMargins(0, 4, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(12)
+        row.addStretch(1)
         self.allow_button = QPushButton(allow, self._buttons)
         self.allow_button.setObjectName("PrimaryButton")
         self.deny_button = QPushButton(deny, self._buttons)
         self.deny_button.setObjectName("SecondaryButton")
-        for button, answer in ((self.allow_button, True), (self.deny_button, False)):
+        for button, answer in ((self.deny_button, False), (self.allow_button, True)):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _checked=False, a=answer: self._answer(a))
             row.addWidget(button)
-        row.addStretch(1)
         column.addWidget(self._buttons)
 
     def _text(self, text: str, name: str) -> QLabel:
@@ -73,7 +80,7 @@ class ConfirmCard(QFrame):
     def settle(self, summary: str) -> None:
         """Close the question and leave one line saying how it ended."""
         self._open = False
-        for widget in (self.what, self.details, self.note, self._buttons):
+        for widget in (self._bardo, self.what, self.details, self.note, self._buttons):
             widget.hide()
         self.title.setText(summary)
         self.title.setObjectName("SectionHint")

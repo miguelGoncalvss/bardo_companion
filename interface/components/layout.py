@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-PAGE_MARGIN_X = 36
-PAGE_MARGIN_TOP = 32
-PAGE_MARGIN_BOTTOM = 36
+# Desk left visible around the panes (a pane draws its own 3 px shadow).
+DESK_MARGIN = 16
+PAGE_MARGIN_TOP = 20
+PAGE_MARGIN_BOTTOM = 24
 SECTION_SPACING = 28
 
 
@@ -34,8 +35,8 @@ def band(window_width: int) -> str:
 
 
 def page_margin_x(window_width: int) -> int:
-    """Side margin of page content: 16 px when compact, 32 px otherwise."""
-    return 16 if band(window_width) == "compact" else 32
+    """Side margin of what is inside a pane: 12 px when compact, 24 px otherwise."""
+    return 12 if band(window_width) == "compact" else 24
 
 
 class _PageViewport(QWidget):
@@ -74,25 +75,32 @@ def _centred_column(viewport: _PageViewport, max_width: int) -> QVBoxLayout:
     return layout
 
 
-def page_top(max_width: int = CONTENT_MAX_WIDTH) -> tuple[QWidget, QVBoxLayout]:
-    """A fixed (non-scrolling) band for a page's title and tabs, aligned with its content."""
-    viewport = _PageViewport(top=PAGE_MARGIN_TOP, bottom=4)
-    return viewport, _centred_column(viewport, max_width)
+def on_desk(page: QWidget) -> QHBoxLayout:
+    """The row where ``page`` puts its panes, with the desk showing around them."""
+    row = QHBoxLayout(page)
+    row.setContentsMargins(DESK_MARGIN, DESK_MARGIN, DESK_MARGIN, DESK_MARGIN)
+    row.setSpacing(DESK_MARGIN)
+    return row
+
+
+def scroll_area(parent: QWidget | None = None) -> QScrollArea:
+    scroll = QScrollArea(parent)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    return scroll
 
 
 def scroll_page(page: QWidget, max_width: int = CONTENT_MAX_WIDTH, top: int = PAGE_MARGIN_TOP) -> QVBoxLayout:
-    """Turn ``page`` into a scrollable page with a width-capped, centred content column.
+    """Turn ``page`` (the inside of a pane) into a scrollable, width-capped, centred column.
 
     Returns the vertical layout content should be added to. ``top`` is the space above
-    the content (smaller when a fixed ``page_top`` band sits above it).
+    the content.
     """
     outer = QVBoxLayout(page)
     outer.setContentsMargins(0, 0, 0, 0)
 
-    scroll = QScrollArea(page)
-    scroll.setWidgetResizable(True)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll = scroll_area(page)
     outer.addWidget(scroll)
 
     viewport = _PageViewport(top=top)

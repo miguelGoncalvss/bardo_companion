@@ -103,16 +103,18 @@ def test_indexing_reports_each_file_to_the_queue(tmp_path: Path) -> None:
     assert ("unchanged", "a.md") in events
 
 
-def test_metric_cards_show_skeletons_while_loading() -> None:
-    from interface.components.metric_card import MetricCard
+def test_a_meter_waits_for_its_value() -> None:
+    from interface.components.meter_row import MeterRow
 
     _get_qapp()
-    metric = MetricCard(show_progress=False)
-    metric.show()
-    metric.set_loading(True)
-    assert metric.loading and metric._value_label.isHidden()
-    metric.set_value("Conectado")
-    assert not metric.loading and not metric._value_label.isHidden()
+    meter = MeterRow()
+    meter.set_value("91%", 91)
+    assert meter._progress.property("level") == "critical"
+    meter.set_loading(True)
+    assert meter.loading and meter._value_label.text() == "…"
+    meter.set_value("40%", 40)
+    assert not meter.loading and meter._value_label.text() == "40%"
+    assert meter._progress.value() == 40 and meter._progress.property("level") == "normal"
 
 
 def test_reduce_motion_skips_transitions() -> None:

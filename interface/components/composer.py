@@ -61,11 +61,7 @@ class ChatInputEdit(QPlainTextEdit):
 
 
 class Composer(QFrame):
-    """Rounded input box with the reasoning toggle on the left and send/stop on the right.
-
-    ``extra_left`` lets the page add more controls (e.g. attach image, microphone) next
-    to the "Pensar" chip without the composer knowing about them.
-    """
+    """The message field, with what can go along with the message under it."""
 
     submit_requested = Signal()
     stop_requested = Signal()
@@ -76,8 +72,8 @@ class Composer(QFrame):
         self.setObjectName("Composer")
         self._attachments: list[str] = []
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 8, 8, 8)
-        outer.setSpacing(4)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(8)
 
         # Images waiting to be sent with the next message.
         self._strip_host = QWidget(self)
@@ -98,65 +94,72 @@ class Composer(QFrame):
         bar.setSpacing(8)
         outer.addLayout(bar)
 
-        self.think_button = QPushButton(self)
-        self.think_button.setObjectName("ToggleChip")
-        self.think_button.setCheckable(True)
-        self.think_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.think_button.setIconSize(icon_size(15))
-        self.think_button.setFixedHeight(px(28))
-        bar.addWidget(self.think_button, alignment=Qt.AlignmentFlag.AlignVCenter)
-
+        # Each button says what it does; without room for the names, only pictures are left.
+        self.think_button = self._tool("think", checkable=True)
         # "Programador": answer with the programming model, whatever the question.
-        self.code_button = QPushButton(self)
-        self.code_button.setObjectName("ToggleChip")
-        self.code_button.setCheckable(True)
-        self.code_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.code_button.setIconSize(icon_size(15))
-        self.code_button.setFixedHeight(px(28))
+        self.code_button = self._tool("code", checkable=True)
         self.code_button.setVisible(False)
-        bar.addWidget(self.code_button, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        # "Pasta": the project folder BardoCode works in during this conversation.
-        self.folder_button = QPushButton(self)
-        self.folder_button.setObjectName("IconButton")
-        self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.folder_button.setIcon(make_icon("folder", PALETTE["text_secondary"], 17))
-        self.folder_button.setIconSize(icon_size(17))
-        self.folder_button.setFixedSize(px(30), px(30))
-        bar.addWidget(self.folder_button, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        self.attach_button = QPushButton(self)
-        self.attach_button.setObjectName("IconButton")
-        self.attach_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.attach_button.setIcon(make_icon("image", PALETTE["text_secondary"], 17))
-        self.attach_button.setIconSize(icon_size(17))
-        self.attach_button.setFixedSize(px(30), px(30))
+        # The project folder BardoCode works in during this conversation.
+        self.folder_button = self._tool("folder")
+        self.attach_button = self._tool("image")
         self.attach_button.clicked.connect(self.attach_requested.emit)
-        bar.addWidget(self.attach_button, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        self.extra_left = QHBoxLayout()
-        self.extra_left.setSpacing(8)
-        bar.addLayout(self.extra_left)
+        self.mic_button = self._tool("mic")
+        self.mic_button.setVisible(False)
+        self._tools = (
+            self.think_button,
+            self.code_button,
+            self.folder_button,
+            self.attach_button,
+            self.mic_button,
+        )
+        for button in self._tools:
+            bar.addWidget(button)
         bar.addStretch(1)
 
         self.send_button = QPushButton(self)
         self.send_button.setObjectName("SendButton")
-        self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.send_button.setFixedSize(px(36), px(36))
-        self.send_button.setIcon(make_icon("send", "#FFFFFF", 18, 2.0))
-        self.send_button.setIconSize(icon_size(18))
         self.send_button.clicked.connect(self.submit_requested.emit)
-        bar.addWidget(self.send_button, alignment=Qt.AlignmentFlag.AlignBottom)
-
         self.stop_button = QPushButton(self)
         self.stop_button.setObjectName("StopButton")
-        self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_button.setFixedSize(px(36), px(36))
-        self.stop_button.setIcon(make_icon("stop", PALETTE["text_primary"], 18))
-        self.stop_button.setIconSize(icon_size(18))
         self.stop_button.setVisible(False)
         self.stop_button.clicked.connect(self.stop_requested.emit)
-        bar.addWidget(self.stop_button, alignment=Qt.AlignmentFlag.AlignBottom)
+        for button in (self.send_button, self.stop_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setMinimumHeight(px(36))
+            bar.addWidget(button)
+        self._labels: dict[QPushButton, str] = {}
+
+    def _tool(self, icon: str, checkable: bool = False) -> QPushButton:
+        button = QPushButton(self)
+        button.setObjectName("ToggleChip")
+        button.setCheckable(checkable)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setIcon(make_icon(icon, PALETTE["text_secondary"], 16))
+        button.setIconSize(icon_size(16))
+        button.setMinimumHeight(px(32))
+        return button
+
+    def set_label(self, button: QPushButton, label: str) -> None:
+        self._labels[button] = label
+        button.setAccessibleName(label)
+        self._fit_labels()
+
+    def _fit_labels(self) -> None:
+        """Names while they fit in the row; pictures alone when they do not."""
+        shown = [b for b in self._tools if not b.isHidden()]
+        needed = self.send_button.sizeHint().width() + 24
+        for button in shown:
+            text = self._labels.get(button, "")
+            needed += button.fontMetrics().horizontalAdvance(text) + px(62)
+        fits = needed <= max(self.width(), 1)
+        for button in self._tools:
+            text = f" {self._labels.get(button, '')}".rstrip() if fits else ""
+            if button.text() != text:
+                button.setText(text)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_labels()
 
     def set_generating(self, generating: bool) -> None:
         self.send_button.setVisible(not generating)

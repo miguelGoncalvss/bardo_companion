@@ -240,6 +240,36 @@ class LongTermMemory:
         with self._db.session() as session:
             return len(session.scalars(select(LongTermMemoryRecord.id)).all())
 
+    def update_memory(self, memory_id: str, content: str, importance: int, tags: list[str]) -> MemoryItem | None:
+        """Rewrite a memory the user corrected; None when it no longer exists."""
+        cleaned = " ".join(content.split())
+        if not cleaned:
+            raise ValueError("Memory content cannot be empty.")
+        normalized = _normalize_text(cleaned)
+        with self._db.session() as session:
+            record = session.get(LongTermMemoryRecord, memory_id)
+            if record is None:
+                return None
+            same = select(LongTermMemoryRecord).where(
+                LongTermMemoryRecord.normalized_content == normalized, LongTermMemoryRecord.id != memory_id
+            )
+            for twin in session.scalars(same).all():  # it now says what another one said
+                session.delete(twin)
+            session.flush()
+            if record.normalized_content != normalized:
+                record.content, record.normalized_content = cleaned, normalized
+                record.embedding_json, record.embedding_model = None, None
+            record.importance = max(1, min(5, int(importance)))
+            record.tags_json = json.dumps(sorted({t.strip().lower() for t in tags if t.strip()}), ensure_ascii=False)
+            record.updated_at = utc_now()
+            session.flush()
+            return self._to_domain(record)
+
+    @staticmethod
+    def plain(text: str) -> str:
+        """Lower case without accents, as memories are compared."""
+        return _normalize_text(text)
+
     def delete_memory(self, memory_id: str) -> bool:
         """Delete an individual long-term memory by ID."""
         with self._db.session() as session:

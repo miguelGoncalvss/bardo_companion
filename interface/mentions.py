@@ -1,6 +1,6 @@
 """``@arquivo.py`` in a message: read that file of your project along with the question.
 
-Files are looked up only in folders you allowed: the project folder (Configurações ›
+Files are looked up only in folders you allowed: the project folder (Ajustes ›
 Avançado), the folders authorized for tools and the knowledge-base folders.
 """
 

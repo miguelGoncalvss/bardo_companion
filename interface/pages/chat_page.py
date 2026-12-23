@@ -14,10 +14,9 @@ from pathlib import Path
 from typing import cast
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QFrame,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -45,9 +44,10 @@ from interface.components.composer import Composer
 from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
 from interface.components.icons import icon_size, make_icon, set_label_icon
-from interface.components.layout import band, divider
+from interface.components.layout import band, divider, on_desk
 from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
+from interface.components.pane import Pane
 from interface.components.project_bar import ProjectBar
 from interface.components.stage import STAGE_W, StageWidget
 from interface.dates import day_label
@@ -125,13 +125,11 @@ class ChatPage(QWidget):
         self._stats = ReplyStatsTracker(self._i18n, self)
         self._stats.tick.connect(self._update_live_stats)
 
-        root_layout = QHBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setSpacing(0)
+        root_layout = on_desk(self)
 
         self._history_panel = HistoryPanel(self)
         self._history_panel.new_requested.connect(self._create_new_conversation)
-        self._history_panel.delete_requested.connect(self.history.delete_active)
+        self._history_panel.strip.close_requested.connect(self.toggle_history)
         self._history_panel.conversation_selected.connect(self._on_conversation_selected)
         self._history_panel.search_changed.connect(self.history.search)
         self._history_panel.rename_requested.connect(self.history.rename)
@@ -147,12 +145,14 @@ class ChatPage(QWidget):
         self._scrim.clicked.connect(self._close_drawer)
         self._scrim.hide()
 
+        self._chat_pane = Pane(parent=self)
+        self._chat_pane.strip.title_clicked.connect(self._rename_active_conversation)
+        self._chat_pane.body.addWidget(self._build_header())
         chat_col = QVBoxLayout()
         self._chat_col = chat_col
-        chat_col.setContentsMargins(28, 20, 28, 20)
-        chat_col.setSpacing(12)
-        chat_col.addWidget(self._build_header())
-        chat_col.addWidget(divider(self))
+        chat_col.setContentsMargins(16, 4, 16, 8)
+        chat_col.setSpacing(8)
+        self._chat_pane.body.addLayout(chat_col, stretch=1)
         chat_col.addWidget(self._build_error_banner())
 
         self._scroll_area = QScrollArea(self)
@@ -277,7 +277,14 @@ class ChatPage(QWidget):
         self._project_bar.undo_requested.connect(self.project.undo_round)
         self._project_bar.leave_requested.connect(lambda: self.project.set_folder(""))
         chat_col.addLayout(self._centered(self._project_bar))
-        chat_col.addLayout(self._centered(self._composer))  # aligned with the message column
+        # The strip at the foot of the pane: the message and what goes with it.
+        foot = QFrame(self._chat_pane)
+        foot.setObjectName("PaneFooter")
+        foot_col = QVBoxLayout(foot)
+        foot_col.setContentsMargins(16, 12, 16, 8)
+        foot_col.setSpacing(8)
+        foot_col.addLayout(self._centered(self._composer))  # aligned with the message column
+        self._chat_pane.body.addWidget(foot)
         # Short aliases used across the page (and by tests).
         self._input_edit = self._composer.input
         self._think_btn = self._composer.think_button
@@ -288,9 +295,9 @@ class ChatPage(QWidget):
         self._composer_hint = QLabel(self)
         self._composer_hint.setObjectName("ComposerHint")
         self._composer_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        chat_col.addWidget(self._composer_hint)
+        foot_col.addWidget(self._composer_hint)
 
-        root_layout.addLayout(chat_col, stretch=1)
+        root_layout.addWidget(self._chat_pane, stretch=1)
 
         self.retranslate()
         self.history.refresh()
@@ -300,44 +307,33 @@ class ChatPage(QWidget):
     # ----- layout pieces ---------------------------------------------------------
 
     def _build_header(self) -> QWidget:
-        """History toggle, conversation title, model, context meter and the "⋯" menu.
-
-        When the column is narrow the context meter goes first, then the model; the
-        title is elided, never cut (``_fit_header``).
-        """
-        self._header_bar = QWidget(self)
+        """Under the title: the conversation list, the model, the room left and the "⋯" menu."""
+        self._header_bar = QFrame(self)
+        self._header_bar.setObjectName("PaneHeader")
         self._header_bar.installEventFilter(self)  # refit whenever its width changes
         bar = QHBoxLayout(self._header_bar)
-        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setContentsMargins(8, 4, 8, 4)
         bar.setSpacing(8)
         self._header_layout = bar
         self._history_toggle = QPushButton(self._header_bar)
         self._history_toggle.setObjectName("IconButton")
         self._history_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._history_toggle.setFixedSize(px(32), px(32))
+        self._history_toggle.setFixedSize(px(30), px(28))
         self._history_toggle.setIcon(make_icon("sidebar", PALETTE["text_secondary"], 17))
         self._history_toggle.setIconSize(icon_size(17))
         self._history_toggle.clicked.connect(self._toggle_history)
         bar.addWidget(self._history_toggle)
-
-        # The title is the conversation's own; a click renames it.
-        self._title_label = QPushButton(self._header_bar)
-        self._title_label.setObjectName("ChatTitleButton")
-        self._title_label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._title_label.clicked.connect(self._rename_active_conversation)
-        self._title_full = ""
-        bar.addWidget(self._title_label, stretch=1)
         self._model_badge = QLabel(self._header_bar)
-        self._model_badge.setObjectName("Badge")
+        self._model_badge.setObjectName("StatusDesc")
         bar.addWidget(self._model_badge)
+        bar.addStretch(1)
         self._context_meter = ContextMeter(self._i18n, self._header_bar)
         bar.addWidget(self._context_meter)
 
         self._more_btn = QPushButton(self._header_bar)
         self._more_btn.setObjectName("IconButton")
         self._more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._more_btn.setFixedSize(px(32), px(32))
+        self._more_btn.setFixedSize(px(30), px(28))
         self._more_btn.setIcon(make_icon("more", PALETTE["text_secondary"], 18))
         self._more_btn.setIconSize(icon_size(18))
         self._more_menu = QMenu(self._more_btn)
@@ -377,36 +373,21 @@ class ChatPage(QWidget):
     def _refresh_header_title(self) -> None:
         conv = self._orchestrator.context.active_conversation
         has_title = bool(conv.messages and conv.title)
-        self._title_full = conv.title if has_title else self._i18n.t("chat.title")
-        self._title_label.setToolTip(self._i18n.t("chat.rename_hint") if has_title else "")
-        self._fit_header()
-
-    # Width the title keeps before the model and the meter are dropped.
-    HEADER_MIN_TITLE = 120
+        strip = self._chat_pane.strip
+        strip.setText(conv.title if has_title else self._i18n.t("chat.title"))
+        strip.title_enabled = has_title
+        strip.setToolTip(self._i18n.t("chat.rename_hint") if has_title else "")
 
     def _fit_header(self) -> None:
-        """Drop the context meter, then the model, before anything is cut; elide the title."""
+        """In a narrow pane the context meter gives way first."""
         bar = self._header_bar
         if not bar.isVisible():  # not laid out yet: nothing to measure, so drop nothing
             self._context_meter.set_fits(True)
-            self._model_badge.setVisible(bool(self._model_badge.text()))
-            self._title_label.setText(self._title_full)
             return
-        spacing = self._header_layout.spacing()
-        fixed = self._history_toggle.width() + self._more_btn.width() + spacing * 4
-        badge_w = self._model_badge.sizeHint().width() if self._model_badge.text() else 0
-        meter_w = self._context_meter.sizeHint().width() if self._context_meter.has_usage else 0
-        metrics = self._title_label.fontMetrics()
-        title_need = min(metrics.horizontalAdvance(self._title_full) + 24, self.HEADER_MIN_TITLE)
-        room = bar.width() - fixed - title_need
-        show_meter = meter_w > 0 and room - badge_w - meter_w >= 0
-        show_badge = badge_w > 0 and room - badge_w - (meter_w if show_meter else 0) >= 0
-        self._context_meter.set_fits(show_meter)
-        self._model_badge.setVisible(show_badge)
-        title_room = bar.width() - fixed - (badge_w if show_badge else 0) - (meter_w if show_meter else 0) - 24
-        self._title_label.setText(
-            metrics.elidedText(self._title_full, Qt.TextElideMode.ElideRight, max(40, title_room))
-        )
+        fixed = self._history_toggle.width() + self._more_btn.width() + self._header_layout.spacing() * 5 + 16
+        meter = self._context_meter.sizeHint().width() if self._context_meter.has_usage else 0
+        room = bar.width() - fixed - self._model_badge.sizeHint().width()
+        self._context_meter.set_fits(meter > 0 and room >= meter)
 
     def _build_error_banner(self) -> QFrame:
         self._error_banner = QFrame(self)
@@ -461,7 +442,8 @@ class ChatPage(QWidget):
         stage = getattr(self, "_stage", None)
         if stage is None:
             return
-        if not (self._orchestrator.settings.mascot_stage and self._message_widgets):
+        asking = self.tools.card is not None  # he is in the question's card, not in two places
+        if asking or not (self._orchestrator.settings.mascot_stage and self._message_widgets):
             stage.hide()
             self._reserve_for_stage(0)
             return
@@ -536,19 +518,20 @@ class ChatPage(QWidget):
         animate_width(panel, panel.WIDTH, duration=0)  # end any slide of the docked panel
         if drawer:
             self._root_layout.removeWidget(panel)
-            shadow = QGraphicsDropShadowEffect(panel)
-            shadow.setBlurRadius(32)
-            shadow.setOffset(4, 0)
-            shadow.setColor(QColor(0, 0, 0, 110))
-            panel.setGraphicsEffect(shadow)
         else:
-            panel.setGraphicsEffect(None)  # type: ignore[arg-type]
             self._root_layout.insertWidget(0, panel)
             self._scrim.hide()
 
     def _close_drawer(self) -> None:
         self._history_forced = False
         self._apply_history_visibility(animate=True)
+
+    @property
+    def history_visible(self) -> bool:
+        return self._history_shown
+
+    def toggle_history(self) -> None:
+        self._toggle_history()
 
     def _toggle_history(self) -> None:
         self._history_forced = not self._history_shown
@@ -562,7 +545,7 @@ class ChatPage(QWidget):
         if self._drawer:
             if visible:
                 self._scrim.setGeometry(self.rect())
-                panel.setGeometry(0, 0, panel.WIDTH, self.height())
+                panel.setGeometry(4, 4, panel.WIDTH, self.height() - 8)
                 self._scrim.show()
                 self._scrim.raise_()
                 panel.show()
@@ -638,7 +621,7 @@ class ChatPage(QWidget):
             color = PALETTE["text_secondary"]
             tooltip = self._i18n.t("chat.think.tooltip_off")
         btn.setIcon(make_icon("think", color, 15))
-        btn.setText(self._i18n.t("chat.think.label"))
+        self._composer.set_label(btn, self._i18n.t("chat.think.label"))
         btn.setToolTip(tooltip)
 
     def _refresh_code_button(self) -> None:
@@ -651,7 +634,7 @@ class ChatPage(QWidget):
             return
         color = PALETTE["accent_text"] if btn.isChecked() else PALETTE["text_secondary"]
         btn.setIcon(make_icon("code", color, 15))
-        btn.setText(self._i18n.t("chat.coding.label"))
+        self._composer.set_label(btn, self._i18n.t("chat.coding.label"))
         btn.setToolTip(
             self._i18n.t("chat.coding.tooltip_on" if btn.isChecked() else "chat.coding.tooltip_off", model=coder)
         )
@@ -1180,7 +1163,6 @@ class ChatPage(QWidget):
         self._composer.set_generating(generating)
         self._refresh_message_actions(generating)
         self._history_panel.set_busy(generating)
-        self._title_label.setEnabled(not generating)
         if not generating:  # finished or stopped with the question still open
             self.tools.settle_confirmation("cancelled")
         self.project.refresh_bar()
@@ -1268,15 +1250,19 @@ class ChatPage(QWidget):
         bubble.copied.connect(self._on_copied)
         t = self._i18n.t
         if bubble.copy_button is not None:
+            bubble.copy_button.setText(t("message.copy"))
             bubble.copy_button.setToolTip(t("chat.copy_reply"))
         if bubble.regenerate_button is not None:
+            bubble.regenerate_button.setText(t("message.regenerate"))
             bubble.regenerate_button.setToolTip(t("chat.regenerate"))
             bubble.regenerate_button.clicked.connect(self._regenerate)
         if bubble.edit_button is not None:
+            bubble.edit_button.setText(t("message.edit"))
             bubble.edit_button.setToolTip(t("chat.edit_message"))
             bubble.edit_button.clicked.connect(lambda _c=False, b=bubble: self._edit_message(b))
         if bubble.speak_button is not None and self.voice.tts is not None:
             bubble.speak_button.setVisible(True)
+            bubble.speak_button.setText(t("message.speak"))
             bubble.speak_button.setToolTip(self._i18n.t("voice.speak_tooltip"))
             bubble.speak_button.clicked.connect(lambda _c=False, b=bubble: self.voice.toggle_speak(b))
         return bubble
@@ -1419,9 +1405,8 @@ class ChatPage(QWidget):
             delete=t("chat.menu.delete"),
             search_placeholder=t("chat.search_placeholder"),
         )
-        self._history_panel.retranslate(
-            t("chat.new_conversation"), t("chat.history_header"), t("chat.delete_conversation")
-        )
+        self._history_panel.retranslate(t("chat.new_conversation"), t("history.title"))
+        self._history_panel.strip.setToolTip(t("menu.history") + "  Ctrl+B")
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
         self._auto_scroll_action.setText(t("chat.auto_scroll"))
         self._export_md_action.setText(t("chat.menu.export_md"))
@@ -1442,7 +1427,12 @@ class ChatPage(QWidget):
             self._suggestion_text.setText(t("chat.suggest_memory", text=self._pending_suggestion[0]))
         self.voice.mic_btn.setToolTip(t("voice.mic_tooltip"))
         self._composer.folder_button.setToolTip(t("project.pick_tooltip"))
-        self._composer.folder_button.setAccessibleName(t("project.pick_tooltip"))
+        composer = self._composer
+        composer.set_label(composer.folder_button, t("composer.folder"))
+        composer.set_label(composer.attach_button, t("composer.attach"))
+        composer.set_label(composer.mic_button, t("composer.dictate"))
+        composer.send_button.setText(t("composer.send"))
+        composer.stop_button.setText(t("composer.stop"))
         self.project.refresh_bar()
         self.files.refresh_attach_button()
         self._history_toggle.setToolTip(t("chat.toggle_history"))

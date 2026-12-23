@@ -9,6 +9,8 @@ ROOT = Path(SPECPATH).parent
 datas = [
     (str(ROOT / "localization" / "*.json"), "localization"),
     (str(ROOT / "interface" / "styles" / "assets" / "*.svg"), "interface/styles/assets"),
+    (str(ROOT / "interface" / "styles" / "assets" / "Jersey20*"), "interface/styles/assets"),
+    (str(ROOT / "interface" / "styles" / "assets" / "pixel" / "*.png"), "interface/styles/assets/pixel"),
     (str(ROOT / "plugins" / "examples" / "*.py"), "plugins/examples"),
 ]
 

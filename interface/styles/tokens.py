@@ -10,15 +10,16 @@ Contrast: every text colour is at least 4.5:1 on the surfaces it sits on (WCAG A
 from __future__ import annotations
 
 # ----- type ---------------------------------------------------------------------------
-# Five steps. caption: hints, timestamps, badges · body: text, buttons, fields ·
-# subtitle: section titles, card names · title: metric values · display: page titles.
-FONT_SIZE: dict[str, int] = {"caption": 12, "body": 13, "subtitle": 15, "title": 18, "display": 24}
+# Reading text is modern; titles, menus and buttons use the pixel font, drawn at 20 px (one
+# font pixel per screen pixel) or 18 px. caption: hints, times · body: text, fields ·
+# subtitle: names · title: numbers · display: greetings.
+FONT_SIZE: dict[str, int] = {"caption": 13, "body": 14, "subtitle": 16, "title": 18, "display": 22, "chrome": 20}
 FONT_WEIGHT: dict[str, int] = {"regular": 400, "medium": 500, "semibold": 600}
 
 # ----- shape --------------------------------------------------------------------------
-# sm: chips, badges, checkboxes · md: buttons, fields, cards' inner parts · lg: cards,
-# panels, dialogs. Pills (progress bars, round chips) use half their height instead.
-RADIUS: dict[str, int] = {"sm": 6, "md": 10, "lg": 14}
+# Panes, fields and lists are square. sm: chips and tags · md: buttons · lg: the button
+# that Enter presses (a thick outline).
+RADIUS: dict[str, int] = {"sm": 4, "md": 8, "lg": 10}
 
 
 def pill(height: int) -> int:
@@ -69,98 +70,119 @@ def _with_tints(base: dict[str, str]) -> dict[str, str]:
 
 DARK_PALETTE: dict[str, str] = _with_tints(
     {
-        # Surfaces (darkest → lightest)
-        "bg_app": "#0E1015",
-        "bg_sidebar": "#0A0C10",
-        "surface": "#15181F",
-        "surface_raised": "#1B1F28",
-        "surface_hover": "#20242E",
-        "input": "#101318",
-        # Lines
-        "border": "#242833",
-        "border_strong": "#323746",
-        "border_hover": "#3D4354",
+        # Panes: grey chrome, white paper
+        "bg_app": "#2B2D3C",
+        "bg_sidebar": "#2B2D3C",
+        "surface": "#1C1D28",
+        "surface_raised": "#242633",
+        "surface_hover": "#343749",
+        "input": "#1C1D28",
+        # Lines: a quiet rule, and the outline of windows and controls
+        "border": "#3E4157",
+        "border_strong": "#7F84A6",
+        "border_hover": "#B0B4CB",
         # Text
-        "text_primary": "#E8EAEF",
-        "text_secondary": "#A3A9B7",
-        "text_muted": "#868D9C",  # was #6C7384 (3.7:1); now 5.3:1 on surface
-        # Accent
-        "accent": "#6D8BFF",
-        "accent_hover": "#829BFF",
-        "accent_pressed": "#5A78F0",
-        "accent_text": "#AEBFFF",
-        # Filled buttons: white text needs a deeper blue than the accent (4.7:1).
-        "accent_fill": "#516BDA",
-        "accent_fill_hover": "#4A63CC",
-        "accent_fill_pressed": "#4058BC",
-        "on_accent": "#FFFFFF",
-        # Semantic
-        "success": "#3FB27F",
-        "success_text": "#6FD3A4",
-        "warning": "#E0A43A",
-        "warning_text": "#F0C46E",
-        "danger": "#E5566B",
-        "danger_text": "#F2899A",
+        "text_primary": "#ECECF5",
+        "text_secondary": "#D0D3E4",
+        "text_muted": "#B0B4CB",
+        # Selection
+        "accent": "#9DABFF",
+        "accent_hover": "#B4BFFF",
+        "accent_pressed": "#8594F2",
+        "accent_text": "#B4BFFF",
+        "accent_fill": "#9DABFF",
+        "accent_fill_hover": "#B4BFFF",
+        "accent_fill_pressed": "#8594F2",
+        "on_accent": "#12131B",
+        # Meaning
+        "success": "#4FC08D",
+        "success_text": "#7FDDB0",
+        "warning": "#E5AE4C",
+        "warning_text": "#F3CB7C",
+        "danger": "#E8667A",
+        "danger_text": "#F79DAB",
         "violet": "#A78BFA",
-        "violet_text": "#C9B8FC",
+        "violet_text": "#CDBDFD",
+        # The desk, the title stripes, the user's messages and the sticky note
+        "desk": "#12131B",
+        "desk_dot": "#1D1F2C",
+        "stripe": "#5B5F7E",
+        "user": "#2C3358",
+        "note": "#4A4420",
+        "note_text": "#FBEFB4",
+        "note_line": "#7F84A6",
         # Overlays and extras
-        "overlay": "rgba(255, 255, 255, 0.05)",
-        "overlay_strong": "rgba(255, 255, 255, 0.07)",
-        "scrim": "rgba(0, 0, 0, 0.65)",
-        "shadow": "rgba(0, 0, 0, 0.45)",
-        "code_bg": "#0B0D12",
-        "code_text": "#D4D8E0",
-        "scrollbar": "rgba(255, 255, 255, 0.10)",
-        "scrollbar_hover": "rgba(255, 255, 255, 0.18)",
-        "skeleton": "#20242E",
+        "overlay": "rgba(255, 255, 255, 0.06)",
+        "overlay_strong": "rgba(255, 255, 255, 0.10)",
+        "scrim": "rgba(0, 0, 0, 0.55)",
+        "shadow": "rgba(0, 0, 0, 0.55)",
+        "code_bg": "#14151D",
+        "code_text": "#DDE0F0",
+        "scrollbar": "#5B5F7E",
+        "scrollbar_hover": "#7F84A6",
+        "skeleton": "#343749",
     }
 )
 
 LIGHT_PALETTE: dict[str, str] = _with_tints(
     {
-        "bg_app": "#F5F6F9",
-        "bg_sidebar": "#ECEEF3",
+        # Panes: grey chrome, white paper
+        "bg_app": "#DFDFE8",
+        "bg_sidebar": "#DFDFE8",
         "surface": "#FFFFFF",
-        "surface_raised": "#F1F3F7",
-        "surface_hover": "#E8EBF1",
+        "surface_raised": "#F1F1F6",
+        "surface_hover": "#E6E7F1",
         "input": "#FFFFFF",
-        "border": "#E1E4EA",
-        "border_strong": "#CBD0DA",
-        "border_hover": "#B5BCC9",
-        "text_primary": "#1B1E26",
-        "text_secondary": "#4A5162",
-        "text_muted": "#60687A",  # was #778092 (4.0:1); now 5.2:1 on the app background
-        "accent": "#4A68E8",
-        "accent_hover": "#3D5BDB",
-        "accent_pressed": "#3450C7",
-        "accent_text": "#3451C7",
-        "accent_fill": "#4A68E8",
-        "accent_fill_hover": "#3D5BDB",
-        "accent_fill_pressed": "#3450C7",
-        "on_accent": "#FFFFFF",
-        "success": "#1F9D63",
-        "success_text": "#16784A",
-        "warning": "#C98410",
-        "warning_text": "#8F5C05",
-        "danger": "#D9344D",
-        "danger_text": "#B32238",
-        "violet": "#7C5CE0",
-        "violet_text": "#5F40C8",
-        "overlay": "rgba(0, 0, 0, 0.04)",
-        "overlay_strong": "rgba(0, 0, 0, 0.07)",
-        "scrim": "rgba(0, 0, 0, 0.55)",
-        "shadow": "rgba(20, 24, 40, 0.18)",
-        "code_bg": "#F6F7FA",
-        "code_text": "#1F2330",
-        "scrollbar": "rgba(0, 0, 0, 0.16)",
-        "scrollbar_hover": "rgba(0, 0, 0, 0.28)",
-        "skeleton": "#E8EBF1",
+        # Lines: a quiet rule, and the outline of windows and controls
+        "border": "#C4C6D4",
+        "border_strong": "#15151C",
+        "border_hover": "#15151C",
+        # Text
+        "text_primary": "#15151C",
+        "text_secondary": "#3A3D4E",
+        "text_muted": "#54576A",
+        # Selection
+        "accent": "#3346B0",
+        "accent_hover": "#26379A",
+        "accent_pressed": "#1C2A7E",
+        "accent_text": "#3346B0",
+        "accent_fill": "#3346B0",
+        "accent_fill_hover": "#26379A",
+        "accent_fill_pressed": "#1C2A7E",
+        "on_accent": "#FEFEFE",
+        # Meaning
+        "success": "#1F7A50",
+        "success_text": "#14633F",
+        "warning": "#C07A0C",
+        "warning_text": "#7A4B04",
+        "danger": "#C22B43",
+        "danger_text": "#9F1B31",
+        "violet": "#6B4BD0",
+        "violet_text": "#5434B5",
+        # The desk, the title stripes, the user's messages and the sticky note
+        "desk": "#9AA3C7",
+        "desk_dot": "#8790B6",
+        "stripe": "#9A9DB4",
+        "user": "#E3E7FB",
+        "note": "#FFF3A6",
+        "note_text": "#3B3510",
+        "note_line": "#15151C",
+        # Overlays and extras
+        "overlay": "rgba(21, 21, 28, 0.06)",
+        "overlay_strong": "rgba(21, 21, 28, 0.10)",
+        "scrim": "rgba(21, 21, 28, 0.45)",
+        "shadow": "rgba(21, 21, 28, 0.34)",
+        "code_bg": "#F4F4F9",
+        "code_text": "#1B1C26",
+        "scrollbar": "#9A9DB4",
+        "scrollbar_hover": "#54576A",
+        "skeleton": "#E6E7F1",
     }
 )
 
 # Text colours and the surfaces they are drawn on (checked for 4.5:1 in both themes).
 TEXT_ROLES: tuple[str, ...] = ("text_primary", "text_secondary", "text_muted", "accent_text")
-SURFACE_ROLES: tuple[str, ...] = ("bg_app", "surface", "surface_raised", "surface_hover")
+SURFACE_ROLES: tuple[str, ...] = ("bg_app", "surface", "surface_raised", "surface_hover", "user")
 
 
 def luminance(hex_color: str) -> float:

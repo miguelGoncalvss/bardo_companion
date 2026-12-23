@@ -234,6 +234,8 @@ São problemas pequenos (uma função ou classe); em tarefas de projeto inteiro 
 - ✅ **Alertas de disco e memória sem repetição:** memória no máximo uma vez por dia (e só após 5 minutos cheia), disco uma vez por semana.
 - ✅ **Pesquisa protegida:** depois de ler algo seu, uma busca com palavras que você não digitou é mostrada antes de sair do computador.
 - ✅ **Pronto para publicar:** receita do `.exe` no repositório, dependências completas, versões testadas em `constraints.txt`, README com imagens.
+- ✅ **Visual System 7:** janelas com listras sobre uma mesa, barra de menus, menu lateral com ícones em pixel, Ajustes como Painéis de Controle, memórias em fichas que dá para editar, documentos em lista por pasta. Dia, noite ou igual ao Windows.
+- ✅ **Barra de título própria** que continua encaixando nas bordas e maximizando como qualquer janela do Windows.
 - ⬜ Publicar a versão no GitHub (o aviso de versão nova só funciona depois disso) e escolher a licença.
 
 ---

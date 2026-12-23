@@ -121,7 +121,7 @@ def _resolve(args: _FolderArgs, permissions: PermissionManager) -> tuple[Path | 
         return None, f"Folder not found: {folder}"
     if not permissions.is_path_authorized(folder):
         return None, (
-            f"The folder {folder} is not authorized. Ask the user to add it in Settings › Tools › Authorized folders."
+            f"The folder {folder} is not authorized. Ask the user to add it in Settings › Permissions."
         )
     return folder, None
 

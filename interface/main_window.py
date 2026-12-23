@@ -9,9 +9,9 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QProcess, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout, QWidget
 
 from ai.schemas import HealthStatus
 from config.settings import is_frozen
@@ -21,11 +21,14 @@ from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.attachments import save_attachment
 from interface.components.layout import band
-from interface.components.mascot import mascot_icon
+from interface.components.mascot import mascot_icon, mascot_pixmap
+from interface.components.pane import Desk
 from interface.components.sidebar import Sidebar
 from interface.components.speech_bubble import SpeechBubble
 from interface.components.toast import Toast
+from interface.components.topbar import MenuBuilder, TopBar
 from interface.first_run import FirstRunDialog, missing_requirements
+from interface.frameless import NativeFrame
 from interface.global_hotkey import GlobalHotkey
 from interface.gui_bridge import GuiBridge
 from interface.keyboard import RegionCycler, install_focus_policy
@@ -33,7 +36,7 @@ from interface.motion import fade_in, set_reduce_motion
 from interface.pages.chat_page import ChatPage
 from interface.pages.home_page import HomePage
 from interface.pages.knowledge_page import KnowledgePage
-from interface.pages.memory_hub import MemoryHubPage
+from interface.pages.memory_page import MemoryPage
 from interface.pages.settings_page import SettingsPage
 from interface.quick_window import QuickAskWindow
 from interface.styles.theme import build_stylesheet
@@ -59,9 +62,9 @@ class MainWindow(QMainWindow):
 
     PAGE_HOME = 0
     PAGE_CHAT = 1
-    PAGE_MEMORY = 2  # tabs: Perfil · Todas · Sugestões
+    PAGE_MEMORY = 2
     PAGE_KNOWLEDGE = 3
-    PAGE_SETTINGS = 4  # tabs: Básico · Avançado · Ferramentas
+    PAGE_SETTINGS = 4
 
     def __init__(
         self,
@@ -102,39 +105,49 @@ class MainWindow(QMainWindow):
         root.setObjectName("RootWindow")
         self.setCentralWidget(root)
 
-        root_layout = QHBoxLayout(root)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+        # Title and menus on top; below, the side menu and the desk where the pages stand.
+        column = QVBoxLayout(root)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        self._top_bar = TopBar(root)
+        self._top_bar.drive(self)
+        self._top_bar.search_requested.connect(self.show_command_palette)
+        self._native_frame = NativeFrame(self, self._is_caption)
+        self._top_bar.title_bar.setVisible(self._native_frame.active)
+        column.addWidget(self._top_bar)
+        root_layout = QHBoxLayout()
         root_layout.setSpacing(0)
+        column.addLayout(root_layout, stretch=1)
 
         self._sidebar = Sidebar(self._orchestrator.i18n, parent=root)
         self._sidebar.page_selected.connect(self._switch_page)
-        self._sidebar.new_chat_requested.connect(self._new_chat_from_sidebar)
-        self._sidebar.theme_toggle_requested.connect(self.toggle_theme)
         root_layout.addWidget(self._sidebar)
 
-        self._stack = QStackedWidget(root)
+        desk = Desk(root)
+        desk_layout = QVBoxLayout(desk)
+        desk_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.addWidget(desk, stretch=1)
+        self._stack = QStackedWidget(desk)
         self._gpu_monitor = GpuUsageSampler()
         self._alerts = SystemAlerts()
         self._alert_notices = AlertNotices(orchestrator.settings.alerts_notified)
         self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
-        self._memory_hub = MemoryHubPage(self._orchestrator, parent=self._stack)
+        self._memory_page = MemoryPage(self._orchestrator, parent=self._stack)
         self._knowledge_page = KnowledgePage(self._orchestrator, parent=self._stack)
         self._settings_page = SettingsPage(self._orchestrator, parent=self._stack)
-        # The former pages live on as tabs.
-        self._memory_page = self._memory_hub.all
-        self._profile_page = self._memory_hub.profile
         self._tools_page = self._settings_page._tools_page
 
-        for page in (self._home_page, self._chat_page, self._memory_hub, self._knowledge_page, self._settings_page):
+        for page in (self._home_page, self._chat_page, self._memory_page, self._knowledge_page, self._settings_page):
             self._stack.addWidget(page)
-        root_layout.addWidget(self._stack, stretch=1)
+        desk_layout.addWidget(self._stack)
+        self._build_menus()
 
         # Connect page signals
         self._home_page.quick_command_submitted.connect(self._on_quick_command)
         self._home_page.retry_connection_requested.connect(self.trigger_health_check)
         self._chat_page.retry_connection_requested.connect(self.trigger_health_check)
-        self._chat_page.memory_updated.connect(self._memory_hub.refresh)
+        self._chat_page.memory_updated.connect(self._memory_page.refresh)
         self._chat_page.mood_changed.connect(self._sidebar.set_mood)
         self._chat_page.topic_changed.connect(self._sidebar.set_accessory)
         self._chat_page.memory_updated.connect(self._refresh_model_residency)  # emitted after each reply
@@ -146,7 +159,6 @@ class MainWindow(QMainWindow):
         self._settings_page.theme_changed.connect(self.apply_theme)
         self._knowledge_page.indexing_finished.connect(self._on_indexing_finished)
         self._knowledge_page.ask_document.connect(self._ask_about_document)
-        self._sidebar.collapse_toggle_requested.connect(self._toggle_sidebar)
         self._update_found.connect(self._on_update_found)
         QTimer.singleShot(4000, self._maybe_check_updates)
 
@@ -214,8 +226,107 @@ class MainWindow(QMainWindow):
         # Start in a text field, not on a menu button (which would show the keyboard focus ring).
         QTimer.singleShot(0, self._home_page.focus_quick_input)
 
+        hints = QGuiApplication.styleHints()
+        hints.colorSchemeChanged.connect(lambda _scheme: self._on_system_theme_changed())
+
         # Run initial Ollama health check asynchronously once event loop starts
         QTimer.singleShot(100, self.trigger_health_check)
+
+    # ----- title bar and menus ------------------------------------------------------------
+
+    def _is_caption(self, point: QPoint) -> bool:
+        return self._top_bar.is_caption(self._top_bar.mapFrom(self, point))
+
+    def nativeEvent(self, event_type, message):
+        frame = getattr(self, "_native_frame", None)
+        answer = frame.handle(message) if frame is not None else None
+        return answer if answer is not None else super().nativeEvent(event_type, message)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._native_frame.apply()
+
+    def _build_menus(self) -> None:
+        """Everything the window can do, by name and with its shortcut."""
+        chat, history = self._chat_page, self._chat_page.history
+        make = MenuBuilder(self._top_bar.menus, self._orchestrator.i18n.t)
+        self._menu_bar = make
+
+        def active() -> str:
+            return self._orchestrator.context.active_conversation.id
+
+        file = make.menu("menu.file")
+        make.add(file, "chat.new_conversation", self.start_new_chat, "Ctrl+N")
+        make.add(file, "palette.quick", self.toggle_quick_window, "Ctrl+Alt+B")
+        file.addSeparator()
+        make.add(file, "chat.menu.export_md", lambda: history.export(active(), "md"))
+        make.add(file, "chat.menu.export_pdf", lambda: history.export(active(), "pdf"))
+        file.addSeparator()
+        make.add(file, "data.backup", lambda: self.show_settings_panel("data"))
+        file.addSeparator()
+        make.add(file, "tray.quit", self.close)
+
+        edit = make.menu("menu.edit")
+        make.add(edit, "chat.menu.rename", lambda: history.rename(active()))
+        make.add(edit, "chat.regenerate", chat.regenerate_last, "Ctrl+R")
+        edit.addSeparator()
+        make.add(edit, "chat.clear_conversation", history.clear_current)
+        make.add(edit, "chat.delete_conversation", history.delete_active)
+        edit.aboutToShow.connect(self._refresh_menus)
+        file.aboutToShow.connect(self._refresh_menus)
+
+        view = make.menu("menu.view")
+        make.add(view, "menu.history", self.toggle_history, "Ctrl+B").setCheckable(True)
+        make.add(view, "menu.small_sidebar", self._toggle_sidebar).setCheckable(True)
+        view.addSeparator()
+        self._theme_actions = make.choices(
+            view, [("light", "theme.light"), ("dark", "theme.dark"), ("auto", "theme.auto")], self.choose_theme
+        )
+        view.aboutToShow.connect(self._refresh_menus)
+
+        go = make.menu("menu.go")
+        for index, (_picture, key) in enumerate(Sidebar.NAV_ITEMS):
+            make.add(go, key, partial(self._switch_page, index), f"Ctrl+{index + 1}")
+
+        about = make.menu("menu.help")
+        make.add(about, "palette.shortcuts", self.show_shortcuts, "F1")
+        make.add(about, "data.logs", self._settings_page.show_logs)
+        about.addSeparator()
+        make.add(about, "menu.about", self.show_about)
+
+    def _refresh_menus(self) -> None:
+        from interface.styles import theme
+
+        actions = self._menu_bar.by_key
+        has_messages = bool(self._orchestrator.context.active_conversation.messages)
+        idle = has_messages and not self._chat_page.is_generating
+        for key in (
+            "chat.menu.export_md",
+            "chat.menu.export_pdf",
+            "chat.menu.rename",
+            "chat.regenerate",
+            "chat.clear_conversation",
+            "chat.delete_conversation",
+        ):
+            actions[key].setEnabled(idle)
+        actions["menu.history"].setChecked(self._chat_page.history_visible)
+        actions["menu.small_sidebar"].setChecked(self._sidebar.compact)
+        self._theme_actions[theme.THEME_CHOICE].setChecked(True)
+
+    def toggle_history(self) -> None:
+        self._switch_page(self.PAGE_CHAT)
+        self._chat_page.toggle_history()
+
+    def show_about(self) -> None:
+        from config.settings import APP_VERSION
+
+        t = self._orchestrator.i18n.t
+        box = QMessageBox(self)
+        box.setWindowTitle(t("menu.about"))
+        box.setIconPixmap(mascot_pixmap(height=64))
+        box.setText(f"<b>Bardo {APP_VERSION}</b>")
+        box.setInformativeText(t("menu.about_body"))
+        box.exec()
 
     def restart_app(self) -> None:
         """Start a fresh copy of Bardo, then close this one (used to apply a restore)."""
@@ -266,7 +377,7 @@ class MainWindow(QMainWindow):
             self._chat_page.open_conversation(value)
             self._switch_page(self.PAGE_CHAT)
         elif kind == "profile":  # memories to confirm
-            self.show_memory_tab(MemoryHubPage.TAB_SUGGESTIONS)
+            self._switch_page(self.PAGE_MEMORY)
 
     # ----- desktop tools and reminders -------------------------------------------------
 
@@ -308,6 +419,7 @@ class MainWindow(QMainWindow):
         ("Ctrl+N", "new_chat"),
         ("Ctrl+L", "focus_input"),
         ("Ctrl+K", "palette"),
+        ("Ctrl+B", "history"),
         ("Ctrl+R", "regenerate"),
         ("Esc", "stop"),
         ("Ctrl+1 … Ctrl+5", "pages"),
@@ -351,6 +463,7 @@ class MainWindow(QMainWindow):
             ("Ctrl+K", self.show_command_palette),
             ("Ctrl+R", on_chat(chat.regenerate_last)),
             ("Ctrl+,", lambda: self._switch_page(self.PAGE_SETTINGS)),
+            ("Ctrl+B", self.toggle_history),
             ("F1", self.show_shortcuts),
             ("F6", partial(self._step_region, True)),
             ("Shift+F6", partial(self._step_region, False)),
@@ -377,46 +490,22 @@ class MainWindow(QMainWindow):
 
         t = self._orchestrator.i18n.t
         page, action = t("palette.group.page"), t("palette.group.action")
-        hub, settings = MemoryHubPage, self._settings_page
         to_light = theme.CURRENT_THEME == "dark"
         return [
-            Command(t("chat.new_conversation"), action, self._new_chat_from_sidebar, "plus", ["nova", "new", "chat"]),
+            Command(t("chat.new_conversation"), action, self.start_new_chat, "plus", ["nova", "new", "chat"]),
             Command(t("nav.home"), page, lambda: self._switch_page(self.PAGE_HOME), "home"),
             Command(t("nav.chat"), page, lambda: self._switch_page(self.PAGE_CHAT), "chat"),
             Command(
-                f"{t('nav.memory')} › {t('memory.tab.profile')}",
+                t("nav.memory"),
                 page,
-                lambda: self.show_memory_tab(hub.TAB_PROFILE),
-                "user",
-            ),
-            Command(
-                f"{t('nav.memory')} › {t('memory.tab.all')}", page, lambda: self.show_memory_tab(hub.TAB_ALL), "memory"
-            ),
-            Command(
-                f"{t('nav.memory')} › {t('memory.tab.suggestions')}",
-                page,
-                lambda: self.show_memory_tab(hub.TAB_SUGGESTIONS),
+                lambda: self._switch_page(self.PAGE_MEMORY),
                 "memory",
+                ["perfil", "profile", "sugestoes", "suggestions"],
             ),
             Command(t("nav.knowledge"), page, lambda: self._switch_page(self.PAGE_KNOWLEDGE), "book"),
-            Command(
-                f"{t('nav.settings')} › {t('settings.tab.basic')}",
-                page,
-                lambda: self.show_settings_tab(settings.TAB_BASIC),
-                "settings",
-            ),
-            Command(
-                f"{t('nav.settings')} › {t('settings.tab.advanced')}",
-                page,
-                lambda: self.show_settings_tab(settings.TAB_ADVANCED),
-                "settings",
-            ),
-            Command(
-                f"{t('nav.settings')} › {t('settings.tab.tools')}",
-                page,
-                lambda: self.show_settings_tab(settings.TAB_TOOLS),
-                "tools",
-                ["permissoes", "permissions"],
+            *(
+                Command(f"{t('nav.settings')} › {t(name)}", page, partial(self.show_settings_panel, key), "settings")
+                for key, _picture, name in self._settings_page.PANELS
             ),
             Command(
                 t("sidebar.theme_light" if to_light else "sidebar.theme_dark"),
@@ -559,30 +648,35 @@ class MainWindow(QMainWindow):
         if changed and (page := self._stack.currentWidget()) is not None:
             fade_in(page, MOTION_MS["page"])
         if index == self.PAGE_MEMORY:
-            self._memory_hub.refresh()
+            self._memory_page.refresh()
         elif index == self.PAGE_KNOWLEDGE:
             self._knowledge_page.refresh()
 
-    def show_memory_tab(self, tab: int) -> None:
-        self._switch_page(self.PAGE_MEMORY)
-        self._memory_hub.show_tab(tab)
-
-    def show_settings_tab(self, tab: int) -> None:
+    def show_settings_panel(self, panel: str) -> None:
         self._switch_page(self.PAGE_SETTINGS)
-        self._settings_page.show_tab(tab)
+        self._settings_page.show_panel(panel)
 
-    def _new_chat_from_sidebar(self) -> None:
+    def start_new_chat(self) -> None:
         self._switch_page(self.PAGE_CHAT)
         self._chat_page.new_conversation()
 
     def toggle_theme(self) -> None:
-        """Dark ⇄ light from the sidebar (saved like any other setting)."""
+        """Dark ⇄ light in one step."""
         from interface.styles import theme
 
-        new_theme = "light" if theme.CURRENT_THEME == "dark" else "dark"
-        self._orchestrator.update_settings(theme=new_theme)
+        self.choose_theme("light" if theme.CURRENT_THEME == "dark" else "dark")
+
+    def choose_theme(self, choice: str) -> None:
+        """ "light", "dark" or "auto" (saved like any other setting)."""
+        self._orchestrator.update_settings(theme=choice)
         self._settings_page.load_from_orchestrator()
-        self.apply_theme(new_theme)
+        self.apply_theme(choice)
+
+    def _on_system_theme_changed(self) -> None:
+        from interface.styles import theme
+
+        if theme.THEME_CHOICE == "auto" and theme.system_theme() != theme.CURRENT_THEME:
+            self.apply_theme("auto")
 
     def apply_theme(self, theme: str) -> None:
         """Switch between dark and light while Bardo runs (no restart)."""
@@ -595,7 +689,6 @@ class MainWindow(QMainWindow):
         for window in (self, self._quick):
             refresh_label_icons(window)
         self._chat_page.refresh_theme()
-        self._sidebar.retranslate()  # the sun/moon button flips
         for widget in self.findChildren(QWidget):
             widget.update()
 
@@ -617,11 +710,12 @@ class MainWindow(QMainWindow):
 
     def _apply_sidebar_mode(self, animate: bool = False) -> None:
         mode = self._orchestrator.settings.sidebar_mode
-        compact = {"collapsed": True, "expanded": False}.get(mode, band(self.width()) != "wide")
+        compact = {"collapsed": True, "expanded": False}.get(mode, band(self.width()) == "compact")
         self._sidebar.set_compact(compact, animate=animate)
+        self._top_bar.set_narrow(band(self.width()) == "compact")
 
     def _toggle_sidebar(self) -> None:
-        """The collapse button: the opposite of what is shown now, remembered."""
+        """The opposite of what is shown now, remembered."""
         self._orchestrator.update_settings(sidebar_mode="expanded" if self._sidebar.compact else "collapsed")
         self._apply_sidebar_mode(animate=True)
 
@@ -640,7 +734,7 @@ class MainWindow(QMainWindow):
         set_reduce_motion(self._orchestrator.settings.reduce_motion)
         self._apply_autostart()
         self._chat_page.sync_settings()
-        self._memory_hub.refresh()
+        self._memory_page.refresh()
         self._tools_page.refresh_view()
         self._home_page.update_health(self._orchestrator.last_health)
         self._apply_hotkey_setting()
@@ -649,10 +743,12 @@ class MainWindow(QMainWindow):
     def _retranslate_window(self) -> None:
         i18n = self._orchestrator.i18n
         self.setWindowTitle(f"{i18n.t('app.name')} — {i18n.t('app.tagline')}")
+        self._menu_bar.retranslate()
+        self._top_bar.set_search_text(i18n.t("menu.search"))
         self._sidebar.retranslate()
         self._home_page.retranslate()
         self._chat_page.retranslate()
-        self._memory_hub.retranslate()
+        self._memory_page.retranslate()
         self._knowledge_page.retranslate()
         self._settings_page.retranslate()
         pending_deletes().set_labels(i18n.t("undo.undo"), i18n.t("undo.close"))
@@ -663,10 +759,16 @@ class MainWindow(QMainWindow):
             i18n.t("tray.quit"),
             i18n.t("app.name").title(),
         )
-        self._quick.retranslate(i18n.t("quick.placeholder"), i18n.t("quick.hint"), i18n.t("quick.open_chat"))
+        self._quick.retranslate(
+            i18n.t("palette.quick"),
+            i18n.t("home.quick_button"),
+            i18n.t("quick.placeholder"),
+            i18n.t("quick.hint"),
+            i18n.t("quick.open_chat"),
+        )
 
     def resizeEvent(self, event) -> None:
-        """The sidebar is full only in the wide band (≥ 1280 px); an icon rail otherwise."""
+        """In a narrow window the side menu shows pictures only."""
         super().resizeEvent(event)
         self._apply_sidebar_mode()
         if hasattr(self, "_toast"):

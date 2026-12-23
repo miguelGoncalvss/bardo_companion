@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
-
 from config.settings import get_user_data_dir
 from interface.components.chat_message import ChatMessageWidget
-from interface.components.icons import icon_size, make_icon
 from interface.pages.chat_part import ChatPart
-from interface.styles.theme import PALETTE, px, repolish
+from interface.styles.theme import repolish
 from interface.workers import SpeakWorker, TranscribeWorker
 from voice.recorder import MicRecorder
 from voice.stt import SpeechToText, stt_available
@@ -28,16 +24,10 @@ class ChatVoice(ChatPart):
         self.transcriber: TranscribeWorker | None = None
         self.speaker: SpeakWorker | None = None
         self.speaking_bubble: ChatMessageWidget | None = None
-        self.mic_btn = QPushButton(self.page._composer)
-        self.mic_btn.setObjectName("IconButton")
-        self.mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.mic_btn.setIcon(make_icon("mic", PALETTE["text_secondary"], 17))
-        self.mic_btn.setIconSize(icon_size(17))
-        self.mic_btn.setFixedSize(px(30), px(30))
+        self.mic_btn = self.page._composer.mic_button
         self.mic_btn.pressed.connect(self.on_mic_pressed)
         self.mic_btn.released.connect(self.on_mic_released)
         self.mic_btn.setVisible(self.recorder is not None)
-        self.page._composer.extra_left.addWidget(self.mic_btn)
 
     def sync_settings(self) -> None:
         settings = self._orchestrator.settings

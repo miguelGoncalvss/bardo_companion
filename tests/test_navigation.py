@@ -20,55 +20,89 @@ def window(tmp_path: Path):
     w.close()
 
 
-def test_sidebar_has_five_pages_and_old_pages_live_on_as_tabs(window) -> None:
+def test_five_pages_and_a_panel_per_subject(window) -> None:
     from interface.components.sidebar import Sidebar
-    from interface.pages.memory_hub import MemoryHubPage
-    from interface.pages.settings_page import SettingsPage
 
-    assert [key for _icon, key in Sidebar.NAV_ITEMS] == [
-        "nav.home",
-        "nav.chat",
-        "nav.memory",
-        "nav.knowledge",
-        "nav.settings",
-    ]
+    keys = [key for _picture, key in Sidebar.NAV_ITEMS]
+    assert keys == ["nav.home", "nav.chat", "nav.memory", "nav.knowledge", "nav.settings"]
     assert window._stack.count() == 5
-    window.show_memory_tab(MemoryHubPage.TAB_SUGGESTIONS)
-    assert window._stack.currentIndex() == window.PAGE_MEMORY
-    assert window._memory_hub.current_tab() == MemoryHubPage.TAB_SUGGESTIONS
-    window.show_settings_tab(SettingsPage.TAB_TOOLS)
-    assert window._settings_page._stack.currentWidget() is window._tools_page
+    page = window._settings_page
+    for key, _picture, name in page.PANELS:
+        window.show_settings_panel(key)
+        assert page.current_panel() == key
+        assert page._panel_pane.strip.text() == window._orchestrator.i18n.t(name)
+    window.show_settings_panel("permissions")
+    assert page._stack.currentWidget() is window._tools_page
 
 
-def test_unanswered_memory_offer_waits_in_suggestions(window) -> None:
+def _answers(page) -> list[str]:
+    from PySide6.QtWidgets import QPushButton
+
+    from interface.components.pane import Note
+
+    return [b.text() for note in page.findChildren(Note) for b in note.findChildren(QPushButton)]
+
+
+def test_unanswered_memory_offer_waits_as_a_question(window) -> None:
     orch = window._orchestrator
     chat = window._chat_page
     chat._offer_suggestion(("Gosto de café sem açúcar", "preference"))
     chat._hide_suggestion()  # e.g. the user sent another message instead of answering
     assert orch.memory_suggestions() == [("Gosto de café sem açúcar", "preference")]
-    hub = window._memory_hub
-    window.show_memory_tab(hub.TAB_SUGGESTIONS)
+    page = window._memory_page
+    window._switch_page(window.PAGE_MEMORY)
     pump(10)
-    assert hub._tabs.button(hub.TAB_SUGGESTIONS).text().endswith("2")  # 1 offer + 1 conflict (SP × Campinas)
-    hub.suggestions._accept("Gosto de café sem açúcar", "preference")
+    assert page.pending_count() == 2  # 1 offer + 1 conflict (SP × Campinas)
+    assert {"Moro em Campinas", "Moro em São Paulo", "Lembrar"} <= set(_answers(page))
+    page._accept("Gosto de café sem açúcar", "preference")
     assert orch.memory_suggestions() == []
     assert any(m.content == "Gosto de café sem açúcar" for m in orch.long_term.list_memories())
 
 
-def test_settings_search_finds_sections_across_tabs(window) -> None:
+def test_the_card_file_sorts_searches_and_edits(window) -> None:
+    from interface.pages.memory_page import MemoryCard
+
+    page = window._memory_page
+    window._switch_page(window.PAGE_MEMORY)
+    pump(10)
+
+    def cards() -> list[str]:
+        return [card.item.content for card in page.findChildren(MemoryCard) if not card.isHidden()]
+
+    assert len(cards()) == 6
+    page._tabs.set_current(page._groups.index("health"))
+    pump(10)
+    assert cards() == ["Sou alérgico a camarão"]
+    page._tabs.set_current(0)
+    page._search_input.setText("PYTHON desenv")
+    page._typing.timeout.emit()
+    pump(10)
+    assert cards() == ["Trabalho como desenvolvedor Python"]
+    item = next(m for m in window._orchestrator.long_term.list_memories() if "Python" in m.content)
+    page.change(item.id, "Trabalho com Rust", 5, ["Trabalho"])
+    changed = window._orchestrator.long_term.get_memory(item.id)
+    assert (changed.content, changed.importance, changed.tags) == ("Trabalho com Rust", 5, ["trabalho"])
+    # Saying what another memory already says leaves one of them.
+    page.change(item.id, "Sou alérgico a camarão", 5, [])
+    assert window._orchestrator.long_term.count_memories() == 5
+
+
+def test_settings_search_finds_sections_across_panels(window) -> None:
     page = window._settings_page
-    window.show_settings_tab(page.TAB_BASIC)
-    visible = lambda: [title.text() for _tab, box, title in page._sections if box.isVisibleTo(page) and title.text()]  # noqa: E731
-    assert "Conexão com o Ollama" not in visible()
-    page._search.setText("temperatura")  # lives in Avançado
+    window.show_settings_panel("general")
+    visible = lambda: [title.text() for _panel, box, title in page._sections if box.isVisibleTo(page) and title.text()]  # noqa: E731
+    assert visible() == ["Geral"]
+    page._search.setText("temperatura")  # lives in Desempenho
     pump(5)
     assert visible() == ["Modelo e memória"]
-    page._search.setText("tema")  # Aparência, not "sistema" in the tools tab
+    page._search.setText("tema")  # Aparência, not "sistema" in the permissions
     pump(5)
     assert visible() == ["Aparência"] and not page._tools_result.isVisibleTo(page)
     page._search.setText("pastas liberadas")
     pump(5)
     assert page._tools_result.isVisibleTo(page)
+    page._search.setText("")
+    assert visible() == ["Geral"]
 
 
 def test_settings_save_themselves(window) -> None:
@@ -88,18 +122,29 @@ def test_tools_have_human_names(window) -> None:
     assert all("_" not in text for text in names.values())
 
 
-def test_new_chat_and_theme_are_one_click_away(window) -> None:
+def test_the_menus_do_what_they_say(window) -> None:
     from interface.styles import theme
 
+    actions = window._menu_bar.by_key
     window._switch_page(window.PAGE_SETTINGS)
     old_id = window._orchestrator.context.active_conversation.id
-    window._sidebar._new_chat_btn.click()
+    actions["chat.new_conversation"].trigger()
     assert window._stack.currentIndex() == window.PAGE_CHAT
     assert window._orchestrator.context.active_conversation.id != old_id
+    window._refresh_menus()
+    assert not actions["chat.menu.export_md"].isEnabled()  # nothing to export in a new chat
+    actions["nav.memory"].trigger()
+    assert window._stack.currentIndex() == window.PAGE_MEMORY
     try:
-        window._sidebar._theme_btn.click()
+        actions["theme.light"].trigger()
         assert theme.CURRENT_THEME == "light" and window._orchestrator.settings.theme == "light"
-        assert window._settings_page._theme_combo.currentData() == "light"
+        combo = window._settings_page._theme_combo
+        assert (combo.currentData(), combo.currentText()) == ("light", "Dia")
+        actions["theme.auto"].trigger()
+        assert window._orchestrator.settings.theme == "auto" and theme.system_theme() == theme.CURRENT_THEME
+        assert combo.currentText() == "Igual ao Windows"
+        window._refresh_menus()
+        assert actions["theme.auto"].isChecked()
     finally:
         theme.apply_appearance("dark", 1.0)
 
@@ -122,12 +167,12 @@ def test_three_width_bands(window) -> None:
     assert not window._sidebar.compact and chat._history_panel.isVisible() and not chat._drawer
     window.resize(1100, 720)
     pump(20)
-    assert window._sidebar.compact and not chat._history_panel.isVisible()
+    assert not window._sidebar.compact and not chat._history_panel.isVisible()
     chat._toggle_history()  # medium: opens beside the chat
     assert chat._history_panel.isVisible() and not chat._drawer
     window.resize(820, 720)
     pump(20)
-    assert chat._drawer and not chat._history_panel.isVisible()
+    assert window._sidebar.compact and chat._drawer and not chat._history_panel.isVisible()
     chat._toggle_history()  # compact: a drawer over the chat, closed by the scrim
     assert chat._history_panel.isVisible() and chat._scrim.isVisible()
     chat._scrim.click()  # the drawer slides out
@@ -155,12 +200,12 @@ def test_main_sidebar_collapses_and_expands_on_demand(tmp_path) -> None:
     window.show()
     app.processEvents()
     assert not window._sidebar.compact  # wide window: full sidebar
-    window._sidebar._collapse_btn.click()
+    window._toggle_sidebar()
     assert window._sidebar.compact and orch.settings.sidebar_mode == "collapsed"
     window.resize(1500, 900)
     app.processEvents()
     assert window._sidebar.compact  # the choice survives a resize
-    window._sidebar._collapse_btn.click()
+    window._toggle_sidebar()
     assert not window._sidebar.compact and orch.settings.sidebar_mode == "expanded"
     window.close()
 

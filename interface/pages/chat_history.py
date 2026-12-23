@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,8 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 
 from core.context import Conversation
 from core.export import Step, conversation_to_markdown, safe_filename
+from interface.components.history_panel import ConversationEntry
+from interface.dates import day_label
 from interface.export_pdf import markdown_to_pdf
 from interface.pages.chat_part import ChatPart
 from interface.undo import pending_deletes
@@ -58,9 +61,22 @@ class ChatHistory(ChatPart):
         untitled = self._i18n.t("chat.untitled")
         conversations = context.search(self.query) if self.query else context.conversations
         hidden = pending_deletes().pending_with_prefix("conversation:")
-        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations if conv.id not in hidden]
+        items = [
+            ConversationEntry(conv.id, conv.title or untitled, self._group_of(conv), conv.pinned, bool(conv.workspace))
+            for conv in conversations
+            if conv.id not in hidden
+        ]
         self.page._history_panel.set_conversations(items, context.active_conversation.id)
         self.page._refresh_header_title()  # the first message names the conversation
+
+    def _group_of(self, conv: Conversation) -> str:
+        if conv.pinned:
+            return self._i18n.t("history.pinned")
+        day = conv.updated_at.astimezone().date()
+        age = (datetime.now().astimezone().date() - day).days
+        if age < 2:
+            return day_label(self._i18n, day)
+        return self._i18n.t("history.week" if age < 7 else "history.older")
 
     def search(self, text: str) -> None:
         self.query = text.strip()

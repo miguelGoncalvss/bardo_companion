@@ -1,11 +1,11 @@
-"""Conversation list beside the chat: new chat, recent conversations, delete."""
+"""Conversation list beside the chat: new chat, search, and the conversations by day."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFrame,
-    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -16,14 +16,25 @@ from PySide6.QtWidgets import (
 )
 
 from interface.components.icons import icon_size, make_icon
-from interface.styles.theme import PALETTE
+from interface.components.layout import divider
+from interface.components.pane import Pane
+from interface.components.pixel import pixel_icon
+from interface.styles.theme import PALETTE, px
 
 
-class HistoryPanel(QFrame):
+@dataclass(frozen=True)
+class ConversationEntry:
+    id: str
+    title: str
+    group: str  # "Hoje", "Ontem", "Fixadas"...
+    pinned: bool = False
+    project: bool = False  # has a BardoCode folder
+
+
+class HistoryPanel(Pane):
     """Emits intents; the chat page decides what they do."""
 
     new_requested = Signal()
-    delete_requested = Signal()
     conversation_selected = Signal(str)
     search_changed = Signal(str)
     # Context-menu actions on a specific conversation id.
@@ -32,25 +43,24 @@ class HistoryPanel(QFrame):
     export_requested = Signal(str, str)  # id, "md" | "pdf"
     delete_one_requested = Signal(str)
 
-    WIDTH = 248
+    WIDTH = 256
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+        super().__init__(closable=True, parent=parent)
         self._updating = False
-        self.setObjectName("HistoryPanel")
         self.setFixedWidth(self.WIDTH)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 20, 12, 12)
-        layout.setSpacing(12)
+        top = QWidget(self)
+        layout = QVBoxLayout(top)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+        self.body.addWidget(top)
+        self.body.addWidget(divider(self))
 
         self.new_button = QPushButton(self)
         self.new_button.setObjectName("SecondaryButton")
         self.new_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.new_button.setIcon(make_icon("plus", PALETTE["text_primary"], 16))
-        self.new_button.setIconSize(icon_size(16))
         self.new_button.clicked.connect(self.new_requested.emit)
         layout.addWidget(self.new_button)
-        self.new_button.hide()  # the sidebar, right beside it, already has this button
 
         self.search = QLineEdit(self)
         self.search.setClearButtonEnabled(True)
@@ -62,11 +72,6 @@ class HistoryPanel(QFrame):
         self.search.textChanged.connect(lambda _t: self._search_timer.start())
         layout.addWidget(self.search)
 
-        layout.addSpacing(8)
-        self.header = QLabel(self)
-        self.header.setObjectName("SidebarCaption")
-        layout.addWidget(self.header)
-
         self.list = QListWidget(self)
         self.list.setObjectName("ConversationList")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -77,37 +82,29 @@ class HistoryPanel(QFrame):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._show_menu)
         self._menu_labels: dict[str, str] = {}
-        self._pin_icon = make_icon("pin", PALETTE["accent_text"], 14)
-        layout.addWidget(self.list, stretch=1)
+        self._chat_icon, self._folder_icon = pixel_icon("sm-chat"), pixel_icon("sm-folder")
+        self.list.setIconSize(icon_size(px(16)))
+        self.body.addWidget(self.list, stretch=1)
 
-        self.delete_button = QPushButton(self)
-        self.delete_button.setObjectName("GhostButton")
-        self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.delete_button.setIcon(make_icon("trash", PALETTE["text_muted"], 16))
-        self.delete_button.setIconSize(icon_size(16))
-        self.delete_button.clicked.connect(self.delete_requested.emit)
-        layout.addWidget(self.delete_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        # Deleting lives in each conversation's menu and the chat's "⋯" menu (with Desfazer),
-        # not as a loose button whose target is unclear.
-        self.delete_button.hide()
-
-    def set_conversations(self, items: list[tuple[str, str, bool]], active_id: str) -> None:
-        """``items`` = [(conversation_id, title, pinned)], pinned first then newest."""
+    def set_conversations(self, items: list[ConversationEntry], active_id: str) -> None:
+        """Pinned first, then newest; a heading opens each group of days."""
         self._updating = True
         try:
             self.list.clear()
-            selected_row = 0
-            for row, (conv_id, title, pinned) in enumerate(items):
-                item = QListWidgetItem(title)
-                item.setData(Qt.ItemDataRole.UserRole, conv_id)
-                item.setData(Qt.ItemDataRole.UserRole + 1, pinned)
-                if pinned:
-                    item.setIcon(self._pin_icon)
+            group = None
+            for entry in items:
+                if entry.group != group:
+                    group = entry.group
+                    heading = QListWidgetItem(group)
+                    heading.setFlags(Qt.ItemFlag.NoItemFlags)
+                    self.list.addItem(heading)
+                item = QListWidgetItem(self._folder_icon if entry.project else self._chat_icon, entry.title)
+                item.setToolTip(entry.title)
+                item.setData(Qt.ItemDataRole.UserRole, entry.id)
+                item.setData(Qt.ItemDataRole.UserRole + 1, entry.pinned)
                 self.list.addItem(item)
-                if conv_id == active_id:
-                    selected_row = row
-            if self.list.count() > 0:
-                self.list.setCurrentRow(selected_row)
+                if entry.id == active_id or self.list.currentItem() is None:
+                    self.list.setCurrentItem(item)
         finally:
             self._updating = False
 
@@ -125,7 +122,7 @@ class HistoryPanel(QFrame):
         return super().eventFilter(obj, event)
 
     def set_busy(self, busy: bool) -> None:
-        for widget in (self.new_button, self.delete_button, self.list):
+        for widget in (self.new_button, self.list):
             widget.setEnabled(not busy)
 
     def set_menu_labels(self, **labels: str) -> None:
@@ -135,7 +132,7 @@ class HistoryPanel(QFrame):
 
     def _show_menu(self, position) -> None:
         item = self.list.itemAt(position)
-        if item is None:
+        if item is None or not item.data(Qt.ItemDataRole.UserRole):
             return
         conv_id = str(item.data(Qt.ItemDataRole.UserRole))
         pinned = bool(item.data(Qt.ItemDataRole.UserRole + 1))
@@ -152,10 +149,9 @@ class HistoryPanel(QFrame):
         menu.addAction(labels.get("delete", "Delete"), lambda: self.delete_one_requested.emit(conv_id))
         menu.exec(self.list.viewport().mapToGlobal(position))
 
-    def retranslate(self, new_label: str, header: str, delete_label: str) -> None:
-        self.new_button.setText(f"  {new_label}")
-        self.header.setText(header)
-        self.delete_button.setText(f" {delete_label}")
+    def retranslate(self, new_label: str, title: str) -> None:
+        self.new_button.setText(new_label)
+        self.set_title(title)
 
     def _on_current_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
         if self._updating or current is None:

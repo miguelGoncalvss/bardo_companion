@@ -73,7 +73,7 @@ class _StepRow(QFrame):
         layout.setSpacing(8)
         top = QHBoxLayout()
         self.title = QLabel(self)
-        self.title.setObjectName("ActivityText")
+        self.title.setObjectName("SettingTitle")
         self.title.setWordWrap(True)
         top.addWidget(self.title, stretch=1)
         self.status = QLabel(self)
@@ -107,7 +107,7 @@ class FirstRunDialog(QDialog):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(12)
         head = QHBoxLayout()
-        mascot = MascotWidget(height=60, parent=self)
+        mascot = MascotWidget(height=108, parent=self)
         mascot.flash("wave", 3000)
         head.addWidget(mascot)
         titles = QVBoxLayout()
@@ -170,8 +170,11 @@ class FirstRunDialog(QDialog):
             else:
                 ok = ollama_ok and key not in missing
                 row.action.setText(self._t("first_run.download", size=MODEL_SIZES.get(key.split(":latest")[0], "?")))
-            row.status.setText(self._t("first_run.ok") if ok else self._t("first_run.missing"))
-            set_tone(row.status, "success" if ok else "warning")
+            optional = key == self._orchestrator.settings.embedding_model.strip()  # nothing is wrong without it
+            row.status.setText(
+                self._t("first_run.ok" if ok else "first_run.optional" if optional else "first_run.missing")
+            )
+            set_tone(row.status, "success" if ok else "info" if optional else "warning")
             row.action.setVisible(not ok and (key == "ollama" or ollama_ok))
         self._done.setEnabled(not missing or missing == [self._orchestrator.settings.embedding_model.strip()])
 

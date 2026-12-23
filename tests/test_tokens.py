@@ -54,7 +54,7 @@ def test_stylesheet_uses_only_token_sizes_and_radii() -> None:
     sizes = {float(v) for v in re.findall(r"font-size:\s*([\d.]+)px", css)}
     assert sizes <= set(map(float, FONT_SIZE.values()))
     radii = {int(v) for v in re.findall(r"border-radius:\s*(\d+)px", css)}
-    pills = {pill(h) for h in (4, 8, 20, 28)}
+    pills = {pill(h) for h in (16, 20)}  # radio buttons, the × on thumbnails
     assert radii - {0} <= set(RADIUS.values()) | pills  # 0 = square on purpose (the drawer scrim)
 
 

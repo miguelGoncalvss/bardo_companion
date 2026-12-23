@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import ClassVar
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -185,6 +185,8 @@ class StatusIndicator(QWidget):
             self._restart_sleep_timer()
         self.retranslate()
 
+    title_changed = Signal(str)
+
     TEMPORARY_MOODS: ClassVar[dict[str, int]] = {"memory": 3000}
 
     def _end_temporary_mood(self) -> None:
@@ -224,6 +226,7 @@ class StatusIndicator(QWidget):
     def retranslate(self) -> None:
         title, desc = self._labels()
         self._title_label.setText(title)
+        self.title_changed.emit(title)
         if self._show_description:
             metrics = self._desc_label.fontMetrics()
             self._desc_label.setText(metrics.elidedText(desc, Qt.TextElideMode.ElideRight, 132))

@@ -115,6 +115,7 @@ class ChatTools(ChatPart):
         self.subject = " ".join((what if req.preview else title).split())[:120]
         self.page._messages_layout.insertWidget(max(0, self.page._messages_layout.count() - 1), card)
         card.appear()
+        self.page._schedule_place_stage()
         self.page._stream_status.setText(t("chat.confirm.waiting"))
         self.page._scroll_timer.start()  # always bring the question into view, even with auto-scroll off
         self.page.attention_requested.emit(title, self.subject)
@@ -134,6 +135,7 @@ class ChatTools(ChatPart):
 
     def settle_confirmation(self, outcome: str) -> None:
         card, self.card = self.card, None
+        self.page._schedule_place_stage()
         if card is not None:
             card.settle(self._i18n.t(f"chat.confirm.{outcome}", what=self.subject))
             self.page._stream_status.setText(self._i18n.t("chat.confirm.going_on"))

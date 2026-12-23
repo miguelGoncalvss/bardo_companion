@@ -10,7 +10,7 @@ from localization.i18n import TranslationManager
 def test_default_language_is_portuguese() -> None:
     i18n = TranslationManager()
     assert i18n.language == "pt_BR"
-    assert i18n.t("nav.settings") == "Configurações"
+    assert i18n.t("nav.settings") == "Ajustes"
 
 
 def test_locale_catalogs_have_identical_keys() -> None:

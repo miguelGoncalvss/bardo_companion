@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -41,8 +41,10 @@ from core.backup import auto_backups, create_backup, inspect_backup, stage_resto
 from core.orchestrator import BardoOrchestrator
 from interface.components.flow_layout import FlowLayout
 from interface.components.icons import icon_size, make_icon
-from interface.components.layout import PageHeader, card, page_top, scroll_page
-from interface.components.tabs import SegmentedTabs
+from interface.components.layout import card, on_desk, scroll_page
+from interface.components.pane import Pane
+from interface.components.settings_form import SettingsForm
+from interface.components.shelf import ShelfButton
 from interface.components.wrap_check import WrappingCheckBox
 from interface.log_viewer import LogViewerDialog
 from interface.motion import fade_in
@@ -72,45 +74,42 @@ class SettingsPage(QWidget):
         self._sections: list[tuple[str, QWidget, QLabel]] = []  # (tab, container, title)
         self._current_section: QVBoxLayout | None = None
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        top, top_layout = page_top(max_width=px(780))
-        self._header = PageHeader(top)
-        self._title = self._header.title
-        self._subtitle = self._header.subtitle
-        self._saved_label = QLabel(top)
-        self._saved_label.setObjectName("SavedIndicator")
-        self._saved_label.setVisible(False)
-        self._header.add_trailing(self._saved_label)
-        top_layout.addWidget(self._header)
-        controls = QHBoxLayout()
-        controls.setSpacing(12)
-        self._tabs = SegmentedTabs(top)
-        self._tabs.changed.connect(self.show_tab)
-        controls.addWidget(self._tabs)
-        controls.addStretch(1)
-        self._search = QLineEdit(top)
-        self._search.setObjectName("SettingsSearch")
-        self._search.setClearButtonEnabled(True)
-        self._search.setMaximumWidth(px(260))
-        self._search.addAction(make_icon("search", PALETTE["text_muted"], 16), QLineEdit.ActionPosition.LeadingPosition)
-        self._search.textChanged.connect(self._on_search)
-        controls.addWidget(self._search, stretch=1)
-        top_layout.addLayout(controls)
-        self._save_feedback = QLabel("", top)
+        desk = on_desk(self)
+        desk.addWidget(self._build_panel_list(), alignment=Qt.AlignmentFlag.AlignTop)
+
+        # The open panel
+        self._panel_pane = Pane(parent=self)
+        desk.addWidget(self._panel_pane, stretch=1)
+        notices = QWidget(self._panel_pane)
+        notes = QVBoxLayout(notices)
+        notes.setContentsMargins(24, 12, 24, 0)
+        notes.setSpacing(8)
+        self._save_feedback = QLabel("", notices)
         self._save_feedback.setObjectName("Feedback")
         self._save_feedback.setWordWrap(True)
         self._save_feedback.setVisible(False)
-        top_layout.addWidget(self._save_feedback)
-        self._restart_notice = self._build_restart_notice(top)
-        top_layout.addWidget(self._restart_notice)
-        outer.addWidget(top)
+        notes.addWidget(self._save_feedback)
+        self._restart_notice = self._build_restart_notice(notices)
+        notes.addWidget(self._restart_notice)
+        self._panel_pane.body.addWidget(notices)
 
-        self._stack = QStackedWidget(self)
-        outer.addWidget(self._stack, stretch=1)
+        self._stack = QStackedWidget(self._panel_pane)
+        self._panel_pane.body.addWidget(self._stack, stretch=1)
+        foot = QFrame(self._panel_pane)
+        foot.setObjectName("PaneFooter")
+        foot_row = QHBoxLayout(foot)
+        foot_row.setContentsMargins(16, 4, 16, 4)
+        self._subtitle = QLabel(foot)
+        self._subtitle.setObjectName("SectionHint")
+        foot_row.addWidget(self._subtitle, stretch=1)
+        self._saved_label = QLabel(foot)
+        self._saved_label.setObjectName("SavedIndicator")
+        self._saved_label.setVisible(False)
+        foot_row.addWidget(self._saved_label)
+        self._panel_pane.body.addWidget(foot)
+
         self._form_page = QWidget()
-        layout = scroll_page(self._form_page, max_width=px(780), top=12)
+        layout = scroll_page(self._form_page, max_width=px(780), top=8)
         self._form_layout = layout
         self._tools_page = ToolsPage(orchestrator, embedded=True)
         self._stack.addWidget(self._form_page)
@@ -123,10 +122,9 @@ class SettingsPage(QWidget):
         layout.addWidget(self._tools_result)
 
         # General & Language section
-        self._sec_general = self._open_section(layout, "basic")
+        self._sec_general = self._open_section(layout, "general")
 
         general_card = QFrame(self)
-        general_card.setObjectName("Card")
         general_form = self._make_form(general_card)
 
         self._lang_label = QLabel(general_card)
@@ -155,13 +153,12 @@ class SettingsPage(QWidget):
         self._section_body(general_card)
 
         # Appearance section (applies on restart: colours and sizes are baked into widgets)
-        self._sec_appearance = self._open_section(layout, "basic")
+        self._sec_appearance = self._open_section(layout, "appearance")
         appearance_card = QFrame(self)
-        appearance_card.setObjectName("Card")
         appearance_form = self._make_form(appearance_card)
         self._theme_label = QLabel(appearance_card)
         self._theme_combo = QComboBox(appearance_card)
-        for theme in ("dark", "light"):
+        for theme in ("auto", "light", "dark"):
             self._theme_combo.addItem(theme, userData=theme)
         appearance_form.addRow(self._theme_label, self._theme_combo)
         self._scale_label = QLabel(appearance_card)
@@ -176,13 +173,12 @@ class SettingsPage(QWidget):
         self._appearance_hint = QLabel(appearance_card)
         self._appearance_hint.setObjectName("SectionHint")
         self._appearance_hint.setWordWrap(True)
-        appearance_form.addRow("", self._appearance_hint)
+        appearance_form.hint(self._appearance_hint)
         self._section_body(appearance_card)
 
         # Personality section
-        self._sec_personality = self._open_section(layout, "basic")
+        self._sec_personality = self._open_section(layout, "personality")
         personality_card = QFrame(self)
-        personality_card.setObjectName("Card")
         personality_form = self._make_form(personality_card)
         self._preset_label = QLabel(personality_card)
         self._preset_combo = QComboBox(personality_card)
@@ -205,7 +201,7 @@ class SettingsPage(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(handler)
             preset_row.addWidget(button)
-        personality_form.addRow(self._preset_label, preset_host)
+        personality_form.addRow(self._preset_label, preset_host, wide=True)
         self._preset_hint = QLabel(personality_card)
         self._preset_hint.setObjectName("SectionHint")
         self._preset_hint.setWordWrap(True)
@@ -213,14 +209,13 @@ class SettingsPage(QWidget):
         self._instructions_label = QLabel(personality_card)
         self._instructions_edit = QPlainTextEdit(personality_card)
         self._instructions_edit.setFixedHeight(px(84))
-        personality_form.addRow(self._instructions_label, self._instructions_edit)
+        personality_form.addRow(self._instructions_label, self._instructions_edit, wide=True)
         self._section_body(personality_card)
 
         # Voice section
-        self._sec_voice = self._open_section(layout, "basic")
+        self._sec_voice = self._open_section(layout, "voice")
         self._voice_container = self._sections[-1][1]
         voice_card = QFrame(self)
-        voice_card.setObjectName("Card")
         voice_form = self._make_form(voice_card)
         self._stt_label = QLabel(voice_card)
         self._stt_combo = QComboBox(voice_card)
@@ -246,14 +241,17 @@ class SettingsPage(QWidget):
         self._voice_hint = QLabel(voice_card)
         self._voice_hint.setObjectName("SectionHint")
         self._voice_hint.setWordWrap(True)
-        voice_form.addRow("", self._voice_hint)
+        voice_form.hint(self._voice_hint)
         self._voice_available = stt_available() or tts_available()
         self._voice_worker: VoiceDownloadWorker | None = None
         self._section_body(voice_card)
 
         # Data section: backup / restore / logs
-        self._sec_data = self._open_section(layout, "basic")
-        data_card, data_layout = card(self)
+        self._sec_data = self._open_section(layout, "data")
+        data_card = QWidget(self)
+        data_layout = QVBoxLayout(data_card)
+        data_layout.setContentsMargins(0, 12, 0, 12)
+        data_layout.setSpacing(12)
         data_buttons = QHBoxLayout()
         data_buttons.setSpacing(8)
         self._backup_btn = QPushButton(data_card)
@@ -264,7 +262,7 @@ class SettingsPage(QWidget):
         self._restore_btn.clicked.connect(self._on_restore)
         self._logs_btn = QPushButton(data_card)
         self._logs_btn.setObjectName("GhostButton")
-        self._logs_btn.clicked.connect(self._on_show_logs)
+        self._logs_btn.clicked.connect(self.show_logs)
         for button in (self._backup_btn, self._restore_btn, self._logs_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             data_buttons.addWidget(button)
@@ -288,10 +286,9 @@ class SettingsPage(QWidget):
         self._section_body(data_card)
 
         # AI Engine section
-        self._sec_ai = self._open_section(layout, "advanced")
+        self._sec_ai = self._open_section(layout, "models")
 
         ai_card = QFrame(self)
-        ai_card.setObjectName("Card")
         ai_form = self._make_form(ai_card)
 
         self._url_label = QLabel(ai_card)
@@ -299,12 +296,14 @@ class SettingsPage(QWidget):
         ai_form.addRow(self._url_label, self._url_input)
 
         self._model_label = QLabel(ai_card)
-        model_row = QHBoxLayout()
-        model_row.setSpacing(8)
         self._model_combo = QComboBox(ai_card)
         self._model_combo.setEditable(True)
-        model_row.addWidget(self._model_combo, stretch=1)
+        ai_form.addRow(self._model_label, self._model_combo)
 
+        # The buttons have a row of their own: beside the list there is no room for their names.
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        model_row.setContentsMargins(0, 0, 0, 12)
         self._refresh_models_btn = QPushButton(ai_card)
         self._refresh_models_btn.setObjectName("SecondaryButton")
         self._refresh_models_btn.setIcon(make_icon("refresh", PALETTE["text_secondary"], 15))
@@ -318,14 +317,14 @@ class SettingsPage(QWidget):
         self._test_conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._test_conn_btn.clicked.connect(self._on_test_or_refresh_clicked)
         model_row.addWidget(self._test_conn_btn)
-        ai_form.addRow(self._model_label, model_row)
+        model_row.addStretch(1)
+        ai_form.addRow("", model_row)
 
         # Model routing: hard messages to a stronger model.
         self._routing_check = WrappingCheckBox(ai_card)
         ai_form.addRow("", self._routing_check)
         self._strong_label = QLabel(ai_card)
         self._strong_combo = QComboBox(ai_card)
-        self._strong_combo.setMinimumWidth(220)
         ai_form.addRow(self._strong_label, self._strong_combo)
         self._routing_hint = QLabel(ai_card)
         self._routing_hint.setObjectName("SectionHint")
@@ -334,11 +333,9 @@ class SettingsPage(QWidget):
         self._routing_check.toggled.connect(self._strong_combo.setEnabled)
         self._coding_label = QLabel(ai_card)
         self._coding_combo = QComboBox(ai_card)
-        self._coding_combo.setMinimumWidth(220)
         ai_form.addRow(self._coding_label, self._coding_combo)
         self._heavy_label = QLabel(ai_card)
         self._heavy_combo = QComboBox(ai_card)
-        self._heavy_combo.setMinimumWidth(220)
         ai_form.addRow(self._heavy_label, self._heavy_combo)
         self._auto_coding_check = WrappingCheckBox(ai_card)
         ai_form.addRow("", self._auto_coding_check)
@@ -357,10 +354,9 @@ class SettingsPage(QWidget):
         self._section_body(ai_card)
 
         # Inference parameters section
-        self._sec_inference = self._open_section(layout, "advanced")
+        self._sec_inference = self._open_section(layout, "performance")
 
         inf_card = QFrame(self)
-        inf_card.setObjectName("Card")
         inf_form = self._make_form(inf_card)
 
         self._temp_label = QLabel(inf_card)
@@ -423,7 +419,7 @@ class SettingsPage(QWidget):
         self._window_hint = QLabel(inf_card)
         self._window_hint.setObjectName("SectionHint")
         self._window_hint.setWordWrap(True)
-        inf_form.addRow("", self._window_hint)
+        inf_form.hint(self._window_hint)
 
         self._keep_label = QLabel(inf_card)
         self._keep_spin = QSpinBox(inf_card)
@@ -442,7 +438,7 @@ class SettingsPage(QWidget):
         reset_row.addWidget(self._reset_btn)
         reset_row.addStretch(1)
         layout.addWidget(reset_host)
-        self._sections.append(("advanced", reset_host, QLabel()))
+        self._sections.append(("performance", reset_host, QLabel()))
 
         layout.addStretch(1)
 
@@ -457,30 +453,7 @@ class SettingsPage(QWidget):
         for spin in (self._temp_spin, self._ctx_spin, self._recalled_spin, self._timeout_spin, self._keep_spin):
             spin.setFixedWidth(130)
         self._forms = [general_form, appearance_form, personality_form, voice_form, ai_form, inf_form]
-        self._field_labels = [
-            self._lang_label,
-            self._url_label,
-            self._model_label,
-            self._temp_label,
-            self._ctx_label,
-            self._recalled_label,
-            self._db_path_label,
-            self._timeout_label,
-            self._window_label,
-            self._keep_label,
-            self._preset_label,
-            self._instructions_label,
-            self._stt_label,
-            self._voice_label,
-            self._theme_label,
-            self._scale_label,
-            self._strong_label,
-        ]
-        self._stacked_forms: bool | None = None
-        self._stack_tab = self.TAB_BASIC
-        for label in self._field_labels:
-            label.setObjectName("FieldLabel")
-            label.setMinimumWidth(px(200))
+        self._panel = "general"
         for hint in (
             self._lang_hint,
             self._conn_feedback,
@@ -491,24 +464,75 @@ class SettingsPage(QWidget):
             self._voice_status,
         ):
             hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self._lang_combo.setMinimumWidth(260)
 
         self.load_from_orchestrator()
         self._connect_autosave()
         self.retranslate()
-        self.show_tab(self.TAB_BASIC)
+        self.show_panel("general")
 
     # ----- sections, tabs and search ---------------------------------------------------
 
-    TAB_BASIC, TAB_ADVANCED, TAB_TOOLS = 0, 1, 2
-    _TAB_KEYS = ("basic", "advanced")
+    PANELS: ClassVar[list[tuple[str, str, str]]] = [  # key, picture, name
+        ("general", "ic-home", "settings.section.general"),
+        ("appearance", "ic-look", "settings.section.appearance"),
+        ("voice", "ic-voice", "settings.section.voice"),
+        ("personality", "ic-mask", "settings.section.personality"),
+        ("models", "ic-brain", "settings.panel.models"),
+        ("performance", "ic-speed", "settings.panel.performance"),
+        ("permissions", "ic-lock", "settings.panel.permissions"),
+        ("data", "ic-disk", "data.section"),
+    ]
+    NARROW_BELOW = 820  # page width where the panel list becomes a single column
+
+    def _build_panel_list(self) -> Pane:
+        """ "Painéis de controle": one picture per subject, and a search across all of them."""
+        self._list_pane = Pane(parent=self)
+        inside = QVBoxLayout()
+        inside.setContentsMargins(12, 12, 12, 12)
+        inside.setSpacing(12)
+        self._list_pane.body.addLayout(inside)
+        self._search = QLineEdit(self._list_pane)
+        self._search.setObjectName("SettingsSearch")
+        self._search.setClearButtonEnabled(True)
+        self._search.addAction(make_icon("search", PALETTE["text_muted"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        self._search.textChanged.connect(self._on_search)
+        inside.addWidget(self._search)
+        self._grid = QGridLayout()
+        self._grid.setSpacing(4)
+        inside.addLayout(self._grid)
+        self._panel_buttons: dict[str, ShelfButton] = {}
+        for key, picture, _name in self.PANELS:
+            button = ShelfButton(picture, self._list_pane, icon=40)
+            button.clicked.connect(lambda _c=False, k=key: self.show_panel(k))
+            self._panel_buttons[key] = button
+        self._grid_columns = 0
+        return self._list_pane
+
+    def _arrange(self) -> None:
+        """Three pictures per row, or a narrow strip of small ones."""
+        narrow = self.width() < px(self.NARROW_BELOW)
+        columns = 1 if narrow else 3
+        if columns == self._grid_columns:
+            return
+        self._grid_columns = columns
+        shown = [b for k, b in self._panel_buttons.items() if k != "voice" or self._voice_available]
+        for button in self._panel_buttons.values():
+            self._grid.removeWidget(button)
+            button.setVisible(button in shown)
+        for number, button in enumerate(shown):
+            button.set_compact(narrow)
+            self._grid.addWidget(button, number // columns, number % columns)
+        self._search.setVisible(not narrow)
+        self._list_pane.setFixedWidth(px(80 if narrow else 356))
+        for form in self._forms:
+            form.set_stacked(narrow and self.width() < px(self.STACK_FORMS_BELOW))
 
     def _open_section(self, layout: QVBoxLayout, tab: str) -> QLabel:
-        """Start a section (title + card) that belongs to ``tab``; returns its title label."""
+        """Start the section of panel ``tab``; returns its title (shown in search results)."""
         container = QWidget(self._form_page)
         box = QVBoxLayout(container)
-        box.setContentsMargins(0, 16, 0, 0)
-        box.setSpacing(8)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
         title = QLabel(container)
         title.setObjectName("SectionTitle")
         box.addWidget(title)
@@ -531,7 +555,7 @@ class SettingsPage(QWidget):
         self._tools_result_btn = QPushButton(frame)
         self._tools_result_btn.setObjectName("SecondaryButton")
         self._tools_result_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._tools_result_btn.clicked.connect(lambda: self.show_tab(self.TAB_TOOLS))
+        self._tools_result_btn.clicked.connect(lambda: self.show_panel("permissions"))
         row.addWidget(self._tools_result_btn)
         rows.addLayout(row)
         frame.setVisible(False)
@@ -555,26 +579,29 @@ class SettingsPage(QWidget):
         frame.setVisible(False)
         return frame
 
-    def current_tab(self) -> int:
-        return self._stack_tab
+    def current_panel(self) -> str:
+        return self._panel
 
-    def show_tab(self, index: int) -> None:
-        self._stack_tab = index
-        self._tabs.set_current(index, emit=False)
+    def show_panel(self, key: str) -> None:
+        self._panel = key
+        for name, button in self._panel_buttons.items():
+            button.set_selected(name == key)
         if self._search.text():
             self._search.blockSignals(True)
             self._search.clear()
             self._search.blockSignals(False)
         self._no_results.setVisible(False)
         self._tools_result.setVisible(False)
-        if index == self.TAB_TOOLS:
+        self._panel_pane.set_title(self._i18n.t(next(name for k, _p, name in self.PANELS if k == key)))
+        if key == "permissions":
             self._stack.setCurrentWidget(self._tools_page)
             self._tools_page.refresh_view()
             fade_in(self._tools_page)
             return
         self._stack.setCurrentWidget(self._form_page)
-        for tab, container, _title in self._sections:
-            container.setVisible(tab == self._TAB_KEYS[index] and self._section_allowed(container))
+        for panel, container, title in self._sections:
+            container.setVisible(panel == key)
+            title.setVisible(False)  # the pane already says it
         fade_in(self._form_page)
 
     # ----- "Calibrar desempenho" -----------------------------------------------------
@@ -660,16 +687,19 @@ class SettingsPage(QWidget):
         """Show the matching sections of every tab (and a shortcut to Ferramentas)."""
         query = self._fold(text.strip())
         if not query:
-            self.show_tab(self._stack_tab)
+            self.show_panel(self._panel)
             return
-        self._tabs.clear_selection()
+        for button in self._panel_buttons.values():
+            button.set_selected(False)
+        self._panel_pane.set_title(self._i18n.t("settings.search_results"))
         self._stack.setCurrentWidget(self._form_page)
         found = 0
-        for _tab, container, _title in self._sections:
+        for _panel, container, title in self._sections:
             match = self._section_allowed(container) and self._matches(query, self._haystack(container))
             container.setVisible(match)
+            title.setVisible(bool(title.text()))
             found += match
-        tools_match = self._matches(query, self._fold(self._i18n.t("settings.tab.tools"))) or self._matches(
+        tools_match = self._matches(query, self._fold(self._i18n.t("settings.panel.permissions"))) or self._matches(
             query, self._haystack(self._tools_page)
         )
         self._tools_result.setVisible(tools_match)
@@ -831,7 +861,7 @@ class SettingsPage(QWidget):
         self._data_message(t("data.restore_staged"), "warning")
         self.restart_requested.emit()
 
-    def _on_show_logs(self) -> None:
+    def show_logs(self) -> None:
         LogViewerDialog(get_default_data_dir() / "bardo.log", self._i18n, self).exec()
 
     def _fill_presets(self, selected: str | None = None) -> None:
@@ -902,27 +932,11 @@ class SettingsPage(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        stacked = self.width() < px(self.STACK_FORMS_BELOW)
-        if stacked == self._stacked_forms:
-            return
-        self._stacked_forms = stacked
-        policy = QFormLayout.RowWrapPolicy.WrapAllRows if stacked else QFormLayout.RowWrapPolicy.DontWrapRows
-        for form in self._forms:
-            form.setRowWrapPolicy(policy)
-            form.setVerticalSpacing(10 if stacked else 14)
-        for label in self._field_labels:
-            label.setMinimumWidth(0 if stacked else px(200))
+        self._arrange()
 
     @staticmethod
-    def _make_form(card_widget: QFrame) -> QFormLayout:
-        form = QFormLayout(card_widget)
-        form.setContentsMargins(20, 20, 20, 20)
-        form.setHorizontalSpacing(28)
-        form.setVerticalSpacing(16)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
-        return form
+    def _make_form(host: QFrame) -> SettingsForm:
+        return SettingsForm(host)
 
     def load_from_orchestrator(self) -> None:
         self._loading = True
@@ -1146,7 +1160,6 @@ class SettingsPage(QWidget):
         self.settings_applied.emit()
 
     def retranslate(self) -> None:
-        self._title.setText(self._i18n.t("settings.title"))
         self._subtitle.setText(self._i18n.t("settings.subtitle"))
         self._sec_general.setText(self._i18n.t("settings.section.general"))
         self._sec_personality.setText(self._i18n.t("settings.section.personality"))
@@ -1159,8 +1172,8 @@ class SettingsPage(QWidget):
         self._theme_label.setText(self._i18n.t("settings.theme"))
         self._scale_label.setText(self._i18n.t("settings.ui_scale"))
         self._appearance_hint.setText(self._i18n.t("settings.appearance_hint"))
-        for index, theme in enumerate(("dark", "light")):
-            self._theme_combo.setItemText(index, self._i18n.t(f"settings.theme.{theme}"))
+        for index in range(self._theme_combo.count()):
+            self._theme_combo.setItemText(index, self._i18n.t(f"theme.{self._theme_combo.itemData(index)}"))
         self._sec_voice.setText(self._i18n.t("settings.section.voice"))
         self._sec_data.setText(self._i18n.t("data.section"))
         self._backup_btn.setText(self._i18n.t("data.backup"))
@@ -1229,13 +1242,11 @@ class SettingsPage(QWidget):
         self._keep_spin.setSuffix(self._i18n.t("settings.minutes_suffix"))
 
         self._reset_btn.setText(self._i18n.t("settings.reset"))
-        self._tabs.set_labels(
-            [
-                self._i18n.t("settings.tab.basic"),
-                self._i18n.t("settings.tab.advanced"),
-                self._i18n.t("settings.tab.tools"),
-            ]
-        )
+        self._list_pane.set_title(self._i18n.t("settings.panels"))
+        for key, _picture, name in self.PANELS:
+            self._panel_buttons[key].set_label(self._i18n.t(name))
+            if key == self._panel:
+                self._panel_pane.set_title(self._i18n.t(name))
         self._search.setPlaceholderText(self._i18n.t("settings.search_placeholder"))
         self._tools_result_text.setText(self._i18n.t("settings.tools_result"))
         self._tools_result_btn.setText(self._i18n.t("settings.open_tools"))
