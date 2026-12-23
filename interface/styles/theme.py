@@ -429,6 +429,21 @@ def build_stylesheet() -> str:
         border: 1px solid {p["border"]};
         border-radius: {r["md"]}px;
     }}
+    QPushButton#LinkCard {{
+        background-color: {p["surface"]};
+        border: 1px solid {p["border"]};
+        border-radius: {r["md"]}px;
+        text-align: left;
+        padding: 0;
+    }}
+    QPushButton#LinkCard:hover {{ border-color: {p["accent"]}; background-color: {p["surface_hover"]}; }}
+    QPushButton#LinkCard:pressed {{ background-color: {p["surface"]}; }}
+    QPushButton#LinkCard:focus {{ border-color: {p["accent"]}; }}
+    QLabel#LinkCardTitle {{
+        font-size: {fs["body"]}px;
+        font-weight: 600;
+        color: {p["text_primary"]};
+    }}
     QFrame#Divider {{
         background-color: {p["border"]};
         border: none;

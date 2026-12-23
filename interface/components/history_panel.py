@@ -50,6 +50,7 @@ class HistoryPanel(QFrame):
         self.new_button.setIconSize(icon_size(16))
         self.new_button.clicked.connect(self.new_requested.emit)
         layout.addWidget(self.new_button)
+        self.new_button.hide()  # the sidebar, right beside it, already has this button
 
         self.search = QLineEdit(self)
         self.search.setClearButtonEnabled(True)

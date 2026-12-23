@@ -6,5 +6,5 @@ nvidia-ml-py>=12.535.0  # GPU usage in chat stats (optional; falls back to CPU)
 markdown-it-py>=3.0.0
 Pygments>=2.18.0
 SQLAlchemy>=2.0.30
-pytest>=8.2.0
 numpy>=1.26
+cryptography>=42  # encrypted database (optional setting)

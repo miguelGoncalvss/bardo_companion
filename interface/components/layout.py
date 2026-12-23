@@ -205,6 +205,14 @@ class ResponsiveGrid(QWidget):
         self._items.append(widget)
         self._relayout(force=True)
 
+    def clear(self) -> None:
+        for item in self._items:
+            self._grid.removeWidget(item)
+            item.hide()
+            item.setParent(None)
+            item.deleteLater()
+        self._items.clear()
+
     def columns_for(self, width: int) -> int:
         """As many columns as fit, balanced: 4 cards become 2 × 2 rather than 3 + 1."""
         spacing = self._grid.horizontalSpacing()

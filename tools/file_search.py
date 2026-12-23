@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_validator
 
 from core.permissions import PermissionLevel, PermissionManager
+from tools.known_places import user_path
 from tools.registry import BaseTool, ToolResult
 
 MAX_SCANNED_ENTRIES = 15_000
@@ -58,11 +59,15 @@ class FileSearchTool(BaseTool):
     permission_level = PermissionLevel.FS_READ
     requires_confirmation = False
 
+    def folder_needed(self, args: BaseModel) -> Path | None:
+        directory = getattr(args, "directory", None)
+        return user_path(directory) if directory else None
+
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, FileSearchArgs)
 
         if args.directory:
-            target = Path(args.directory).expanduser()
+            target = user_path(args.directory)
             if not permissions.is_path_authorized(target):
                 msg = (
                     f"Access denied: '{args.directory}' is outside the user's authorized directories."

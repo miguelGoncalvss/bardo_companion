@@ -311,7 +311,19 @@ class LongTermMemory:
             if not records:
                 return []
 
-            similarities = self._semantic_similarities(query, records, embedder) if embedder else {}
+            if len(records) <= max_items:
+                # They all fit: nothing to choose, so no waiting for the embedding model.
+                everything = sorted(
+                    records, key=lambda r: (r.importance, _ensure_utc(r.updated_at) or now), reverse=True
+                )
+                for rec in everything:
+                    rec.last_accessed_at = now
+                    rec.access_count += 1
+                return [self._to_domain(rec) for rec in everything]
+
+            # A cold model takes up to half a minute to load; words alone do for one message.
+            usable = embedder if embedder is not None and embedder.ready() else None
+            similarities = self._semantic_similarities(query, records, usable) if usable else {}
             floor = getattr(embedder, "floor", self.SEMANTIC_FLOOR)
             match = getattr(embedder, "match", self.SEMANTIC_MATCH)
 

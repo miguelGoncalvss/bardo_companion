@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
@@ -17,18 +18,25 @@ from tools.registry import ToolResult
 
 logger = logging.getLogger(__name__)
 
+# BardoOrchestrator.ensure_ollama(on_starting, cancelled)
+EnsureOllama = Callable[[Callable[[], None], Callable[[], bool]], None]
+
 
 class HealthCheckWorker(QThread):
     """Checks Ollama connectivity and installed models off the UI thread."""
 
     completed = Signal(object)  # HealthStatus
+    opening = Signal()  # Ollama was closed and is being opened
 
-    def __init__(self, model_manager: ModelManager, parent=None) -> None:
+    def __init__(self, model_manager: ModelManager, parent=None, ensure: EnsureOllama | None = None) -> None:
         super().__init__(parent)
         self._model_manager = model_manager
+        self._ensure = ensure
 
     def run(self) -> None:
         try:
+            if self._ensure is not None:
+                self._ensure(self.opening.emit, self.isInterruptionRequested)
             status: HealthStatus = self._model_manager.check_status()
         except Exception as exc:
             logger.exception("Unexpected error during Ollama health check: %s", exc)
@@ -162,6 +170,7 @@ class ChatStreamWorker(QThread):
     confirmation_requested = Signal(object, object, object)  # ToolConfirmationRequest, Event, list[bool]
     finished_reply = Signal(object)  # GenerationResult
     failed = Signal(str)
+    opening_ollama = Signal()  # it was closed: the reply starts once it is up
 
     def __init__(
         self,
@@ -172,8 +181,10 @@ class ChatStreamWorker(QThread):
         images: list[str] | None = None,
         files: list[str] | None = None,
         model: str | None = None,
+        ensure: EnsureOllama | None = None,
     ) -> None:
         super().__init__(parent)
+        self._ensure = ensure
         self._assistant = assistant
         self._user_text = user_text
         self._options = options
@@ -210,6 +221,8 @@ class ChatStreamWorker(QThread):
             return bool(decision[0]) and not self._stop_requested
 
         try:
+            if self._ensure is not None:
+                self._ensure(self.opening_ollama.emit, lambda: self._stop_requested)
             result: GenerationResult = self._assistant.generate_reply(
                 user_text=self._user_text,
                 options=self._options,

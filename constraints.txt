@@ -1,0 +1,33 @@
+# Versions Bardo 1.0 was tested with (Windows 11, Python 3.13). To install exactly these:
+#   pip install -e ".[gpu,documents,heic,voice,dev]" -c constraints.txt
+cryptography==46.0.1
+ctranslate2==4.9.4
+faster-whisper==1.2.1
+httpcore==1.0.9
+httpx==0.28.1
+lxml==6.0.2
+markdown-it-py==4.2.0
+mypy==2.5.0
+numpy==2.3.1
+nvidia-ml-py==13.610.43
+onnxruntime==1.32.0
+pillow==13.0.0
+pillow_heif==1.9.0
+piper-tts==1.9.2
+psutil==7.2.2
+pydantic==2.12.5
+pydantic_core==2.41.5
+Pygments==2.20.0
+pyinstaller==6.17.0
+pypdf==7.4.1
+pypdfium2==4.30.0
+PySide6==6.12.1
+PySide6_Addons==6.12.1
+PySide6_Essentials==6.12.1
+pytest==9.1.1
+pytest-cov==7.1.0
+python-docx==1.2.0
+ruff==0.17.8
+shiboken6==6.12.1
+sounddevice==0.5.6
+SQLAlchemy==2.0.51

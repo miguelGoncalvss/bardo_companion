@@ -7,6 +7,7 @@ from typing import ClassVar
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from config.settings import APP_VERSION
 from core.states import BardoState
 from interface.components.icons import icon_size, make_icon
 from interface.components.mascot import mascot_pixmap
@@ -54,8 +55,8 @@ class Sidebar(QFrame):
         brand.setContentsMargins(8, 0, 0, 0)
         brand.setSpacing(12)
         mark = QLabel(self)
-        mark.setPixmap(mascot_pixmap(height=30, head_only=True))
-        mark.setFixedSize(30, 30)
+        mark.setPixmap(mascot_pixmap(height=37))
+        mark.setFixedSize(32, 37)
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand.addWidget(mark)
 
@@ -217,7 +218,7 @@ class Sidebar(QFrame):
         name = self._i18n.t("app.name")
         self._brand_title.setText(name[:1].upper() + name[1:].lower())
         self._brand_title.setToolTip(self._i18n.t("app.tagline"))
-        self._version_badge.setText(self._i18n.t("app.version_badge"))
+        self._version_badge.setText(self._i18n.t("app.version_badge", version=APP_VERSION.removesuffix(".0")))
         for btn, (_icon, key) in zip(self._buttons, self.NAV_ITEMS, strict=True):
             label = self._i18n.t(key)
             btn.setText("" if self._compact else f"  {label}")

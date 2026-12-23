@@ -58,11 +58,11 @@ def test_dictation_fills_the_composer_and_can_auto_send(tmp_path: Path) -> None:
     )
     page = MainWindow(orchestrator)._chat_page
     page._input_edit.setPlainText("Oi,")
-    page._on_transcribed("tudo bem?")
+    page.voice.on_transcribed("tudo bem?")
     assert page._composer.text() == "Oi, tudo bem?"
 
     sent: list[bool] = []
     page._on_send_clicked = lambda: sent.append(True)  # type: ignore[method-assign]
     orchestrator.settings = orchestrator.settings.model_copy(update={"auto_send_dictation": True})
-    page._on_transcribed("e aí")
+    page.voice.on_transcribed("e aí")
     assert sent == [True]

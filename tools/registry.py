@@ -39,6 +39,8 @@ class ToolResult(BaseModel):
     error: str | None = None
     denied: bool = False
     duration_ms: int = 0
+    # The user said no to this call (as opposed to a rule that blocked it).
+    refused_by_user: bool = False
     # Items left out when the result was shrunk to fit the context window (UI notice only).
     omitted: int = 0
 
@@ -124,6 +126,11 @@ class BaseTool(ABC):
         """Why this call cannot work, checked before bothering the user with a confirmation."""
         return None
 
+    def folder_needed(self, args: BaseModel) -> Path | None:
+        """The folder this call has to look into, when it names one: if the user has not
+        opened it up yet, he is asked in the conversation instead of getting a refusal."""
+        return None
+
     def preview(self, args: BaseModel) -> dict[str, str]:
         """What to show the user in the confirmation, beyond the raw arguments."""
         return {}
@@ -157,6 +164,8 @@ class ToolRegistry:
     def __init__(self, permissions: PermissionManager) -> None:
         self._permissions = permissions
         self._tools: dict[str, BaseTool] = {}
+        # Told when the user opens up a folder or a program from the conversation.
+        self.on_access_granted: Callable[[], None] | None = None
 
     @property
     def permissions(self) -> PermissionManager:
@@ -195,8 +204,12 @@ class ToolRegistry:
         raw_arguments: dict[str, Any] | None = None,
         confirmation_callback: ConfirmationCallback | None = None,
         conversation_id: str | None = None,
+        ask_first: dict[str, str] | None = None,
     ) -> ToolResult:
-        """Validate arguments, enforce permissions & confirmation, run handler, and log audit."""
+        """``ask_first``: show this to the user before running, even if the tool normally
+        runs without asking.
+
+        Validate arguments, enforce permissions & confirmation, run handler, and log audit."""
         started = time.perf_counter()
         raw_args = raw_arguments if isinstance(raw_arguments, dict) else {}
 
@@ -248,9 +261,13 @@ class ToolRegistry:
 
         clean_args_dict = validated_args.model_dump(mode="json")
 
+        refused = self._ask_for_folder(tool, validated_args, clean_args_dict, confirmation_callback, conversation_id)
+        if refused is not None:
+            return refused
+
         # Require explicit user confirmation for sensitive tools
         decision = "auto_approved"
-        if tool.requires_confirmation or tool.permission_level == PermissionLevel.SENSITIVE_ACTION:
+        if ask_first or tool.requires_confirmation or tool.permission_level == PermissionLevel.SENSITIVE_ACTION:
             if confirmation_callback is None:
                 msg = f"Tool '{tool.name}' requires explicit user confirmation, which is unavailable."
                 self._permissions.log_audit(
@@ -277,7 +294,7 @@ class ToolRegistry:
                 description=tool.description,
                 permission_level=tool.permission_level,
                 arguments=clean_args_dict,
-                preview=tool.preview(validated_args),
+                preview=ask_first or tool.preview(validated_args),
             )
             approved = False
             try:
@@ -300,6 +317,7 @@ class ToolRegistry:
                     tool_name=tool.name,
                     success=False,
                     denied=True,
+                    refused_by_user=True,
                     summary=msg,
                     error=msg,
                 )
@@ -331,6 +349,8 @@ class ToolRegistry:
 
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         result.duration_ms = elapsed_ms
+        if result.data.pop("access_granted", False) and self.on_access_granted is not None:
+            self.on_access_granted()
 
         audit_decision = "blocked" if result.denied else decision
         audit_status = "denied" if result.denied else ("success" if result.success else "error")
@@ -344,6 +364,53 @@ class ToolRegistry:
             duration_ms=elapsed_ms,
         )
         return result
+
+
+    def _ask_for_folder(
+        self,
+        tool: BaseTool,
+        args: BaseModel,
+        shown: dict[str, Any],
+        confirm: ConfirmationCallback | None,
+        conversation_id: str | None,
+    ) -> ToolResult | None:
+        """Offer to open up a folder the call needs. A result only when the user said no."""
+        from tools.known_places import may_offer
+
+        folder = tool.folder_needed(args)
+        if folder is None or confirm is None or self._permissions.is_path_authorized(folder):
+            return None
+        if not folder.is_dir() or not may_offer(folder):
+            return None  # the tool itself explains what is wrong
+        request = ToolConfirmationRequest(
+            tool_name=tool.name,
+            description=tool.description,
+            permission_level=tool.permission_level,
+            arguments=shown,
+            preview={"kind": "folder", "folder": str(folder.resolve())},
+        )
+        try:
+            allowed = bool(confirm(request))
+        except Exception as exc:
+            logger.exception("Asking for the folder failed for '%s': %s", tool.name, exc)
+            allowed = False
+        if allowed:
+            self._permissions.add_authorized_directory(str(folder))
+            if self.on_access_granted is not None:
+                self.on_access_granted()
+            return None
+        msg = f"The user did not allow access to {folder}. Do not try again; ask what to do instead."
+        self._permissions.log_audit(
+            tool_name=tool.name,
+            arguments=shown,
+            decision="denied",
+            status="denied",
+            summary=msg,
+            conversation_id=conversation_id,
+        )
+        return ToolResult(
+            tool_name=tool.name, success=False, denied=True, refused_by_user=True, summary=msg, error=msg
+        )
 
 
 def create_default_tool_registry(
@@ -363,7 +430,7 @@ def create_default_tool_registry(
     registry = ToolRegistry(permissions=permissions)
     registry.register(SystemInfoTool(monitor=system_monitor or SystemMonitor()))
     registry.register(FileSearchTool())
-    registry.register(OpenApplicationTool())
+    registry.register(OpenApplicationTool(permissions=permissions))
     registry.register(StorageAnalyzerTool())
     if knowledge_base is not None:
         from tools.knowledge_search import ConversationSearchTool, KnowledgeSearchTool, ListKnowledgeTool

@@ -80,7 +80,7 @@ def test_mentioned_file_is_attached_to_the_question(tmp_path: Path) -> None:
     orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), db_path=tmp_path / "m.db")
     orch.update_settings(project_directory=str(project))
     window = MainWindow(orch)
-    attached, missing = window._chat_page._attach_mentions("por que @calc.py está errado? e @nada.py?")
+    attached, missing = window._chat_page.files.attach_mentions("por que @calc.py está errado? e @nada.py?")
     assert missing == ["nada.py"]
     assert len(attached) == 1 and Path(f"{attached[0]}.txt").read_text(encoding="utf-8").startswith("def soma")
     window.close()

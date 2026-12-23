@@ -1,6 +1,6 @@
 # Bardo — Roadmap
 
-> Atualizado em 19/12/2026 · versão **0.9** · cada entrega tem seu commit no git (`git log`).
+> Atualizado em 21/12/2026 · versão **1.0** · cada entrega tem seu commit no git (`git log`).
 
 ## Como ler
 
@@ -222,6 +222,19 @@ São problemas pequenos (uma função ou classe); em tarefas de projeto inteiro 
 - ✅ **Arquivos longos sem travar:** o Ollama fica em silêncio enquanto escreve um arquivo; o Bardo espera até 20 minutos, e o botão parar funciona na hora.
 
 *Integração com o MigOS foi descartada.*
+
+### ✅ Versão 1.0 — rápido, vivo e confiável
+- ✅ **Mensagem sai na hora:** lembrar de você não espera mais o modelo de busca carregar; ele aquece em segundo plano.
+- ✅ **Índice dos documentos enxuto** (medido no banco real): de 345 MB para 39 MB na memória; comparação de ~590 ms para 1 ms. A voz só carrega quando usada.
+- ✅ **Bardo redesenhado e animado em partes:** respira, pisca, segue o mouse, pena que balança, anda com suavidade; cenas novas para escrever arquivos, rodar testes, organizar pastas, comemorar e se preocupar.
+- ✅ **Início novo:** Bardo em cena e "Continue de onde parou"; telas vazias com o Bardo explicando o próximo passo.
+- ✅ **Abre o Ollama sozinho** quando ele está fechado (dá para desligar em Configurações).
+- ✅ **Acesso pedido dentro do chat:** pasta ou programa que o Bardo ainda não pode usar vira uma pergunta com Permitir / Não. "Downloads" e "Documentos" são entendidos pelo nome. Disco inteiro, Windows e pastas de senhas nunca são oferecidos.
+- ✅ **Resposta interrompida não se perde:** se a conexão cair no meio, o que já foi escrito fica na conversa.
+- ✅ **Alertas de disco e memória sem repetição:** memória no máximo uma vez por dia (e só após 5 minutos cheia), disco uma vez por semana.
+- ✅ **Pesquisa protegida:** depois de ler algo seu, uma busca com palavras que você não digitou é mostrada antes de sair do computador.
+- ✅ **Pronto para publicar:** receita do `.exe` no repositório, dependências completas, versões testadas em `constraints.txt`, README com imagens.
+- ⬜ Publicar a versão no GitHub (o aviso de versão nova só funciona depois disso) e escolher a licença.
 
 ---
 

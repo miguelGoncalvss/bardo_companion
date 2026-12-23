@@ -245,15 +245,15 @@ def test_project_bar_follows_the_conversation(tmp_path: Path) -> None:
     window = MainWindow(orch)
     page = window._chat_page
     assert page._project_bar.isHidden()
-    assert not page.set_project_folder(str(Path.home()))  # too broad
-    assert page.set_project_folder(str(root))
+    assert not page.project.set_folder(str(Path.home()))  # too broad
+    assert page.project.set_folder(str(root))
     assert not page._project_bar.isHidden() and "loja" in page._project_bar.label.text()
     workspace = orch.workspace_for(orch.context.active_conversation)
     assert workspace is not None
     orch.context.append_message(ChatMessage(role="user", content="oi"))
     workspace.begin_round()
     workspace.write("index.html", "<h1>oi</h1>")
-    page._refresh_project_bar()
+    page.project.refresh_bar()
     assert not page._project_bar.undo_button.isHidden()
     page._project_bar.undo_button.click()
     assert not (root / "index.html").exists()

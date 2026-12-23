@@ -19,13 +19,10 @@ sys.path.insert(0, str(ROOT))
 def make_icon(target: Path) -> None:
     from PySide6.QtGui import QGuiApplication
 
-    from interface.components import mascot_sprites as sprites
-    from interface.components.mascot import HEAD_ROWS, _render
+    from interface.components.bard_art import head_pixmap
 
     app = QGuiApplication.instance() or QGuiApplication([])  # noqa: F841 - QPixmap needs an app
-    rows = tuple(sprites.IDLE[HEAD_ROWS[0] : HEAD_ROWS[1]])
-    pixmap = _render(rows, 256 // len(rows[0]))
-    if not pixmap.save(str(target), "ICO"):
+    if not head_pixmap(256, square=True).save(str(target), "ICO"):
         raise SystemExit(f"Could not write icon {target}")
 
 

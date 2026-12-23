@@ -2,14 +2,13 @@
 
 The heavy lifting lives in components: HistoryPanel (conversation list), Composer
 (input + "Pensar" + send/stop), ReplyStatsTracker (per-reply metrics), ChatMessageWidget
-(one message) and build_welcome (empty state). This page coordinates them with the
-orchestrator and the background ChatStreamWorker.
+(one message) and build_welcome (empty state). Whole subjects have their own file too:
+chat_voice, chat_files, chat_tools (permissions), chat_project (BardoCode) and chat_history.
+This page coordinates them with the orchestrator and the background ChatStreamWorker.
 """
 
 from __future__ import annotations
 
-import json
-import threading
 from datetime import date
 from pathlib import Path
 from typing import cast
@@ -17,11 +16,9 @@ from typing import cast
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
-    QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QMenu,
     QMessageBox,
@@ -34,28 +31,17 @@ from PySide6.QtWidgets import (
 )
 
 from ai.schemas import GenerationStats
-from config.settings import get_user_data_dir
 from core.assistant import GenerationResult
-from core.changes import RoundChanges
-from core.context import Conversation
-from core.export import Step, conversation_to_markdown, safe_filename
 from core.orchestrator import BardoOrchestrator
-from core.permissions import ToolConfirmationRequest
 from core.states import BardoState
 from core.topics import detect_topic
 from interface.attachments import (
-    IMAGE_EXTENSIONS,
-    copy_attachment,
     is_document_file,
     is_image_file,
-    save_attachment,
-    save_document,
 )
-from interface.components.changes_card import ChangesCard
 from interface.components.chat_message import ChatMessageWidget
 from interface.components.chat_welcome import build_welcome
 from interface.components.composer import Composer
-from interface.components.confirm_card import ConfirmCard
 from interface.components.context_meter import ContextMeter
 from interface.components.history_panel import HistoryPanel
 from interface.components.icons import icon_size, make_icon, set_label_icon
@@ -64,22 +50,18 @@ from interface.components.live_stats import ReplyStatsTracker
 from interface.components.markdown_renderer import MarkdownRenderer
 from interface.components.project_bar import ProjectBar
 from interface.components.stage import STAGE_W, StageWidget
-from interface.export_pdf import markdown_to_pdf
+from interface.dates import day_label
 from interface.motion import animate_width, fade_in, fade_out, reduced_motion, slide_in, slide_out, smooth_scroll
-from interface.styles.theme import PALETTE, px, repolish, set_tone
+from interface.pages.chat_files import ChatFiles
+from interface.pages.chat_history import ChatHistory
+from interface.pages.chat_project import ChatProject
+from interface.pages.chat_tools import ChatTools
+from interface.pages.chat_voice import ChatVoice
+from interface.styles.theme import PALETTE, px, set_tone
 from interface.undo import pending_deletes
-from interface.workers import ChatStreamWorker, SpeakWorker, SummaryWorker, TranscribeWorker
-from knowledge.documents import SUPPORTED_EXTENSIONS
+from interface.workers import ChatStreamWorker, SummaryWorker
 from memory.long_term import MemoryCategory
-from tools.image_metadata import CATEGORIES, DOCUMENT_SUFFIXES, HEIC_SUFFIXES, wants_metadata_clean
-from tools.project_files import PROJECT_TOOLS, VSCode
-from tools.registry import ToolResult
-from voice.recorder import MicRecorder
-from voice.stt import SpeechToText, stt_available
-from voice.text_cleanup import speakable_text
-from voice.tts import TextToSpeech, tts_available
-
-PROJECT_TOOL_NAMES = frozenset({*(tool.name for tool in PROJECT_TOOLS), "run_project_tests"})
+from tools.image_metadata import DOCUMENT_SUFFIXES, HEIC_SUFFIXES, wants_metadata_clean
 
 
 class ChatPage(QWidget):
@@ -116,6 +98,11 @@ class ChatPage(QWidget):
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._i18n = orchestrator.i18n
+        self.voice = ChatVoice(self)
+        self.files = ChatFiles(self)
+        self.tools = ChatTools(self)
+        self.project = ChatProject(self)
+        self.history = ChatHistory(self)
         self._renderer = MarkdownRenderer()
         self._worker: ChatStreamWorker | None = None
         self._summary_worker: SummaryWorker | None = None
@@ -125,9 +112,6 @@ class ChatPage(QWidget):
         self._mood: tuple[str | None, str] = (None, "")
         self._history_forced: bool | None = None  # user's explicit show/hide, if any
         self._history_auto_visible = True
-        self._changes_cards: dict[str, ChangesCard] = {}  # by BardoCode round
-        self._confirm_card: ConfirmCard | None = None  # permission Bardo is waiting for
-        self._confirm_subject = ""
         self._history_shown = True  # where the panel is heading (it may still be sliding)
         self._band: str | None = None
         self._last_day: date | None = None  # day of the last message shown (day separators)
@@ -147,14 +131,13 @@ class ChatPage(QWidget):
 
         self._history_panel = HistoryPanel(self)
         self._history_panel.new_requested.connect(self._create_new_conversation)
-        self._history_panel.delete_requested.connect(self._delete_active_conversation)
+        self._history_panel.delete_requested.connect(self.history.delete_active)
         self._history_panel.conversation_selected.connect(self._on_conversation_selected)
-        self._history_query = ""
-        self._history_panel.search_changed.connect(self._on_history_search)
-        self._history_panel.rename_requested.connect(self._rename_conversation)
-        self._history_panel.pin_requested.connect(self._pin_conversation)
-        self._history_panel.export_requested.connect(self._export_conversation)
-        self._history_panel.delete_one_requested.connect(self._delete_conversation_by_id)
+        self._history_panel.search_changed.connect(self.history.search)
+        self._history_panel.rename_requested.connect(self.history.rename)
+        self._history_panel.pin_requested.connect(self.history.pin)
+        self._history_panel.export_requested.connect(self.history.export)
+        self._history_panel.delete_one_requested.connect(self.history.delete)
         root_layout.addWidget(self._history_panel)
         self._root_layout = root_layout
         # Behind the history drawer: dims the chat; a click closes the drawer.
@@ -200,7 +183,7 @@ class ChatPage(QWidget):
         self._stage = StageWidget(self._scroll_area, reduce_motion=reduced_motion())
         self._stage.hide()
         self.topic_changed.connect(self._stage.set_accessory)
-        self._stage.files_dropped.connect(self._clean_dropped_files)
+        self._stage.files_dropped.connect(self.files.clean_dropped_files)
         self._stage.setToolTip(self._i18n.t("stage.tooltip"))
         self._messages_outer.installEventFilter(self)
         # The visible area shrinks when a notice ("Usando: …") shows below it: follow it.
@@ -215,6 +198,8 @@ class ChatPage(QWidget):
         self._scroll_timer.timeout.connect(self._glide_to_bottom)
         self._viewport = self._scroll_area.viewport()
         self._viewport.installEventFilter(self)
+        self._scroll_area.verticalScrollBar().valueChanged.connect(self._schedule_place_stage)
+        self._scroll_area.verticalScrollBar().rangeChanged.connect(self._schedule_place_stage)
         # The margin is where the reading column sits: re-check when it moves or resizes.
         self._messages_container.installEventFilter(self)
 
@@ -264,10 +249,10 @@ class ChatPage(QWidget):
         self._composer.input.textChanged.connect(self._on_input_text_changed)
         self._composer.think_button.setChecked(self._orchestrator.settings.think_enabled)
         self._composer.think_button.toggled.connect(self._on_think_toggled)
-        self._composer.attach_requested.connect(self._on_attach_clicked)
-        self._composer.input.image_pasted.connect(self._attach_image)
+        self._composer.attach_requested.connect(self.files.on_attach_clicked)
+        self._composer.input.image_pasted.connect(self.files.attach_image)
         self._composer.input.page_requested.connect(self.scroll_messages)
-        self._setup_voice()
+        self.voice.setup()
         self.setAcceptDrops(True)
         # "Perguntando só sobre <documento>" — shown while the chat is focused on one document.
         self._scope_bar = QFrame(self)
@@ -288,9 +273,9 @@ class ChatPage(QWidget):
         self._scope_bar.hide()
         chat_col.addLayout(self._centered(self._scope_bar))
         self._project_bar = ProjectBar(self._i18n, self)
-        self._project_bar.open_requested.connect(self._open_project_in_vscode)
-        self._project_bar.undo_requested.connect(self._undo_project_round)
-        self._project_bar.leave_requested.connect(lambda: self.set_project_folder(""))
+        self._project_bar.open_requested.connect(self.project.open_in_vscode)
+        self._project_bar.undo_requested.connect(self.project.undo_round)
+        self._project_bar.leave_requested.connect(lambda: self.project.set_folder(""))
         chat_col.addLayout(self._centered(self._project_bar))
         chat_col.addLayout(self._centered(self._composer))  # aligned with the message column
         # Short aliases used across the page (and by tests).
@@ -298,7 +283,7 @@ class ChatPage(QWidget):
         self._think_btn = self._composer.think_button
         self._code_btn = self._composer.code_button
         self._code_btn.toggled.connect(lambda _on: self._refresh_code_button())
-        self._composer.folder_button.clicked.connect(self._pick_project_folder)
+        self._composer.folder_button.clicked.connect(self.project.pick_folder)
 
         self._composer_hint = QLabel(self)
         self._composer_hint.setObjectName("ComposerHint")
@@ -308,7 +293,7 @@ class ChatPage(QWidget):
         root_layout.addLayout(chat_col, stretch=1)
 
         self.retranslate()
-        self._refresh_history_list()
+        self.history.refresh()
         self._render_active_conversation()
         pending_deletes().changed.connect(self._on_pending_changed)
 
@@ -364,8 +349,8 @@ class ChatPage(QWidget):
         self._export_md_action = self._more_menu.addAction("", lambda: self._export_active("md"))
         self._export_pdf_action = self._more_menu.addAction("", lambda: self._export_active("pdf"))
         self._more_menu.addSeparator()
-        self._clear_action = self._more_menu.addAction("", self._clear_current_conversation)
-        self._delete_action = self._more_menu.addAction("", self._delete_active_conversation)
+        self._clear_action = self._more_menu.addAction("", self.history.clear_current)
+        self._delete_action = self._more_menu.addAction("", self.history.delete_active)
         self._more_btn.clicked.connect(self._show_more_menu)
         bar.addWidget(self._more_btn)
         return self._header_bar
@@ -381,12 +366,12 @@ class ChatPage(QWidget):
             self._orchestrator.update_settings(auto_scroll=checked)
 
     def _export_active(self, fmt: str) -> None:
-        self._export_conversation(self._orchestrator.context.active_conversation.id, fmt)
+        self.history.export(self._orchestrator.context.active_conversation.id, fmt)
 
     def _rename_active_conversation(self) -> None:
         conv = self._orchestrator.context.active_conversation
         if conv.messages and not self._is_generating():
-            self._rename_conversation(conv.id)
+            self.history.rename(conv.id)
             self._refresh_header_title()
 
     def _refresh_header_title(self) -> None:
@@ -459,8 +444,9 @@ class ChatPage(QWidget):
 
     # Gap kept between the stage and the window edge / the messages.
     STAGE_MARGIN = 6
+    STAGE_SCALES = (6, 4, 3)  # screen pixels per stage unit, the largest that fits
 
-    def _schedule_place_stage(self) -> None:
+    def _schedule_place_stage(self, *_scroll: int) -> None:
         """Place the stage once the current burst of layout changes is over."""
         timer = getattr(self, "_stage_timer", None)
         if timer is not None and not timer.isActive():  # restarting could postpone it forever
@@ -471,24 +457,57 @@ class ChatPage(QWidget):
         smooth_scroll(bar, bar.maximum())
 
     def _place_stage(self) -> None:
-        """Show the stage in the left margin when it fits (at a crisp integer scale)."""
+        """Bardo's stage goes in the left margin; without one, on top of the message box."""
         stage = getattr(self, "_stage", None)
         if stage is None:
             return
-        gutter = self._messages_container.x()
-        scale = min(4, (gutter - 2 * self.STAGE_MARGIN) // STAGE_W)
-        wanted = self._orchestrator.settings.mascot_stage and bool(self._message_widgets) and scale >= 2
-        if not wanted:
+        if not (self._orchestrator.settings.mascot_stage and self._message_widgets):
             stage.hide()
+            self._reserve_for_stage(0)
             return
-        if scale != stage.scale:
-            stage.set_scale(scale)
         viewport = self._scroll_area.viewport().geometry()
-        x = viewport.x() + max(self.STAGE_MARGIN, (gutter - stage.width()) // 2)
-        y = viewport.y() + viewport.height() - stage.height() - self.STAGE_MARGIN
-        stage.move(x, y)
-        stage.show()  # no fade: an opacity effect on this translucent overlay is fragile in Qt
-        stage.raise_()
+        gutter = self._messages_container.x()
+        scale = next((s for s in self.STAGE_SCALES if gutter >= STAGE_W * s + 2 * self.STAGE_MARGIN), 0)
+        if scale == 6 and viewport.height() < 640:
+            scale = 4
+        if scale:
+            width, height = stage.size_for(scale, compact=False)
+            x = viewport.x() + max(self.STAGE_MARGIN, (gutter - width) // 2)
+            self._reserve_for_stage(0)
+            in_view = True
+        else:
+            # No margin to stand in: he stands on the message box, at the end of the chat.
+            scale = 3
+            width, height = stage.size_for(scale, compact=True)
+            x = viewport.x() + self._messages_container.geometry().right() - width - 8
+            if viewport.height() < height * 3:
+                stage.hide()
+                self._reserve_for_stage(0)
+                return
+            self._reserve_for_stage(height)
+            bar = self._scroll_area.verticalScrollBar()
+            in_view = bar.maximum() - bar.value() <= height // 2  # reading further up: out of the way
+        compact = width != stage.size_for(scale, compact=False)[0]
+        if (scale, compact) != (stage.scale, stage.compact):
+            stage.set_scale(scale, compact)
+        margin = 0 if compact else self.STAGE_MARGIN
+        stage.move(x, viewport.y() + viewport.height() - height - margin)
+        if in_view:
+            stage.step_in()
+            stage.raise_()
+        else:
+            stage.step_out()
+
+    def _reserve_for_stage(self, height: int) -> None:
+        """Blank space under the last message, so the bard never covers any text."""
+        margins = self._messages_layout.contentsMargins()
+        if margins.bottom() == 8 + height:
+            return
+        bar = self._scroll_area.verticalScrollBar()
+        at_end = bar.value() >= bar.maximum() - 4
+        self._messages_layout.setContentsMargins(margins.left(), margins.top(), margins.right(), 8 + height)
+        if at_end:
+            self._scroll_timer.start()
 
     @property
     def stage(self) -> StageWidget:
@@ -604,7 +623,7 @@ class ChatPage(QWidget):
         finally:
             btn.blockSignals(False)
         self._refresh_think_button()
-        self._refresh_attach_button()
+        self.files.refresh_attach_button()
 
     def _refresh_think_button(self) -> None:
         btn = self._think_btn
@@ -692,7 +711,7 @@ class ChatPage(QWidget):
                 return
         message = messages[index]
         self._orchestrator.context.truncate_from(index)
-        self._refresh_history_list()
+        self.history.refresh()
         self._render_active_conversation()
         self._input_edit.setPlainText(message.content)
         self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
@@ -738,122 +757,6 @@ class ChatPage(QWidget):
         self._pending_suggestion = None
         self._suggestion_bar.setVisible(False)
 
-    # ----- voice -------------------------------------------------------------------------
-
-    def _setup_voice(self) -> None:
-        settings = self._orchestrator.settings
-        self._stt = SpeechToText(settings.stt_model) if stt_available() else None
-        self._tts = TextToSpeech(get_user_data_dir() / "voices", settings.language) if tts_available() else None
-        self._recorder = MicRecorder() if self._stt is not None else None
-        self._transcriber: TranscribeWorker | None = None
-        self._speaker: SpeakWorker | None = None
-        self._speaking_bubble: ChatMessageWidget | None = None
-        self._mic_btn = QPushButton(self._composer)
-        self._mic_btn.setObjectName("IconButton")
-        self._mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._mic_btn.setIcon(make_icon("mic", PALETTE["text_secondary"], 17))
-        self._mic_btn.setIconSize(icon_size(17))
-        self._mic_btn.setFixedSize(px(30), px(30))
-        self._mic_btn.pressed.connect(self._on_mic_pressed)
-        self._mic_btn.released.connect(self._on_mic_released)
-        self._mic_btn.setVisible(self._recorder is not None)
-        self._composer.extra_left.addWidget(self._mic_btn)
-
-    def sync_voice_settings(self) -> None:
-        settings = self._orchestrator.settings
-        if self._stt is not None and self._stt.model_size != settings.stt_model:
-            self._stt = SpeechToText(settings.stt_model)
-        if self._tts is not None:
-            self._tts.language = settings.language
-
-    def _on_mic_pressed(self) -> None:
-        if self._recorder is None or self._transcriber is not None:
-            return
-        try:
-            self._recorder.start()
-        except Exception as exc:
-            self._show_notice(self._i18n.t("voice.mic_error", error=str(exc)), "warning")
-            return
-        self._mic_btn.setProperty("recording", True)
-        repolish(self._mic_btn)
-        self._set_mood("listening")
-
-    def _on_mic_released(self) -> None:
-        if self._recorder is None or not self._recorder.recording:
-            return
-        audio = self._recorder.stop()
-        self._mic_btn.setProperty("recording", False)
-        repolish(self._mic_btn)
-        self._show_notice(self._i18n.t("voice.transcribing"), "info")
-        language = "pt" if self._i18n.language.startswith("pt") else "en"
-        self._transcriber = TranscribeWorker(self._stt, audio, language, parent=self)
-        self._transcriber.done.connect(self._on_transcribed)
-        self._transcriber.failed.connect(self._on_stt_failed)
-        self._transcriber.finished.connect(self._on_transcriber_finished)
-        self._transcriber.start()
-
-    def _on_transcribed(self, text: str) -> None:
-        self._memory_notice.setVisible(False)
-        if not text:
-            self._show_notice(self._i18n.t("voice.nothing_heard"), "warning")
-            self._set_mood(None)
-            return
-        current = self._composer.text().strip()
-        self._input_edit.setPlainText(f"{current} {text}".strip())
-        self._input_edit.moveCursor(self._input_edit.textCursor().MoveOperation.End)
-        if self._orchestrator.settings.auto_send_dictation:
-            self._on_send_clicked()
-
-    def _on_stt_failed(self, error: str) -> None:
-        self._show_notice(self._i18n.t("voice.stt_error", error=error), "warning")
-        self._set_mood(None)
-
-    def _on_tts_failed(self, error: str) -> None:
-        self._show_notice(self._i18n.t("voice.tts_error", error=error), "warning")
-
-    def _on_transcriber_finished(self) -> None:
-        if self._transcriber is not None:
-            self._transcriber.deleteLater()
-            self._transcriber = None
-
-    def _toggle_speak(self, bubble: ChatMessageWidget) -> None:
-        stopping_same = self._speaker is not None and self._speaking_bubble is bubble
-        self._stop_speaking()
-        if stopping_same or self._tts is None:
-            return
-        text = speakable_text(bubble.content, self._i18n.t("voice.code_placeholder"))
-        if not text:
-            return
-        if not self._tts.is_installed():
-            self._show_notice(self._i18n.t("voice.downloading_voice"), "info")
-        self._speaking_bubble = bubble
-        self._set_speaking_ui(bubble, True)
-        self._speaker = SpeakWorker(self._tts, text, parent=self)
-        self._speaker.failed.connect(self._on_tts_failed)
-        self._speaker.finished.connect(self._on_speaker_finished)
-        self._set_mood("writing")
-        self._speaker.start()
-
-    def _stop_speaking(self) -> None:
-        if self._speaker is not None:
-            self._speaker.stop()
-
-    def _on_speaker_finished(self) -> None:
-        if self._speaking_bubble is not None:
-            self._set_speaking_ui(self._speaking_bubble, False)
-        self._speaking_bubble = None
-        if self._speaker is not None:
-            self._speaker.deleteLater()
-            self._speaker = None
-        if not self._is_generating():
-            self._set_mood(None)
-
-    @staticmethod
-    def _set_speaking_ui(bubble: ChatMessageWidget, speaking: bool) -> None:
-        if bubble.speak_button is not None:
-            bubble.speak_button.setProperty("speaking", speaking)
-            repolish(bubble.speak_button)
-
     NOTICE_SECONDS = 8
 
     def _reveal_notice(self) -> None:
@@ -872,47 +775,7 @@ class ChatPage(QWidget):
         set_tone(self._memory_notice, tone)
         self._reveal_notice()
 
-    # ----- image attachments --------------------------------------------------------
-
-    def _vision_allowed(self) -> bool:
-        return self._orchestrator.model_manager.supports_vision() is not False
-
-    def _attach_image(self, source) -> None:
-        if not self._vision_allowed():
-            # The model can't see it, but Bardo can still strip its metadata.
-            self._show_notice(
-                self._i18n.t("chat.attach_no_vision_clean", model=self._orchestrator.model_manager.active_model),
-                "warning",
-            )
-        path = save_attachment(source)
-        if path:
-            self._composer.add_attachment(path)
-
-    def _attach_file(self, file: str) -> None:
-        """Route a dropped/picked file: images to vision, documents to text extraction."""
-        if is_image_file(file):
-            self._attach_image(file)
-        elif is_document_file(file):
-            path = save_document(file)
-            if path:
-                self._composer.add_attachment(path)
-            else:
-                self._show_notice(self._i18n.t("chat.attach_no_text", name=Path(file).name), "warning")
-        elif Path(file).suffix.lower() in HEIC_SUFFIXES:
-            # iPhone photo: the model cannot see it, but its metadata can be stripped.
-            path = copy_attachment(file)
-            if path:
-                self._composer.add_attachment(path)
-        else:
-            self._show_notice(self._i18n.t("chat.attach_unsupported", name=Path(file).name), "warning")
-
-    def _on_attach_clicked(self) -> None:
-        patterns = " ".join(f"*{ext}" for ext in sorted({*IMAGE_EXTENSIONS, *SUPPORTED_EXTENSIONS, *HEIC_SUFFIXES}))
-        files, _ = QFileDialog.getOpenFileNames(
-            self, self._i18n.t("chat.attach_title"), "", f"{self._i18n.t('chat.attach_filter')} ({patterns})"
-        )
-        for file in files:
-            self._attach_file(file)
+    # ----- files dropped on the chat -------------------------------------------------
 
     def dragEnterEvent(self, event) -> None:
         mime = event.mimeData()
@@ -927,22 +790,11 @@ class ChatPage(QWidget):
     def dropEvent(self, event) -> None:
         mime = event.mimeData()
         if mime.hasImage() and not mime.urls():
-            self._attach_image(mime.imageData())
+            self.files.attach_image(mime.imageData())
         for url in mime.urls():
             if url.isLocalFile():
-                self._attach_file(url.toLocalFile())
+                self.files.attach_file(url.toLocalFile())
         event.acceptProposedAction()
-
-    def _refresh_attach_button(self) -> None:
-        vision = self._orchestrator.model_manager.supports_vision()
-        button = self._composer.attach_button
-        button.setEnabled(True)  # documents work with any model
-        model = self._orchestrator.model_manager.active_model
-        button.setToolTip(
-            self._i18n.t("chat.attach_tooltip")
-            if vision is not False
-            else self._i18n.t("chat.attach_tooltip_docs_only", model=model)
-        )
 
     # ----- mascot mood -----------------------------------------------------------
 
@@ -983,7 +835,7 @@ class ChatPage(QWidget):
         if self._is_generating():
             return
         self._on_conversation_selected(conversation_id)
-        self._refresh_history_list()
+        self.history.refresh()
 
     def focus_regions(self) -> list[QWidget]:
         """Areas F6 cycles through, in reading order."""
@@ -1036,18 +888,18 @@ class ChatPage(QWidget):
             self._worker.wait(timeout_ms)
         if self._summary_worker is not None and self._summary_worker.isRunning():
             self._summary_worker.wait(timeout_ms)
-        self._stop_speaking()
-        if self._speaker is not None:
-            self._speaker.wait(timeout_ms)
-        if self._recorder is not None and self._recorder.recording:
-            self._recorder.stop()
-        if self._transcriber is not None:
-            self._transcriber.wait(timeout_ms)
+        self.voice.stop_speaking()
+        if self.voice.speaker is not None:
+            self.voice.speaker.wait(timeout_ms)
+        if self.voice.recorder is not None and self.voice.recorder.recording:
+            self.voice.recorder.stop()
+        if self.voice.transcriber is not None:
+            self.voice.transcriber.wait(timeout_ms)
 
     def sync_settings(self) -> None:
         """Reflect updated settings such as active model or auto-scroll preference."""
         self.sync_thinking_support()
-        self.sync_voice_settings()
+        self.voice.sync_settings()
         self._model_badge.setText(self._orchestrator.model_manager.active_model)
         self._refresh_context_meter()
         self._auto_scroll_action.setChecked(self._orchestrator.settings.auto_scroll)
@@ -1064,7 +916,7 @@ class ChatPage(QWidget):
         text = self._composer.text().strip()
         attached = self._composer.image_attachments()
         files = self._composer.file_attachments()
-        mentioned, missing = self._attach_mentions(text)
+        mentioned, missing = self.files.attach_mentions(text)
         files = [*files, *mentioned]
         if missing:
             self._show_notice(
@@ -1072,9 +924,9 @@ class ChatPage(QWidget):
             )
         cleanable = [f for f in files if Path(f).suffix.lower() in DOCUMENT_SUFFIXES | HEIC_SUFFIXES]
         if (attached or cleanable) and wants_metadata_clean(text):
-            self._clean_images_turn(text, attached, cleanable)
+            self.files.clean_images_turn(text, attached, cleanable)
             return
-        images = attached if self._vision_allowed() else []
+        images = attached if self.files.vision_allowed() else []
         if attached and not images:
             self._show_notice(
                 self._i18n.t("chat.attach_no_vision", model=self._orchestrator.model_manager.active_model), "warning"
@@ -1087,7 +939,7 @@ class ChatPage(QWidget):
 
     def _start_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
         """Show the user's message and stream Bardo's reply to it."""
-        self._commit_pending_clear()  # the new message must not be cleared with the old ones
+        self.history.commit_pending_clear()  # the new message must not be cleared with the old ones
         self._refresh_topic(pending_text=text)
         self._idle_reset_timer.stop()
         self._hide_suggestion()
@@ -1139,121 +991,21 @@ class ChatPage(QWidget):
             images=images,
             files=files or [],
             model=route.model,
+            ensure=self._orchestrator.ensure_ollama,
         )
+        self._worker.opening_ollama.connect(self._on_opening_ollama)
         self._worker.chunk_received.connect(self._on_chunk_received)
         self._worker.thinking_received.connect(self._on_thinking_received)
-        self._worker.tool_started.connect(self._on_tool_started)
-        self._worker.tool_finished.connect(self._on_tool_finished)
-        self._worker.confirmation_requested.connect(self._on_tool_confirmation_requested)
+        self._worker.tool_started.connect(self.tools.on_tool_started)
+        self._worker.tool_finished.connect(self.tools.on_tool_finished)
+        self._worker.confirmation_requested.connect(self.tools.on_confirmation_requested)
         self._worker.finished_reply.connect(self._on_generation_finished)
         self._worker.failed.connect(self._on_generation_failed)
         self._worker.finished.connect(self._on_worker_thread_done)
         self._worker.start()
 
-    # ----- "tira os metadados": answered here, without the model -----------------------
-
-    def _clean_images_turn(self, text: str, images: list[str], files: list[str] | None = None) -> None:
-        """Strip the metadata of the attached images and hand the clean copies back."""
-        self._commit_pending_clear()
-        self._refresh_topic(pending_text=text)
-        self._idle_reset_timer.stop()
-        self._hide_suggestion()
-        self._error_banner.setVisible(False)
-        self._memory_notice.setVisible(False)
-        self._composer.clear_silently()
-        self._composer.clear_attachments()
-        if not self._message_widgets:
-            self._clear_message_widgets()
-        self._maybe_day_separator(None)
-        self._insert_bubble(self._make_bubble("user", text, images=images, files=files or []))
-
-        result, answer = self._orchestrator.clean_attached_images(text, images, self._clean_reply, files=files)
-        self._stage.flash_scene("polish" if result.success else "error")
-        bubble = self._make_bubble("assistant", answer.content, message=answer)
-        self._insert_bubble(bubble)
-        bubble.set_sources(answer.sources, self._i18n.t("chat.sources"))
-        self._orchestrator.activity_log.record(
-            "home.activity.tool_executed",
-            BardoState.SUCCESS if result.success else BardoState.ERROR,
-            tool=self._tool_label(result.tool_name),
-            status=self._i18n.t(f"tools.audit.status.{'success' if result.success else 'error'}"),
-        )
-        self._set_mood(None)
-        self._orchestrator.set_state(BardoState.SUCCESS if result.success else BardoState.IDLE)
-        self._idle_reset_timer.start()
-        self._refresh_history_list()
-        self._refresh_context_meter()
-        self._scroll_to_bottom()
-        self.tools_updated.emit()
-
-    def _mention_roots(self) -> list[Path]:
-        settings = self._orchestrator.settings
-        folders = [settings.project_directory, *settings.knowledge_directories]
-        roots = [Path(f).expanduser() for f in folders if f.strip()]
-        roots += self._orchestrator.permissions.authorized_directories
-        unique: list[Path] = []
-        for root in roots:
-            if root.is_dir() and root not in unique:
-                unique.append(root)
-        return unique
-
-    def _attach_mentions(self, text: str) -> tuple[list[str], list[str]]:
-        """Files named as "@arquivo.py" in the message, read from the folders you allowed."""
-        from interface.mentions import find_mentions, readable, resolve
-
-        names = find_mentions(text)
-        if not names:
-            return [], []
-        roots = self._mention_roots()
-        attached: list[str] = []
-        missing: list[str] = []
-        for name in names:
-            path = resolve(name, roots)
-            copy = save_document(path) if path is not None and readable(path) else None
-            if copy:
-                attached.append(copy)
-            else:
-                missing.append(name)
-        return attached, missing
-
-    def _clean_dropped_files(self, paths: list[str]) -> None:
-        """Files dropped on the mascot: clean their metadata right away."""
-        if self._is_generating():
-            return
-        images: list[str] = []
-        documents: list[str] = []
-        for path in paths:
-            if is_image_file(path):
-                copy = save_attachment(path)
-                if copy:
-                    images.append(copy)
-            else:
-                copy = save_document(path) or copy_attachment(path)
-                if copy:
-                    documents.append(copy)
-        if images or documents:
-            self._clean_images_turn(self._i18n.t("chat.drop_clean_prompt"), images, documents)
-
-    def _clean_reply(self, result: ToolResult) -> str:
-        """Bardo's answer after cleaning images (Markdown)."""
-        t = self._i18n.t
-        if result.denied:
-            return t("clean.reply.disabled")
-        data = result.data
-        lines: list[str] = []
-        cleaned = data.get("items", [])
-        if cleaned:
-            removed = [t(f"clean.cat.{cat}") for cat in CATEGORIES if cat in data.get("removed", [])]
-            lines.append(
-                t("clean.reply.done_one" if len(cleaned) == 1 else "clean.reply.done_many", count=len(cleaned))
-            )
-            lines.append(t("clean.reply.removed", items=", ".join(removed)) if removed else t("clean.reply.nothing"))
-            lines.append(t("clean.reply.where", folder=data.get("folder", "")))
-        for problem in data.get("problems", []):
-            lines.append(t("clean.reply.problem", name=problem.get("name", ""), error=problem.get("error", "")))
-        if not cleaned:
-            lines.append(t("clean.reply.failed"))
-        return "\n\n".join(lines)
+    def _on_opening_ollama(self) -> None:
+        self._show_notice(self._i18n.t("connection.opening_long"), "info")
 
     def _on_thinking_received(self, delta: str) -> None:
         bubble = self._active_assistant_bubble
@@ -1325,8 +1077,8 @@ class ChatPage(QWidget):
 
         self._active_assistant_bubble = None
         self._set_generating_ui(False)
-        self._show_latest_changes()
-        self._refresh_history_list()
+        self.project.show_latest_changes()
+        self.history.refresh()
         self._scroll_to_bottom()
 
         if result.saved_memories:
@@ -1350,10 +1102,10 @@ class ChatPage(QWidget):
         if (
             bubble is not None
             and not result.cancelled
-            and self._tts is not None
+            and self.voice.tts is not None
             and self._orchestrator.settings.auto_speak_replies
         ):
-            self._toggle_speak(bubble)
+            self.voice.toggle_speak(bubble)
 
         if result.cancelled:
             self._orchestrator.set_state(BardoState.IDLE)
@@ -1378,8 +1130,8 @@ class ChatPage(QWidget):
 
         self._active_assistant_bubble = None
         self._set_generating_ui(False)
-        self._show_latest_changes()
-        self._refresh_history_list()
+        self.project.show_latest_changes()
+        self.history.refresh()
 
         self._error_label.setText(f"{self._i18n.t('chat.error_prefix')} {error_message}")
         self.reply_failed.emit(error_message)
@@ -1418,111 +1170,6 @@ class ChatPage(QWidget):
             self._summary_worker.deleteLater()
             self._summary_worker = None
 
-    # ----- tools -------------------------------------------------------------------
-
-    SEARCH_TOOLS = ("search_knowledge", "list_knowledge_documents", "search_conversations", "web_search")
-
-    def _tool_label(self, tool_name: str) -> str:
-        key = f"tools.name.{tool_name}"
-        label = self._i18n.t(key)
-        return tool_name if label == key else label
-
-    def _on_tool_started(self, tool_name: str, args: object) -> None:
-        self._set_mood("searching" if tool_name in self.SEARCH_TOOLS else "tool", tool_name)
-        self._stage.tool_started(tool_name)
-        self._orchestrator.set_state(BardoState.EXECUTING)
-        path = args.get("path") if isinstance(args, dict) and tool_name in PROJECT_TOOL_NAMES else None
-        label = self._tool_label(tool_name) + (f" · {str(path)[:80]}" if path else "")
-        self._stream_status.setText(self._i18n.t("chat.tool_executing", tool=label))
-        self._stream_status.setVisible(True)
-
-    def _on_tool_finished(self, result: ToolResult) -> None:
-        if result.success and self._active_assistant_bubble is not None:
-            # Screenshots and clean copies of photos show in the reply as thumbnails.
-            image = result.data.get("image_path")
-            shown = ([str(image)] if image else []) + [str(p) for p in result.data.get("clean_images", [])]
-            if shown:
-                self._active_assistant_bubble.add_images(shown)
-        status_key = "denied" if result.denied else ("success" if result.success else "error")
-        self._orchestrator.activity_log.record(
-            "home.activity.tool_executed",
-            BardoState.SUCCESS if result.success else BardoState.ERROR,
-            tool=result.tool_name,
-            status=self._i18n.t(f"tools.audit.status.{status_key}"),
-        )
-        self._memory_notice.setText(
-            self._i18n.t(
-                "chat.tool_used" if result.success else ("chat.tool_denied" if result.denied else "chat.tool_failed"),
-                tool=self._tool_label(result.tool_name),
-            )
-        )
-        set_tone(self._memory_notice, "success" if result.success else "warning")
-        if result.success and result.omitted:
-            self._memory_notice.setText(
-                self._i18n.t("chat.tool_trimmed", tool=self._tool_label(result.tool_name), omitted=result.omitted)
-            )
-            set_tone(self._memory_notice, "info")
-        self._reveal_notice()
-        self._orchestrator.set_state(BardoState.THINKING)
-        self._set_mood("thinking")
-        self._stream_status.setVisible(False)
-        self.tools_updated.emit()
-
-    def _on_tool_confirmation_requested(
-        self,
-        req: ToolConfirmationRequest,
-        wait_event: threading.Event,
-        decision_box: list[bool],
-    ) -> None:
-        """Ask inside the conversation, under the reply being written."""
-        t = self._i18n.t
-        label = self._tool_label(req.tool_name)
-        if req.preview:
-            what = req.preview.get("command", "")
-            details, note = req.preview.get("folder", ""), t("project.run_note")
-            title = t("project.run_title")
-        else:
-            item = f"tools.item.{req.tool_name}.name"
-            name = t(item)
-            title = t("chat.confirm.title", tool=label if name == item else name)
-            what, details, note = self._readable_arguments(req.arguments), "", ""
-        card = ConfirmCard(
-            title, what, details, note, allow=t("chat.confirm.allow"), deny=t("chat.confirm.deny"), parent=self
-        )
-        self._confirm_card = card
-
-        def answer(allowed: bool) -> None:
-            decision_box[0] = allowed
-            self._settle_confirmation("allowed" if allowed else "denied")
-            wait_event.set()
-
-        card.answered.connect(answer)
-        self._confirm_subject = " ".join((what if req.preview else title).split())[:120]
-        self._messages_layout.insertWidget(max(0, self._messages_layout.count() - 1), card)
-        card.appear()
-        self._stream_status.setText(t("chat.confirm.waiting"))
-        self._scroll_timer.start()  # always bring the question into view, even with auto-scroll off
-        self.attention_requested.emit(title, self._confirm_subject)
-
-    @staticmethod
-    def _readable_arguments(arguments: dict) -> str:
-        """The request in plain lines; long texts are cut, saying how long they are."""
-        lines = []
-        for key, value in arguments.items():
-            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-            if value in (None, "", [], {}):
-                continue
-            if len(text) > 600:
-                text = f"{text[:600]}… ({len(text)})"
-            lines.append(f"{key}: {text}")
-        return "\n".join(lines)
-
-    def _settle_confirmation(self, outcome: str) -> None:
-        card, self._confirm_card = self._confirm_card, None
-        if card is not None:
-            card.settle(self._i18n.t(f"chat.confirm.{outcome}", what=self._confirm_subject))
-            self._stream_status.setText(self._i18n.t("chat.confirm.going_on"))
-
     # ----- conversations -------------------------------------------------------------
 
     def _return_to_idle_if_success(self) -> None:
@@ -1535,86 +1182,13 @@ class ChatPage(QWidget):
         self._history_panel.set_busy(generating)
         self._title_label.setEnabled(not generating)
         if not generating:  # finished or stopped with the question still open
-            self._settle_confirmation("cancelled")
-        self._refresh_project_bar()
+            self.tools.settle_confirmation("cancelled")
+        self.project.refresh_bar()
         if generating:
             self._project_bar.set_busy(True)
             self._composer.folder_button.setEnabled(False)
         # Progress lives in the reply's own stats line.
         self._stream_status.setVisible(False)
-
-    # ----- BardoCode: the project folder of this conversation -----------------------------
-
-    def _pick_project_folder(self) -> None:
-        """The user (never the model) says where BardoCode may work."""
-        if self._is_generating():
-            return
-        current = self._orchestrator.context.active_conversation.workspace
-        start = current or self._orchestrator.settings.project_directory or str(Path.home() / "Documents")
-        folder = QFileDialog.getExistingDirectory(self, self._i18n.t("project.pick_title"), start)
-        if folder:
-            self.set_project_folder(folder)
-
-    def set_project_folder(self, folder: str) -> bool:
-        """Use ``folder`` in this conversation ("" leaves it)."""
-        if self._is_generating():
-            return False
-        problem = self._orchestrator.choose_workspace(folder)
-        if problem is not None:
-            self._show_notice(self._i18n.t(f"project.problem.{problem}"), "warning")
-            return False
-        self._refresh_project_bar()
-        self.focus_composer()
-        return True
-
-    def _refresh_project_bar(self) -> None:
-        conversation = self._orchestrator.context.active_conversation
-        workspace = self._orchestrator.workspace_for(conversation)
-        busy = self._is_generating()
-        self._composer.folder_button.setEnabled(not busy)
-        if workspace is not None:
-            self._project_bar.show_project(workspace.root, workspace.last_round_size(), workspace.can_undo, busy)
-        elif conversation.workspace:
-            self._project_bar.show_missing(Path(conversation.workspace))
-        else:
-            self._project_bar.hide()
-
-    def _open_project_in_vscode(self) -> None:
-        workspace = self._orchestrator.workspace_for(self._orchestrator.context.active_conversation)
-        if workspace is not None and not VSCode.open(workspace.root):
-            self._show_notice(self._i18n.t("project.no_vscode"), "warning")
-
-    def _undo_project_round(self) -> None:
-        workspace = self._orchestrator.workspace_for(self._orchestrator.context.active_conversation)
-        if workspace is None or self._is_generating():
-            return
-        try:
-            report = workspace.undo_last()
-        except (OSError, ValueError) as exc:
-            self._show_notice(self._i18n.t("project.undo_failed", error=str(exc)), "warning")
-            return
-        if report is not None:
-            text = self._i18n.t("project.undone", restored=len(report.restored), removed=len(report.removed))
-            if report.kept:
-                text += " " + self._i18n.t("project.undo_kept", names=", ".join(report.kept[:5]))
-            self._show_notice(text, "warning" if report.kept else "success")
-            card = self._changes_cards.pop(report.round_id, None)
-            if card is not None:
-                card.mark_undone()
-        self._refresh_project_bar()
-
-    def _show_changes(self, changes: RoundChanges) -> None:
-        if changes.id not in self._changes_cards:
-            card = ChangesCard(changes, self._i18n, self._messages_container)
-            self._changes_cards[changes.id] = card
-            self._messages_layout.insertWidget(max(0, self._messages_layout.count() - 1), card)
-
-    def _show_latest_changes(self) -> None:
-        """Under the reply that just ended (or was stopped): the files it changed."""
-        workspace = self._orchestrator.workspace_for(self._orchestrator.context.active_conversation)
-        changes = workspace.changes_of(workspace.round_id) if workspace is not None and workspace.round_id else None
-        if changes is not None:
-            self._show_changes(changes)
 
     # ----- asking about one document ---------------------------------------------------
 
@@ -1643,152 +1217,23 @@ class ChatPage(QWidget):
         self.set_document_scope(None)
         if self._drawer:
             self._close_drawer()
-        self._commit_pending_clear()
+        self.history.commit_pending_clear()
         self._orchestrator.context.create_conversation(persist=False)
         self._error_banner.setVisible(False)
-        self._refresh_history_list()
-        self._render_active_conversation()
-
-    def _clear_current_conversation(self) -> None:
-        """The messages vanish at once; "Desfazer" brings them back for a few seconds."""
-        conv = self._orchestrator.context.active_conversation
-        if not conv.messages:
-            return
-
-        def commit() -> None:
-            if self._orchestrator.context.active_conversation.id == conv.id:
-                self._orchestrator.context.clear_active_conversation()
-            self._refresh_history_list()
-
-        self._error_banner.setVisible(False)
-        pending_deletes().schedule(f"clear:{conv.id}", self._i18n.t("undo.chat_cleared"), commit)
-
-    def _commit_pending_clear(self) -> None:
-        """Sending, switching or leaving a chat makes a pending "Limpar" final first."""
-        conv_id = self._orchestrator.context.active_conversation.id
-        pending_deletes().commit_now(f"clear:{conv_id}")
-
-    def _delete_active_conversation(self) -> None:
-        active = self._orchestrator.context.active_conversation
-        if active.messages:
-            self._delete_conversation_by_id(active.id)
-            return
-        self._orchestrator.context.delete_conversation(active.id)
-        self._error_banner.setVisible(False)
-        self._refresh_history_list()
+        self.history.refresh()
         self._render_active_conversation()
 
     def _on_conversation_selected(self, conversation_id: str) -> None:
         self.set_document_scope(None)
         if self._drawer:
             self._close_drawer()  # the drawer did its job
-        self._commit_pending_clear()
+        self.history.commit_pending_clear()
         try:
             self._orchestrator.context.select_conversation(conversation_id)
         except KeyError:
             return
         self._error_banner.setVisible(False)
         self._render_active_conversation()
-
-    def _refresh_history_list(self) -> None:
-        context = self._orchestrator.context
-        untitled = self._i18n.t("chat.untitled")
-        conversations = context.search(self._history_query) if self._history_query else context.conversations
-        hidden = pending_deletes().pending_with_prefix("conversation:")
-        items = [(conv.id, conv.title or untitled, conv.pinned) for conv in conversations if conv.id not in hidden]
-        self._history_panel.set_conversations(items, context.active_conversation.id)
-        self._refresh_header_title()  # the first message names the conversation
-
-    # ----- history: search, rename, pin, export, delete -----------------------------------
-
-    def _on_history_search(self, text: str) -> None:
-        self._history_query = text.strip()
-        self._refresh_history_list()
-
-    def _rename_conversation(self, conversation_id: str) -> None:
-        conv = self._orchestrator.context.conversation(conversation_id)
-        if conv is None:
-            return
-        title, ok = QInputDialog.getText(
-            self, self._i18n.t("chat.rename_title"), self._i18n.t("chat.rename_label"), text=conv.title
-        )
-        if ok and title.strip():
-            self._orchestrator.context.rename_conversation(conversation_id, title)
-            self._refresh_history_list()
-
-    def _pin_conversation(self, conversation_id: str, pinned: bool) -> None:
-        self._orchestrator.context.set_pinned(conversation_id, pinned)
-        self._refresh_history_list()
-
-    def _conversation_markdown(self, conv: Conversation) -> str:
-        t = self._i18n.t
-        return conversation_to_markdown(
-            conv,
-            t("chat.role.user"),
-            t("chat.role.assistant"),
-            t("chat.untitled"),
-            steps_label=t("export.steps"),
-            describe=self._describe_step,
-        )
-
-    def _describe_step(self, step: Step) -> str:
-        """ "✓ Escreveu `app.py`", "✕ Rodou os testes `pytest` · 1 failed · você permitiu"."""
-        t = self._i18n.t
-        key = f"export.step.{step.tool}"
-        action = t(key)
-        if action == key:
-            name = t(f"tools.item.{step.tool}.name")
-            action = t("export.step.other", tool=step.tool if name.startswith("tools.item.") else name)
-        parts = [f"{'✓' if step.success else '✕'} {action}"]
-        if step.subject:
-            parts[0] += f" `{step.subject.replace('`', chr(39))}`"
-        if step.outcome:
-            parts.append(step.outcome)
-        tool = self._orchestrator.tool_registry.get(step.tool)
-        if step.denied:
-            parts.append(t("export.denied"))
-        elif tool is not None and tool.requires_confirmation and (step.success or step.outcome):
-            parts.append(t("export.allowed"))
-        elif not step.success and not step.outcome:
-            parts.append(t("export.failed"))
-        return " · ".join(parts)
-
-    def _export_conversation(self, conversation_id: str, fmt: str) -> None:
-        conv = self._orchestrator.context.conversation(conversation_id)
-        if conv is None or not conv.messages:
-            return
-        t = self._i18n.t
-        name = safe_filename(conv.title or t("chat.untitled"))
-        file_filter = "Markdown (*.md)" if fmt == "md" else "PDF (*.pdf)"
-        path, _ = QFileDialog.getSaveFileName(
-            self, t("chat.export_title"), str(Path.home() / "Documents" / f"{name}.{fmt}"), file_filter
-        )
-        if not path:
-            return
-        markdown = self._conversation_markdown(conv)
-        try:
-            if fmt == "md":
-                Path(path).write_text(markdown, encoding="utf-8")
-            else:
-                markdown_to_pdf(markdown, path)
-        except OSError as exc:
-            self._show_notice(t("chat.export_failed", error=str(exc)), "danger")
-            return
-        self._show_notice(t("chat.exported", path=path), "success")
-
-    def _delete_conversation_by_id(self, conversation_id: str) -> None:
-        """Out of the list at once, deleted a few seconds later unless "Desfazer"."""
-        if self._is_generating() and conversation_id == self._orchestrator.context.active_conversation.id:
-            return
-        if conversation_id == self._orchestrator.context.active_conversation.id:
-            self._create_new_conversation()  # never keep showing what is being deleted
-
-        def commit() -> None:
-            self._orchestrator.context.delete_conversation(conversation_id)
-            self._refresh_history_list()
-
-        self._error_banner.setVisible(False)
-        pending_deletes().schedule(f"conversation:{conversation_id}", self._i18n.t("undo.chat_deleted"), commit)
 
     # ----- message view ---------------------------------------------------------------
 
@@ -1830,10 +1275,10 @@ class ChatPage(QWidget):
         if bubble.edit_button is not None:
             bubble.edit_button.setToolTip(t("chat.edit_message"))
             bubble.edit_button.clicked.connect(lambda _c=False, b=bubble: self._edit_message(b))
-        if bubble.speak_button is not None and self._tts is not None:
+        if bubble.speak_button is not None and self.voice.tts is not None:
             bubble.speak_button.setVisible(True)
             bubble.speak_button.setToolTip(self._i18n.t("voice.speak_tooltip"))
-            bubble.speak_button.clicked.connect(lambda _c=False, b=bubble: self._toggle_speak(b))
+            bubble.speak_button.clicked.connect(lambda _c=False, b=bubble: self.voice.toggle_speak(b))
         return bubble
 
     def _setup_thinking_labels(self, bubble: ChatMessageWidget) -> None:
@@ -1846,7 +1291,7 @@ class ChatPage(QWidget):
 
     def _clear_message_widgets(self) -> None:
         self._message_widgets.clear()
-        self._changes_cards.clear()
+        self.project.changes_cards.clear()
         self._schedule_place_stage()
         self._last_day = None
         while self._messages_layout.count() > 1:
@@ -1871,7 +1316,7 @@ class ChatPage(QWidget):
         widget.deleteLater()
 
     def _on_pending_changed(self) -> None:
-        self._refresh_history_list()
+        self.history.refresh()
         if not self._is_generating():
             self._render_active_conversation()
 
@@ -1886,7 +1331,7 @@ class ChatPage(QWidget):
 
     def _render_active_conversation(self) -> None:
         self._clear_message_widgets()
-        self._refresh_project_bar()
+        self.project.refresh_bar()
         conv = self._orchestrator.context.active_conversation
         if not conv.messages or self._hidden_by_pending_clear():
             welcome = build_welcome(
@@ -1906,7 +1351,7 @@ class ChatPage(QWidget):
         for msg in conv.messages:
             # Each round goes back under the reply that made it: before the next question.
             while msg.role == "user" and rounds and rounds[0].when < msg.timestamp:
-                self._show_changes(rounds.pop(0))
+                self.project.show_changes(rounds.pop(0))
             if msg.role != "tool":
                 self._maybe_day_separator(msg.timestamp)
             if msg.role == "tool":
@@ -1927,24 +1372,12 @@ class ChatPage(QWidget):
             self._insert_bubble(bubble)
 
         for changes in rounds:
-            self._show_changes(changes)
+            self.project.show_changes(changes)
         self._refresh_message_actions()
         self._refresh_context_meter()
         self._refresh_topic()
         self._refresh_header_title()
         QTimer.singleShot(25, self._scroll_to_bottom)
-
-    def _day_label(self, day) -> str:
-        from datetime import date, timedelta
-
-        today = date.today()
-        if day == today:
-            return self._i18n.t("chat.day.today")
-        if day == today - timedelta(days=1):
-            return self._i18n.t("chat.day.yesterday")
-        month = self._i18n.t(f"chat.month.{day.month}")
-        key = "chat.day.date" if day.year == today.year else "chat.day.date_year"
-        return self._i18n.t(key, day=day.day, month=month, year=day.year)
 
     def _maybe_day_separator(self, timestamp) -> None:
         """ "Hoje" / "Ontem" / "12 de março" where the day changes (and on top, unless today)."""
@@ -1963,7 +1396,7 @@ class ChatPage(QWidget):
             rule = divider(row)
             line.addWidget(rule, stretch=1)
             if side == "left":
-                label = QLabel(self._day_label(day), row)
+                label = QLabel(day_label(self._i18n, day), row)
                 label.setObjectName("DaySeparator")
                 line.addWidget(label)
         self._messages_layout.insertWidget(self._messages_layout.count() - 1, row)
@@ -2007,11 +1440,11 @@ class ChatPage(QWidget):
         self._suggestion_dismiss.setText(t("chat.suggest_dismiss"))
         if self._pending_suggestion is not None:
             self._suggestion_text.setText(t("chat.suggest_memory", text=self._pending_suggestion[0]))
-        self._mic_btn.setToolTip(t("voice.mic_tooltip"))
+        self.voice.mic_btn.setToolTip(t("voice.mic_tooltip"))
         self._composer.folder_button.setToolTip(t("project.pick_tooltip"))
         self._composer.folder_button.setAccessibleName(t("project.pick_tooltip"))
-        self._refresh_project_bar()
-        self._refresh_attach_button()
+        self.project.refresh_bar()
+        self.files.refresh_attach_button()
         self._history_toggle.setToolTip(t("chat.toggle_history"))
         self._composer.send_button.setToolTip(t("chat.send"))
         self._composer.stop_button.setToolTip(t("chat.stop"))
@@ -2023,6 +1456,6 @@ class ChatPage(QWidget):
             if bubble.stats is not None:
                 self._apply_stats(bubble, bubble.stats)
 
-        self._refresh_history_list()
+        self.history.refresh()
         if not self._orchestrator.context.active_conversation.messages:
             self._render_active_conversation()

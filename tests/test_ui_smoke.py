@@ -190,11 +190,11 @@ def test_mascot_reactions_and_temporary_moods(tmp_path: Path) -> None:
     app = _get_qapp()
     mascot = MascotWidget(height=40)
     mascot.flash("wave", 50)
-    assert mascot._animation == "wave"
+    assert mascot.animation == "wave"
     mascot.set_state("thinking")  # arrives during the reaction…
-    assert mascot._animation == "wave"
+    assert mascot.animation == "wave"
     mascot._end_flash()  # …and takes over when it ends
-    assert mascot._animation == "thinking"
+    assert mascot.animation == "thinking"
 
     indicator = StatusIndicator(TranslationManager("pt_BR"))
     indicator.set_mood("memory")

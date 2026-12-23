@@ -63,7 +63,13 @@ def test_mascot_tells_the_briefing_once_a_day(tmp_path: Path) -> None:
     window = MainWindow(orch)
     window.show()
     window._show_daily_briefing()
-    assert window._bubble.isVisible() and window._home_page._briefing.isVisible()
+    # On the home page he is already there: he waves instead of talking over it.
+    assert window._home_page._briefing.isVisible() and not window._bubble.isVisible()
+    assert window._home_page.stage.performer.busy_scene == "wave"
+    orch.update_settings(last_briefing_date="")
+    window._switch_page(window.PAGE_MEMORY)
+    window._show_daily_briefing()
+    assert window._bubble.isVisible()
     window._bubble.hide()
     window._show_daily_briefing()  # second time today: card refreshes, the mascot stays quiet
     assert not window._bubble.isVisible()

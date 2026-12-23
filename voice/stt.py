@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from importlib.util import find_spec
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -13,11 +14,8 @@ MODEL_SIZES = ("tiny", "base", "small")
 
 
 def stt_available() -> bool:
-    try:
-        import faster_whisper  # noqa: F401
-    except Exception:
-        return False
-    return True
+    """Installed? (Importing it to find out would slow every start-up by about a second.)"""
+    return find_spec("faster_whisper") is not None and find_spec("sounddevice") is not None
 
 
 class SpeechToText:

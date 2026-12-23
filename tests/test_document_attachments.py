@@ -82,8 +82,8 @@ def test_chat_shows_file_chip_image_and_tool_screenshot(tmp_path: Path) -> None:
 
     image = QImage(80, 40, QImage.Format.Format_RGB32)
     image.fill(QColor("navy"))
-    page._attach_image(image)
-    page._attach_file(str(_doc(tmp_path)))
+    page.files.attach_image(image)
+    page.files.attach_file(str(_doc(tmp_path)))
     assert len(page._composer.image_attachments()) == 1 and len(page._composer.file_attachments()) == 1
     page._on_send_clicked()
     deadline = time.time() + 10

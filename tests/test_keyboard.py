@@ -83,7 +83,7 @@ def test_chat_list_keys_and_paging(tmp_path: Path) -> None:
     window, orch = _window(tmp_path)
     chat = window._chat_page
     orch.context.append_message(ChatMessage(role="user", content="oi"))
-    chat._refresh_history_list()
+    chat.history.refresh()
     seen: list[tuple[str, str]] = []
     chat._history_panel.rename_requested.disconnect()
     chat._history_panel.delete_one_requested.disconnect()

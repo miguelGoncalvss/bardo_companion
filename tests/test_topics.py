@@ -19,18 +19,17 @@ def test_detect_topic() -> None:
     assert detect_topic(["receita de bolo", "e qual hotel na praia você recomenda?"]) == "sunglasses"
 
 
-def test_accessories_layer_over_any_frame() -> None:
+def test_accessories_show_on_the_mascot_in_any_pose() -> None:
     pytest.importorskip("PySide6")
-    from interface.components import mascot_sprites as sprites
+    from interface.components import bard_art, bard_pose, mascot_sprites
+    from tests.test_ui_smoke import _get_qapp
 
-    for accessory in sprites.ACCESSORIES:
-        for frames in sprites.FRAMES.values():
-            layered = sprites.with_accessory(frames[0], accessory)
-            assert len(layered) == sprites.HEIGHT and all(len(r) == sprites.WIDTH for r in layered)
-            assert all(ch in sprites.PALETTE or ch == "." for row in layered for ch in row)
-    chef = sprites.with_accessory(sprites.IDLE, "chef_hat")
-    assert "F" not in "".join(chef[:3])  # the feather is gone under the toque
-    assert sprites.with_accessory(sprites.IDLE, None) == sprites.IDLE
+    _get_qapp()
+    for name in ("idle", "wave", "thinking"):
+        pose = bard_pose.pose_at(name, 0.5)
+        pictures = [bard_art.bard_image(pose, accessory) for accessory in (None, *mascot_sprites.ACCESSORIES)]
+        for i, picture in enumerate(pictures):
+            assert all(picture != other for other in pictures[i + 1 :])
 
 
 def test_chat_announces_the_topic(tmp_path: Path) -> None:

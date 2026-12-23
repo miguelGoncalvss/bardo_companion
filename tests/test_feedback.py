@@ -48,12 +48,12 @@ def test_clearing_a_chat_is_undoable_and_a_new_message_makes_it_final(window) ->
     chat = window._chat_page
     conv = window._orchestrator.context.active_conversation
     assert conv.messages
-    chat._clear_current_conversation()
+    chat.history.clear_current()
     assert pending_deletes().is_pending(f"clear:{conv.id}") and conv.messages  # still there
     window._toast._action.click()
     assert conv.messages and not pending_deletes().is_pending(f"clear:{conv.id}")
-    chat._clear_current_conversation()
-    chat._commit_pending_clear()  # what sending a new message does first
+    chat.history.clear_current()
+    chat.history.commit_pending_clear()  # what sending a new message does first
     assert not window._orchestrator.context.active_conversation.messages
 
 
@@ -63,7 +63,7 @@ def test_deleting_a_chat_hides_it_until_committed(window) -> None:
     chat = window._chat_page
     context = window._orchestrator.context
     conv_id = context.active_conversation.id
-    chat._delete_conversation_by_id(conv_id)
+    chat.history.delete(conv_id)
     assert context.active_conversation.id != conv_id  # moved off the chat being deleted
     assert context.conversation(conv_id) is not None
     listed = [chat._history_panel.list.item(i).data(256) for i in range(chat._history_panel.list.count())]

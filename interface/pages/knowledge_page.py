@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.orchestrator import BardoOrchestrator
+from interface.components.empty_state import empty_state
 from interface.components.icons import icon_size, make_icon
 from interface.components.index_queue import IndexQueue
 from interface.components.layout import PageHeader, ResponsiveGrid, card, divider, scroll_page, section_title
@@ -294,10 +295,10 @@ class KnowledgePage(QWidget):
         _clear(self._docs_layout)
         documents = self._orchestrator.knowledge.documents(limit=50)
         if not documents:
-            empty = QLabel(t("knowledge.no_documents"))
-            empty.setObjectName("MutedText")
-            empty.setContentsMargins(0, 12, 0, 12)
-            self._docs_layout.addWidget(empty)
+            action = None if folders else (t("knowledge.add_folder"), self._on_add_folder)
+            self._docs_layout.addWidget(
+                empty_state(t("knowledge.empty_title"), t("knowledge.empty_body"), "reading", action)
+            )
         for index, (title, path, chunks) in enumerate(documents):
             if index:
                 self._docs_layout.addWidget(divider())

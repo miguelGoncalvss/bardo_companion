@@ -114,7 +114,7 @@ def _window(tmp_path: Path):
 
 def _ask(window, request: ToolConfirmationRequest):
     done, decision = threading.Event(), [False]
-    window._chat_page._on_tool_confirmation_requested(request, done, decision)
+    window._chat_page.tools.on_confirmation_requested(request, done, decision)
     return done, decision
 
 
@@ -127,13 +127,13 @@ def test_permission_is_asked_inside_the_chat(tmp_path: Path) -> None:
     request = ToolConfirmationRequest("run_project_tests", "", PermissionLevel.SENSITIVE_ACTION, {}, RUN)
     for allow in (True, False):
         done, decision = _ask(window, request)
-        card = page._confirm_card
+        card = page.tools.card
         assert card is not None and page._messages_layout.indexOf(card) >= 0
         assert card.what.text() == RUN["command"] and card.details.text() == "C:/p"
         assert not done.is_set()  # Bardo waits
         (card.allow_button if allow else card.deny_button).click()
         assert done.is_set() and decision == [allow]
-        assert page._confirm_card is None and card._buttons.isHidden()
+        assert page.tools.card is None and card._buttons.isHidden()
         assert "npm test → <b>x</b>" in card.title.text()  # one line stays as a record
         card.allow_button.click()  # too late: the answer does not change
         assert decision == [allow]
@@ -147,11 +147,11 @@ def test_other_permissions_are_readable_and_stopping_closes_the_question(tmp_pat
     _done, decision = _ask(
         window, ToolConfirmationRequest("save_note", "", PermissionLevel.SENSITIVE_ACTION, arguments)
     )
-    card = page._confirm_card
+    card = page.tools.card
     assert "Salvar anotações" in card.title.text() and "title: Compras" in card.what.text()
     assert "(900)" in card.what.text() and "tags" not in card.what.text()
     page._set_generating_ui(False)  # the user pressed stop
-    assert page._confirm_card is None and card._buttons.isHidden() and decision == [False]
+    assert page.tools.card is None and card._buttons.isHidden() and decision == [False]
     window.close()
 
 

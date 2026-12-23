@@ -4,7 +4,7 @@
 ; Installs per user (no admin), adds Start menu and optional desktop/autostart shortcuts.
 
 #ifndef AppVersion
-  #define AppVersion "0.9.0"
+  #define AppVersion "1.0.0"
 #endif
 
 [Setup]

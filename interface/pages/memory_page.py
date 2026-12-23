@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.orchestrator import BardoOrchestrator
+from interface.components.empty_state import empty_state
 from interface.components.icons import icon_size, make_icon
 from interface.components.layout import (
     PageHeader,
@@ -252,22 +253,13 @@ class MemoryPage(QWidget):
                 widget.deleteLater()
 
         if not items:
-            empty = QWidget(self._list_container)
-            e_layout = QVBoxLayout(empty)
-            e_layout.setContentsMargins(0, 24, 0, 24)
-            e_layout.setSpacing(8)
+            t = self._i18n.t
             if total_memories == 0:
-                title = QLabel(self._i18n.t("memory.empty_title"), empty)
-                title.setObjectName("EmptyTitle")
-                body = QLabel(self._i18n.t("memory.empty_body"), empty)
-                body.setObjectName("EmptyBody")
-                body.setWordWrap(True)
-                e_layout.addWidget(title)
-                e_layout.addWidget(body)
+                empty = empty_state(
+                    t("memory.empty_title"), t("memory.empty_body"), "memory", parent=self._list_container
+                )
             else:
-                body = QLabel(self._i18n.t("memory.empty_filtered"), empty)
-                body.setObjectName("EmptyBody")
-                e_layout.addWidget(body)
+                empty = empty_state(t("memory.empty_filtered"), animation="searching", parent=self._list_container)
             self._list_layout.addWidget(empty)
             return
 

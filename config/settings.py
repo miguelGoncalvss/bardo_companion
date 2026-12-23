@@ -51,7 +51,7 @@ def get_project_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-APP_VERSION = "0.9.0"
+APP_VERSION = "1.0.0"
 
 
 def is_frozen() -> bool:
@@ -150,6 +150,10 @@ class AppSettings(BaseModel):
     global_hotkey_enabled: bool = Field(default=True)
     # Open Bardo when Windows starts (an entry under HKCU\...\Run).
     start_with_windows: bool = Field(default=False)
+    # Open Ollama when it is installed here but closed.
+    auto_start_ollama: bool = Field(default=True)
+    # When each resource warning ("disk", "ram") was last notified (ISO time).
+    alerts_notified: dict[str, str] = Field(default_factory=dict)
     # Look for a newer Bardo on GitHub when it opens (off by default: it goes online).
     check_updates: bool = Field(default=False)
     # Encrypt the database whenever Bardo is closed (see core.db_crypto).

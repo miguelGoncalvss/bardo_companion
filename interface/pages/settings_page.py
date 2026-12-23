@@ -146,6 +146,8 @@ class SettingsPage(QWidget):
         general_form.addRow("", self._hotkey_check)
         self._autostart_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._autostart_check)
+        self._ollama_check = WrappingCheckBox(general_card)
+        general_form.addRow("", self._ollama_check)
         self._updates_check = WrappingCheckBox(general_card)
         general_form.addRow("", self._updates_check)
         self._notify_check = WrappingCheckBox(general_card)
@@ -698,6 +700,7 @@ class SettingsPage(QWidget):
             self._auto_scroll_check,
             self._hotkey_check,
             self._autostart_check,
+            self._ollama_check,
             self._updates_check,
             self._notify_check,
             self._auto_speak_check,
@@ -940,6 +943,7 @@ class SettingsPage(QWidget):
         self._auto_send_check.setChecked(settings.auto_send_dictation)
         self._hotkey_check.setChecked(settings.global_hotkey_enabled)
         self._autostart_check.setChecked(settings.start_with_windows)
+        self._ollama_check.setChecked(settings.auto_start_ollama)
         self._updates_check.setChecked(settings.check_updates)
         self._theme_combo.setCurrentIndex(max(0, self._theme_combo.findData(settings.theme)))
         scale_index = min(range(len(UI_SCALES)), key=lambda i: abs(UI_SCALES[i] - settings.ui_scale))
@@ -1082,6 +1086,7 @@ class SettingsPage(QWidget):
                         auto_send_dictation=self._auto_send_check.isChecked(),
                         global_hotkey_enabled=self._hotkey_check.isChecked(),
                         start_with_windows=self._autostart_check.isChecked(),
+                        auto_start_ollama=self._ollama_check.isChecked(),
                         check_updates=self._updates_check.isChecked(),
                         theme=self._theme_combo.currentData() or "dark",
                         model_routing=self._routing_check.isChecked(),
@@ -1188,6 +1193,7 @@ class SettingsPage(QWidget):
         self._auto_scroll_check.setText(self._i18n.t("settings.auto_scroll"))
         self._hotkey_check.setText(self._i18n.t("settings.global_hotkey"))
         self._autostart_check.setText(self._i18n.t("settings.start_with_windows"))
+        self._ollama_check.setText(self._i18n.t("settings.auto_start_ollama"))
         self._updates_check.setText(self._i18n.t("settings.check_updates"))
         self._notify_check.setText(self._i18n.t("settings.notify_on_reply"))
         self._reduce_motion_check.setText(self._i18n.t("settings.reduce_motion"))

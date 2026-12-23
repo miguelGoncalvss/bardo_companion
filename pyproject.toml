@@ -1,6 +1,6 @@
 [project]
 name = "bardo"
-version = "0.9.0"
+version = "1.0.0"
 description = "Bardo — local-first AI desktop companion powered by Ollama"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,6 +13,8 @@ dependencies = [
     "Pygments>=2.18.0",
     "SQLAlchemy>=2.0.30",
     "numpy>=1.26",
+    # Only for "Proteger o banco com criptografia" (core/db_crypto.py).
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]

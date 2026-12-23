@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +15,7 @@ VOICES = {"pt_BR": "pt_BR-faber-medium", "en_US": "en_US-lessac-medium"}
 
 
 def tts_available() -> bool:
-    try:
-        import piper_tts  # noqa: F401
-        import sounddevice  # noqa: F401
-    except Exception:
-        return False
-    return True
+    return find_spec("piper_tts") is not None and find_spec("sounddevice") is not None
 
 
 class TextToSpeech:

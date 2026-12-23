@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import array
 import importlib
 import logging
 import math
+import threading
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -68,6 +70,33 @@ def cosine_many(query: Sequence[float], matrix: Sequence[Sequence[float]]) -> li
     return [cosine(query, row) for row in matrix]
 
 
+def unit_rows(blobs: Sequence[bytes]) -> Any:
+    """Stored float32 vectors as one matrix of unit rows, ready for ``cosine_rows``.
+
+    As Python lists ten books take ~345 MB and half a second per search; as one float32
+    matrix, ~33 MB and a few milliseconds.
+    """
+    if _np is None:
+        rows = [array.array("f", blob) for blob in blobs]
+        return [array.array("f", normalize(row)) for row in rows]
+    if len({len(blob) for blob in blobs}) != 1:
+        raise ValueError("the stored vectors have different sizes")
+    matrix = _np.empty((len(blobs), len(blobs[0]) // 4), dtype=_np.float32)
+    for number, blob in enumerate(blobs):
+        row = _np.frombuffer(blob, dtype=_np.float32)
+        matrix[number] = row / (_np.linalg.norm(row) or 1.0)
+    return matrix
+
+
+def cosine_rows(query: Sequence[float], matrix: Any) -> list[float]:
+    """Cosine of ``query`` against every row of a ``unit_rows`` matrix."""
+    if _np is None:
+        unit = normalize(query)
+        return [sum(x * y for x, y in zip(unit, row, strict=True)) for row in matrix]
+    q = _np.asarray(query, dtype=_np.float32)
+    return (matrix @ (q / (_np.linalg.norm(q) or 1.0))).tolist()
+
+
 class Embedder:
     """Embeds queries and documents with a local Ollama embedding model (on the CPU)."""
 
@@ -77,6 +106,29 @@ class Embedder:
         self._client = client
         self.model = model
         self._keep_alive = keep_alive
+        self._warming = threading.Lock()
+
+    def ready(self) -> bool:
+        """Whether the model is already in memory. When it is not, it starts loading in the
+        background (it can take over half a minute) and the caller does without it for now."""
+        try:
+            running = {name.removesuffix(":latest") for name in self._client.list_running()}
+        except Exception:
+            return False
+        if self.model.removesuffix(":latest") in running:
+            return True
+        if self._warming.acquire(blocking=False):
+
+            def warm() -> None:
+                try:
+                    self.embed_query("oi")
+                except Exception as exc:
+                    logger.info("Could not load the embedding model ahead of time: %s", exc)
+                finally:
+                    self._warming.release()
+
+            threading.Thread(target=warm, name="bardo-embedder", daemon=True).start()
+        return False
 
     @property
     def floor(self) -> float:

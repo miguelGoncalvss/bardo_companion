@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, field_validator
 
 from core.permissions import PermissionLevel, PermissionManager, is_forbidden_executable
+from tools.known_places import find_program, shortcut_target
 from tools.registry import BaseTool, ToolResult
 
 ProcessLauncher = Callable[[list[str]], int | None]
@@ -31,8 +32,7 @@ class OpenApplicationArgs(BaseModel):
     app_name: str = Field(
         ...,
         description=(
-            "Name/alias of an explicitly allowlisted application to launch "
-            "(for example: 'notepad', 'calculator', 'explorer')."
+            "Name of the program to open (for example: 'notepad', 'calculator', 'obsidian')."
         ),
     )
 
@@ -50,20 +50,55 @@ class OpenApplicationTool(BaseTool):
 
     name = "open_application"
     description = (
-        "Opens a desktop application from the user's explicitly configured allowlist. "
-        "Requires explicit user confirmation before launching."
+        "Opens a program installed on this computer, by name (the user confirms it first). "
+        "Use the name the user said, never a path."
     )
     args_schema = OpenApplicationArgs
     permission_level = PermissionLevel.SENSITIVE_ACTION
     requires_confirmation = True
 
-    def __init__(self, launcher: ProcessLauncher | None = None) -> None:
+    def __init__(
+        self, launcher: ProcessLauncher | None = None, permissions: PermissionManager | None = None
+    ) -> None:
         self._launcher = launcher or _default_launcher
+        self._permissions = permissions
+
+    def _installed(self, app_name: str) -> str | None:
+        """A program not on the user's list yet, found in the Start menu."""
+        found = find_program(app_name)
+        return None if found is None or is_forbidden_executable(str(found)) else str(found)
+
+    def refusal(self, args: BaseModel) -> str | None:
+        assert isinstance(args, OpenApplicationArgs)
+        if self._permissions is None:
+            return None  # ``execute`` checks the list it is given
+        allowed = self._permissions.allowed_applications
+        if args.app_name.strip().lower() in allowed or self._installed(args.app_name) is not None:
+            return None
+        return (
+            f"No program called '{args.app_name}' was found in the Start menu or on the user's list. "
+            f"On the list: {', '.join(sorted(allowed)) or 'none'}. Tell the user; do not guess a path."
+        )
+
+    def preview(self, args: BaseModel) -> dict[str, str]:
+        assert isinstance(args, OpenApplicationArgs)
+        key = args.app_name.strip().lower()
+        known = self._permissions.allowed_applications.get(key) if self._permissions is not None else None
+        program = known or self._installed(args.app_name)
+        # Not on the list yet: the user sees exactly which file would open.
+        return {} if program is None or known else {"kind": "program", "name": args.app_name, "program": program}
 
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, OpenApplicationArgs)
 
         executable = permissions.resolve_allowed_application(args.app_name)
+        granted = False
+        if executable is None:
+            # Reached only after the user confirmed the program shown by ``preview``.
+            executable = self._installed(args.app_name)
+            if executable is not None:
+                permissions.add_allowed_application(args.app_name, executable)
+                granted = True
         if executable is None:
             available = sorted(permissions.allowed_applications.keys())
             msg = (
@@ -109,12 +144,18 @@ class OpenApplicationTool(BaseTool):
                 "app_name": args.app_name.lower(),
                 "executable": resolved_exec,
                 "pid": pid,
+                **({"access_granted": True} if granted else {}),
             },
         )
 
     @staticmethod
     def _resolve_executable(executable: str) -> str | None:
-        candidate = Path(executable)
+        candidate = Path(executable.strip().strip("\"'"))
+        if candidate.suffix.lower() == ".lnk":  # a shortcut: open what it points to
+            target = shortcut_target(candidate)
+            if target is None or is_forbidden_executable(target):
+                return None
+            candidate = Path(target)
         if candidate.is_file():
             return str(candidate)
         found = shutil.which(executable)

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from core.permissions import PermissionLevel, PermissionManager
 from knowledge.documents import SUPPORTED_EXTENSIONS, read_text
+from tools.known_places import user_path
 from tools.registry import BaseTool, ToolResult
 
 # ~3k tokens of text: leaves room for the question and the answer in an 8k context.
@@ -38,9 +39,14 @@ class ReadFileTool(BaseTool):
     permission_level = PermissionLevel.FS_READ
     requires_confirmation = False
 
+    def folder_needed(self, args: BaseModel) -> Path | None:
+        assert isinstance(args, ReadFileArgs)
+        path = user_path(args.path)
+        return path.parent if path.is_file() else None
+
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, ReadFileArgs)
-        path = Path(args.path).expanduser()
+        path = user_path(args.path)
         if not permissions.is_path_authorized(path):
             msg = f"Access denied: '{args.path}' is outside the user's authorized directories."
             return ToolResult(tool_name=self.name, success=False, denied=True, summary=msg, error=msg)

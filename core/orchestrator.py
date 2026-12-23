@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ai.model_manager import ModelManager
 from ai.ollama_client import OllamaClient
+from ai.ollama_launcher import ensure_running
 from ai.prompts import CUSTOM_PREFIX, PersonalityProfile, PromptBuilder
 from ai.schemas import ChatMessage, ChatOptions, HealthStatus
 from config.settings import (
@@ -112,6 +113,10 @@ class BardoOrchestrator:
             )
         )
 
+        self.tool_registry.on_access_granted = self.persist_permissions
+
+        # Set by the real app's window: tests and scripts never open programs.
+        self.opens_ollama = False
         self.client = client or OllamaClient(
             base_url=self.settings.ollama_base_url,
             connect_timeout=self.settings.connect_timeout_seconds,
@@ -292,6 +297,13 @@ class BardoOrchestrator:
         if deleted:
             self.activity_log.record("home.activity.memory_deleted", BardoState.IDLE)
         return deleted
+
+    def ensure_ollama(
+        self, on_starting: Callable[[], None] | None = None, cancelled: Callable[[], bool] = lambda: False
+    ) -> None:
+        """Open Ollama if it is installed here and closed (blocks until it answers)."""
+        if self.opens_ollama and self.settings.auto_start_ollama:
+            ensure_running(self.settings.ollama_base_url, on_starting, cancelled)
 
     def persist_permissions(self) -> None:
         """Synchronize PermissionManager changes back into persistent AppSettings."""

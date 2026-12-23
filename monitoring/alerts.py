@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from monitoring.system_monitor import SystemSnapshot
 
@@ -47,3 +48,38 @@ class SystemAlerts:
                 self._active[key] = value
                 self.newly_raised.append(Alert(key, value))
         return [Alert(k, v) for k, v in self._active.items()]
+
+
+# How long a resource must stay full before a notification, and the time between two of them.
+NOTICE_AFTER = {"disk": timedelta(0), "ram": timedelta(minutes=5)}
+NOTICE_REST = {"disk": timedelta(days=7), "ram": timedelta(days=1)}
+
+
+class AlertNotices:
+    """Which active alerts deserve a notification: the page shows them all, the desktop few.
+
+    A disk stays full for weeks and memory fills up many times a day; saying it again each
+    time teaches the user to ignore it. Memory must also stay full for a few minutes.
+    """
+
+    def __init__(self, notified: dict[str, str] | None = None) -> None:
+        self.notified = dict(notified or {})  # key -> ISO time of the last notification
+        self._since: dict[str, datetime] = {}
+
+    def due(self, active: list[Alert], now: datetime) -> list[Alert]:
+        keys = {alert.key for alert in active}
+        self._since = {key: self._since.get(key, now) for key in keys}
+        ready = []
+        for alert in active:
+            if now - self._since[alert.key] < NOTICE_AFTER[alert.key] or not self._rested(alert.key, now):
+                continue
+            self.notified[alert.key] = now.isoformat(timespec="seconds")
+            ready.append(alert)
+        return ready
+
+    def _rested(self, key: str, now: datetime) -> bool:
+        try:
+            last = datetime.fromisoformat(self.notified[key])
+        except (KeyError, ValueError):
+            return True
+        return not timedelta(0) <= now - last < NOTICE_REST[key]

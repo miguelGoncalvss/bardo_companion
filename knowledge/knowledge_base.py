@@ -15,11 +15,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import delete, func, select
 
 from knowledge.documents import PAGE_MARK, chunk_text, iter_supported_files, read_text, strip_page_marks
-from knowledge.embedder import Embedder, cosine_many
+from knowledge.embedder import Embedder, cosine_many, cosine_rows, unit_rows
 from memory.database import (
     DatabaseManager,
     KnowledgeChunkRecord,
@@ -115,8 +116,9 @@ class KnowledgeBase:
         self._db = db
         self._embedder = embedder
         self._lock = threading.Lock()
-        self._cache: tuple[list[int], list[list[float]]] | None = None
-        self._kw_cache: tuple[list[int], list[frozenset[str]], dict[str, int], list[int]] | None = None
+        self._cache: tuple[list[int], Any] | None = None  # passage ids and their unit_rows matrix
+        # Passage ids, which passages hold each word (positions in the ids), words per passage.
+        self._kw_cache: tuple[list[int], dict[str, array.array], array.array] | None = None
 
     def _min_similarity(self) -> float:
         return getattr(self._embedder, "floor", self.MIN_SIMILARITY)
@@ -337,7 +339,7 @@ class KnowledgeBase:
 
     # ----- search ------------------------------------------------------------
 
-    def _vector_cache(self) -> tuple[list[int], list[list[float]]]:
+    def _vector_cache(self) -> tuple[list[int], Any]:
         with self._lock:
             if self._cache is None:
                 with self._db.session() as session:
@@ -346,7 +348,7 @@ class KnowledgeBase:
                             KnowledgeChunkRecord.embedding.is_not(None)
                         )
                     ).all()
-                self._cache = ([r[0] for r in rows], [_unpack(r[1]) for r in rows])
+                self._cache = ([r[0] for r in rows], unit_rows([r[1] for r in rows]) if rows else [])
             return self._cache
 
     def search(self, query: str, max_results: int = 5, document: str | None = None) -> list[SearchHit]:
@@ -363,7 +365,7 @@ class KnowledgeBase:
             try:
                 ids, matrix = self._vector_cache()
                 if ids:
-                    sims = cosine_many(self._embedder.embed_query(query), matrix)
+                    sims = cosine_rows(self._embedder.embed_query(query), matrix)
                     similarities = dict(zip(ids, sims, strict=True))
             except Exception as exc:
                 logger.warning("Semantic knowledge search unavailable, using keywords only: %s", exc)
@@ -437,30 +439,36 @@ class KnowledgeBase:
         """IDF-weighted word matches per chunk (rare words count more), length-normalised."""
         if not query_tokens:
             return {}
-        ids, token_sets, doc_freq, lengths = self._keyword_cache()
+        ids, postings, lengths = self._keyword_cache()
         total = len(ids) or 1
-        idf = {t: math.log(1 + (total - doc_freq.get(t, 0) + 0.5) / (doc_freq.get(t, 0) + 0.5)) for t in query_tokens}
         average = (sum(lengths) / total) if lengths else 1.0
+        found: dict[int, float] = {}
+        for token in query_tokens:
+            positions = postings.get(token)
+            if not positions:
+                continue
+            idf = math.log(1 + (total - len(positions) + 0.5) / (len(positions) + 0.5))
+            for position in positions:
+                found[position] = found.get(position, 0.0) + idf
         scores: dict[int, float] = {}
-        for chunk_id, tokens, length in zip(ids, token_sets, lengths, strict=True):
-            common = query_tokens & tokens
-            if common:
-                norm = 0.25 + 0.75 * length / average  # BM25-style length normalisation (b = 0.75)
-                scores[chunk_id] = sum(idf[t] for t in common) * 2.2 / (1 + 1.2 * norm)
+        for position, weight in found.items():
+            norm = 0.25 + 0.75 * lengths[position] / average  # BM25-style length normalisation (b = 0.75)
+            scores[ids[position]] = weight * 2.2 / (1 + 1.2 * norm)
         return scores
 
-    def _keyword_cache(self) -> tuple[list[int], list[frozenset[str]], dict[str, int], list[int]]:
+    def _keyword_cache(self) -> tuple[list[int], dict[str, array.array], array.array]:
         with self._lock:
             if self._kw_cache is None:
                 with self._db.session() as session:
                     rows = session.execute(select(KnowledgeChunkRecord.id, KnowledgeChunkRecord.text)).all()
-                ids = [r[0] for r in rows]
-                token_sets = [frozenset(_tokenize(r[1])) for r in rows]
-                doc_freq: dict[str, int] = {}
-                for tokens in token_sets:
+                postings: dict[str, array.array] = {}
+                lengths = array.array("I")
+                for position, (_id, text) in enumerate(rows):
+                    tokens = _tokenize(text)
+                    lengths.append(len(tokens))
                     for token in tokens:
-                        doc_freq[token] = doc_freq.get(token, 0) + 1
-                self._kw_cache = (ids, token_sets, doc_freq, [len(t) for t in token_sets])
+                        postings.setdefault(token, array.array("I")).append(position)
+                self._kw_cache = ([r[0] for r in rows], postings, lengths)
             return self._kw_cache
 
     def neighbour_text(self, path: str, ordinal: int, chars: int = 350) -> str:

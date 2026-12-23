@@ -15,6 +15,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from core.permissions import PermissionLevel, PermissionManager
+from tools.known_places import user_path
 from tools.registry import BaseTool, ToolResult
 
 CATEGORIES: dict[str, set[str]] = {
@@ -43,7 +44,7 @@ def category_of(path: Path) -> str:
 
 
 def default_folder() -> Path:
-    return Path.home() / "Downloads"
+    return user_path("Downloads")
 
 
 def plan(folder: Path) -> dict[str, list[str]]:
@@ -115,7 +116,7 @@ class _FolderArgs(BaseModel):
 
 
 def _resolve(args: _FolderArgs, permissions: PermissionManager) -> tuple[Path | None, str | None]:
-    folder = Path(args.folder).expanduser() if args.folder else default_folder()
+    folder = user_path(args.folder) if args.folder else default_folder()
     if not folder.is_dir():
         return None, f"Folder not found: {folder}"
     if not permissions.is_path_authorized(folder):
@@ -134,6 +135,10 @@ class PlanFolderTool(BaseTool):
     )
     args_schema = _FolderArgs
     permission_level = PermissionLevel.FS_READ
+
+    def folder_needed(self, args: BaseModel) -> Path | None:
+        assert isinstance(args, _FolderArgs)
+        return user_path(args.folder) if args.folder else default_folder()
 
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, _FolderArgs)
@@ -165,6 +170,10 @@ class OrganizeFolderTool(BaseTool):
     args_schema = _FolderArgs
     permission_level = PermissionLevel.SENSITIVE_ACTION
     requires_confirmation = True
+
+    def folder_needed(self, args: BaseModel) -> Path | None:
+        assert isinstance(args, _FolderArgs)
+        return user_path(args.folder) if args.folder else default_folder()
 
     def execute(self, args: BaseModel, permissions: PermissionManager) -> ToolResult:
         assert isinstance(args, _FolderArgs)

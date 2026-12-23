@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import Qt, Signal
@@ -21,9 +22,22 @@ from core.events import ActivityEntry
 from core.orchestrator import BardoOrchestrator
 from core.states import BardoState
 from interface.components.icons import icon_size, make_icon, set_label_icon
-from interface.components.layout import PageHeader, ResponsiveGrid, clear_layout, divider, scroll_page, section_title
+from interface.components.layout import (
+    SECTION_SPACING,
+    PageHeader,
+    ResponsiveGrid,
+    clear_layout,
+    divider,
+    scroll_page,
+    section_title,
+)
+from interface.components.link_card import LinkCard
 from interface.components.metric_card import MetricCard
+from interface.components.stage import StageWidget
+from interface.dates import day_label
+from interface.motion import reduced_motion
 from interface.styles.theme import PALETTE, px, repolish
+from interface.undo import pending_deletes
 from monitoring.alerts import Alert
 from monitoring.gpu_monitor import GpuSnapshot
 from monitoring.system_monitor import SystemSnapshot
@@ -50,18 +64,84 @@ class HomePage(QWidget):
 
         layout = scroll_page(self)
 
-        # Header: greeting
+        # Greeting, with Bardo standing on the question box beside it
+        hero = QHBoxLayout()
+        hero.setContentsMargins(0, 0, 0, 0)
+        hero.setSpacing(16)
         self._header = PageHeader(self)
         self._greeting_label = self._header.title
         self._subtitle_label = self._header.subtitle
-        self._analyze_btn = QPushButton(self._header)
-        self._analyze_btn.setObjectName("SecondaryButton")
-        self._analyze_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._analyze_btn.setIcon(make_icon("search", PALETTE["text_secondary"], 15))
-        self._analyze_btn.setIconSize(icon_size(15))
-        self._analyze_btn.clicked.connect(self._on_analyze_clicked)
-        self._header.add_trailing(self._analyze_btn)
-        layout.addWidget(self._header)
+        hero.addWidget(self._header, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
+        self.stage = StageWidget(self, reduce_motion=reduced_motion())
+        self.stage.set_scale(4)
+        self.stage.setToolTip(self._i18n.t("stage.tooltip"))
+        self.stage.setVisible(self._orchestrator.settings.mascot_stage)
+        hero.addWidget(self.stage, alignment=Qt.AlignmentFlag.AlignBottom)
+        hero.addSpacing(24)
+        layout.addLayout(hero)
+
+        # The question box: its top edge is the floor he stands on
+        layout.addSpacing(-layout.spacing() - self.stage.scale * 2)
+        quick_card = QFrame(self)
+        quick_card.setObjectName("Composer")
+        quick_layout = QHBoxLayout(quick_card)
+        quick_layout.setContentsMargins(16, 8, 8, 8)
+        quick_layout.setSpacing(8)
+
+        self._quick_input = QLineEdit(quick_card)
+        self._quick_input.setObjectName("ComposerInput")
+        self._quick_input.returnPressed.connect(self._submit_quick_command)
+        self._quick_input.textChanged.connect(lambda text: self.stage.set_listening(bool(text.strip())))
+        quick_layout.addWidget(self._quick_input, stretch=1)
+
+        self._quick_btn = QPushButton(quick_card)
+        self._quick_btn.setObjectName("SendButton")
+        self._quick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._quick_btn.setFixedSize(px(34), px(34))
+        self._quick_btn.setIcon(make_icon("send", "#FFFFFF", 18, 2.0))
+        self._quick_btn.setIconSize(icon_size(18))
+        self._quick_btn.clicked.connect(self._submit_quick_command)
+        quick_layout.addWidget(self._quick_btn)
+        layout.addWidget(quick_card)
+        self.stage.raise_()
+
+        # Offline / missing model actionable alert banner
+        self._alert_banner = QFrame(self)
+        self._alert_banner.setObjectName("AlertBanner")
+        alert_layout = QHBoxLayout(self._alert_banner)
+        alert_layout.setContentsMargins(16, 12, 16, 12)
+        alert_layout.setSpacing(12)
+
+        alert_icon = QLabel(self._alert_banner)
+        self._alert_icon = alert_icon
+        alert_layout.addWidget(alert_icon, alignment=Qt.AlignmentFlag.AlignTop)
+
+        alert_text_box = QVBoxLayout()
+        alert_text_box.setSpacing(4)
+        self._alert_title = QLabel(self._alert_banner)
+        self._alert_title.setObjectName("AlertTitle")
+        alert_text_box.addWidget(self._alert_title)
+
+        self._alert_body = QLabel(self._alert_banner)
+        self._alert_body.setObjectName("AlertBody")
+        self._alert_body.setWordWrap(True)
+        alert_text_box.addWidget(self._alert_body)
+        alert_layout.addLayout(alert_text_box, stretch=1)
+
+        self._retry_btn = QPushButton(self._alert_banner)
+        self._retry_btn.setObjectName("SecondaryButton")
+        self._retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._retry_btn.clicked.connect(self.retry_connection_requested.emit)
+        alert_layout.addWidget(self._retry_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self._alert_banner.setVisible(False)
+        layout.addWidget(self._alert_banner)
+
+        # Recent conversations
+        self._recent_section_label = section_title(self, layout)
+        self._recent_grid = ResponsiveGrid(min_column_width=240, max_columns=3, parent=self)
+        layout.addWidget(self._recent_grid)
+        self._recent_cards: list[LinkCard] = []
 
         # Daily briefing
         self._briefing = QFrame(self)
@@ -106,63 +186,20 @@ class HomePage(QWidget):
         self._alerts: list[Alert] = []
         layout.addWidget(self._system_alert)
 
-        # Offline / missing model actionable alert banner
-        self._alert_banner = QFrame(self)
-        self._alert_banner.setObjectName("AlertBanner")
-        alert_layout = QHBoxLayout(self._alert_banner)
-        alert_layout.setContentsMargins(16, 12, 16, 12)
-        alert_layout.setSpacing(12)
-
-        alert_icon = QLabel(self._alert_banner)
-        self._alert_icon = alert_icon
-        alert_layout.addWidget(alert_icon, alignment=Qt.AlignmentFlag.AlignTop)
-
-        alert_text_box = QVBoxLayout()
-        alert_text_box.setSpacing(4)
-        self._alert_title = QLabel(self._alert_banner)
-        self._alert_title.setObjectName("AlertTitle")
-        alert_text_box.addWidget(self._alert_title)
-
-        self._alert_body = QLabel(self._alert_banner)
-        self._alert_body.setObjectName("AlertBody")
-        self._alert_body.setWordWrap(True)
-        alert_text_box.addWidget(self._alert_body)
-        alert_layout.addLayout(alert_text_box, stretch=1)
-
-        self._retry_btn = QPushButton(self._alert_banner)
-        self._retry_btn.setObjectName("SecondaryButton")
-        self._retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._retry_btn.clicked.connect(self.retry_connection_requested.emit)
-        alert_layout.addWidget(self._retry_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        self._alert_banner.setVisible(False)
-        layout.addWidget(self._alert_banner)
-
-        # Quick command composer
-        self._quick_section_label = section_title(self, layout, spacing_before=16)
-        quick_card = QFrame(self)
-        quick_card.setObjectName("Composer")
-        quick_layout = QHBoxLayout(quick_card)
-        quick_layout.setContentsMargins(16, 8, 8, 8)
-        quick_layout.setSpacing(8)
-
-        self._quick_input = QLineEdit(quick_card)
-        self._quick_input.setObjectName("ComposerInput")
-        self._quick_input.returnPressed.connect(self._submit_quick_command)
-        quick_layout.addWidget(self._quick_input, stretch=1)
-
-        self._quick_btn = QPushButton(quick_card)
-        self._quick_btn.setObjectName("SendButton")
-        self._quick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._quick_btn.setFixedSize(px(34), px(34))
-        self._quick_btn.setIcon(make_icon("send", "#FFFFFF", 18, 2.0))
-        self._quick_btn.setIconSize(icon_size(18))
-        self._quick_btn.clicked.connect(self._submit_quick_command)
-        quick_layout.addWidget(self._quick_btn)
-        layout.addWidget(quick_card)
-
-        # AI status cards
-        self._status_section_label = section_title(self, layout)
+        # The machine: AI status, then telemetry
+        system_head = QHBoxLayout()
+        system_head.setContentsMargins(0, SECTION_SPACING - layout.spacing(), 0, 0)
+        self._status_section_label = QLabel(self)
+        self._status_section_label.setObjectName("SectionTitle")
+        system_head.addWidget(self._status_section_label, stretch=1)
+        self._analyze_btn = QPushButton(self)
+        self._analyze_btn.setObjectName("SecondaryButton")
+        self._analyze_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._analyze_btn.setIcon(make_icon("search", PALETTE["text_secondary"], 15))
+        self._analyze_btn.setIconSize(icon_size(15))
+        self._analyze_btn.clicked.connect(self._on_analyze_clicked)
+        system_head.addWidget(self._analyze_btn)
+        layout.addLayout(system_head)
         ai_row = ResponsiveGrid(min_column_width=260, parent=self)
         self._conn_card = MetricCard(show_progress=False, parent=self)
         self._model_card = MetricCard(show_progress=False, parent=self)
@@ -170,8 +207,6 @@ class HomePage(QWidget):
         ai_row.add_widget(self._model_card)
         layout.addWidget(ai_row)
 
-        # System telemetry cards
-        self._telemetry_section_label = section_title(self, layout)
         telemetry_row = ResponsiveGrid(min_column_width=200, parent=self)
         self._cpu_card = MetricCard(show_progress=True, parent=self, show_history=True)
         self._ram_card = MetricCard(show_progress=True, parent=self, show_history=True)
@@ -208,6 +243,13 @@ class HomePage(QWidget):
     def set_state(self, state: BardoState) -> None:
         # Live state is shown in the sidebar; nothing page-specific to update.
         del state
+
+    def show_opening(self) -> None:
+        """Ollama was closed: Bardo is opening it."""
+        for card in (self._conn_card, self._model_card):
+            card.set_loading(False)
+        self._conn_card.set_value(self._i18n.t("connection.opening"))
+        self._conn_card.set_detail(self._i18n.t("connection.opening_hint"))
 
     def update_health(self, status: HealthStatus | None) -> None:
         self._last_health = status
@@ -301,6 +343,40 @@ class HomePage(QWidget):
         self._greeting_label.setText(self._briefing_greeting)
         self._briefing_title.setText(self._i18n.t("briefing.title"))
         self._briefing.setVisible(True)
+
+    RECENT = 3
+
+    def refresh_recent(self) -> None:
+        """ "Continue de onde parou": the latest conversations, one click away."""
+        hidden = pending_deletes().pending_with_prefix("conversation:")
+        found = [
+            conv
+            for conv in self._orchestrator.context.conversations
+            if conv.id not in hidden and (conv.message_count or conv.messages)
+        ]
+        found.sort(key=lambda conv: conv.updated_at, reverse=True)
+        self._recent_grid.clear()
+        for conv in found[: self.RECENT]:
+            when = conv.updated_at.astimezone()
+            detail = f"{day_label(self._i18n, when.date())}, {when:%H:%M}"
+            if conv.workspace:
+                detail += f" · {Path(conv.workspace).name}"
+            card = LinkCard(
+                "folder" if conv.workspace else "chat", conv.title or self._i18n.t("chat.untitled"), detail, self
+            )
+            card.clicked.connect(lambda _c=False, i=conv.id: self.briefing_action.emit(f"open_chat:{i}"))
+            self._recent_grid.add_widget(card)
+        self._recent_section_label.setVisible(bool(found))
+        self._recent_grid.setVisible(bool(found))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.refresh_recent()
+        self.stage.set_reduce_motion(reduced_motion())
+        self.stage.setVisible(self._orchestrator.settings.mascot_stage)
+
+    def greet(self) -> None:
+        self.stage.flash_scene("wave")
 
     def focus_quick_input(self) -> None:
         self._quick_input.setFocus()
@@ -413,15 +489,14 @@ class HomePage(QWidget):
         self._subtitle_label.setText(self._i18n.t("home.subtitle"))
 
         self._retry_btn.setText(self._i18n.t("connection.retry"))
-        self._quick_section_label.setText(self._i18n.t("home.section.quick_command"))
         self._quick_input.setPlaceholderText(self._i18n.t("home.quick_placeholder"))
         self._quick_btn.setToolTip(self._i18n.t("home.quick_send"))
 
-        self._status_section_label.setText(self._i18n.t("home.section.status"))
+        self._status_section_label.setText(self._i18n.t("home.section.telemetry"))
+        self._recent_section_label.setText(self._i18n.t("home.section.recent"))
         self._conn_card.set_title(self._i18n.t("home.card.ai_status"))
         self._model_card.set_title(self._i18n.t("home.card.active_model"))
 
-        self._telemetry_section_label.setText(self._i18n.t("home.section.telemetry"))
         self._gpu_card.set_title(self._i18n.t("home.card.gpu"))
         self._analyze_btn.setText(f" {self._i18n.t('home.analyze')}")
         self._analyze_btn.setToolTip(self._i18n.t("home.analyze_tooltip"))
@@ -436,3 +511,4 @@ class HomePage(QWidget):
         if self._last_snapshot is not None:
             self.update_system_snapshot(self._last_snapshot)
         self.refresh_activity()
+        self.refresh_recent()

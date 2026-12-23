@@ -41,7 +41,7 @@ from interface.styles.tokens import MOTION_MS
 from interface.tray import TrayController
 from interface.undo import pending_deletes
 from interface.workers import HealthCheckWorker, ModelResidencyWorker
-from monitoring.alerts import SystemAlerts
+from monitoring.alerts import AlertNotices, SystemAlerts
 from monitoring.gpu_monitor import GpuUsageSampler, gpu_competitors
 from monitoring.system_monitor import SystemMonitor
 
@@ -73,6 +73,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self._orchestrator = orchestrator
         self._manage_model = manage_model  # preload at start, release at exit (the real app)
+        orchestrator.opens_ollama = manage_model
         self._preloaded = False
         self._system_monitor = system_monitor or SystemMonitor()
         self._health_worker: HealthCheckWorker | None = None
@@ -114,6 +115,7 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget(root)
         self._gpu_monitor = GpuUsageSampler()
         self._alerts = SystemAlerts()
+        self._alert_notices = AlertNotices(orchestrator.settings.alerts_notified)
         self._home_page = HomePage(self._orchestrator, parent=self._stack, gpu_available=self._gpu_monitor.available)
         self._chat_page = ChatPage(self._orchestrator, parent=self._stack)
         self._memory_hub = MemoryHubPage(self._orchestrator, parent=self._stack)
@@ -252,7 +254,10 @@ class MainWindow(QMainWindow):
         self._home_page.show_briefing(briefing)
         today = datetime.now().date().isoformat()
         if self._orchestrator.settings.last_briefing_date != today:
-            self._bubble.say(briefing.sentence, self._sidebar.status_card())
+            if self._stack.currentIndex() == self.PAGE_HOME and self._home_page.stage.isVisible():
+                self._home_page.greet()  # the page already says it all: he just waves
+            else:
+                self._bubble.say(briefing.sentence, self._sidebar.status_card())
             self._orchestrator.update_settings(last_briefing_date=today)
 
     def _on_briefing_action(self, action: str) -> None:
@@ -676,9 +681,11 @@ class MainWindow(QMainWindow):
             self._gpu_poll_count = getattr(self, "_gpu_poll_count", 0) + 1
             if gpu is not None and self._gpu_poll_count % 5 == 1:
                 self._home_page.update_gpu_sharing(self._gpu_sharing_message(gpu))
-            self._home_page.update_alerts(self._alerts.evaluate(snapshot))
-            for alert in self._alerts.newly_raised:
+            active = self._alerts.evaluate(snapshot)
+            self._home_page.update_alerts(active)
+            for alert in self._alert_notices.due(active, datetime.now()):
                 self._on_resource_alert(alert)
+                self._orchestrator.update_settings(alerts_notified=self._alert_notices.notified)
         except Exception as exc:
             logger.warning("Failed collecting system snapshot: %s", exc)
 
@@ -710,7 +717,10 @@ class MainWindow(QMainWindow):
             return
 
         self._home_page.update_health(None)
-        self._health_worker = HealthCheckWorker(self._orchestrator.model_manager, parent=self)
+        self._health_worker = HealthCheckWorker(
+            self._orchestrator.model_manager, parent=self, ensure=self._orchestrator.ensure_ollama
+        )
+        self._health_worker.opening.connect(self._home_page.show_opening)
         self._health_worker.completed.connect(self._on_health_check_completed)
         self._health_worker.finished.connect(self._on_health_worker_done)
         self._health_worker.start()
@@ -864,6 +874,7 @@ class MainWindow(QMainWindow):
         self._orchestrator.shutdown()
         self._chat_page.shutdown_worker(3000)
         if self._health_worker is not None and self._health_worker.isRunning():
+            self._health_worker.requestInterruption()  # it may be waiting for Ollama to open
             wait_ms = int((self._orchestrator.settings.connect_timeout_seconds + 2.0) * 1000)
             self._health_worker.wait(wait_ms)
         super().closeEvent(event)

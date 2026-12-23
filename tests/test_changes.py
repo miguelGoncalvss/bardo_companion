@@ -76,7 +76,7 @@ def test_the_card_sits_under_its_reply_and_opens_the_lines(tmp_path: Path) -> No
     root.mkdir()
     orch = BardoOrchestrator(settings_store=SettingsStore(path=tmp_path / "s.json"), db_path=tmp_path / "b.db")
     page = MainWindow(orch)._chat_page
-    assert page.set_project_folder(str(root))
+    assert page.project.set_folder(str(root))
     workspace = orch.workspace_for(orch.context.active_conversation)
     assert workspace is not None
     for number, name in enumerate(("um.py", "dois.py")):
@@ -92,13 +92,13 @@ def test_the_card_sits_under_its_reply_and_opens_the_lines(tmp_path: Path) -> No
     bubble = "ChatMessageWidget"
     assert order == [bubble, bubble, "ChangesCard", bubble, bubble, "ChangesCard", bubble]
 
-    card = list(page._changes_cards.values())[-1]
+    card = list(page.project.changes_cards.values())[-1]
     assert isinstance(card, ChangesCard) and not card.findChildren(_DiffView)
     card.file_buttons[0].click()
     assert "+ a = 1" in card.findChildren(_DiffView)[0].toPlainText()
-    page._show_latest_changes()  # already there: not twice
-    assert len(page._changes_cards) == 2
-    page._undo_project_round()
-    assert not (root / "dois.py").exists() and len(page._changes_cards) == 1
+    page.project.show_latest_changes()  # already there: not twice
+    assert len(page.project.changes_cards) == 2
+    page.project.undo_round()
+    assert not (root / "dois.py").exists() and len(page.project.changes_cards) == 1
     assert card.title.text() == orch.i18n.t("changes.undone")
     app.processEvents()

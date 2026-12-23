@@ -115,7 +115,7 @@ class StatusIndicator(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
+        layout.setSpacing(4 if lute else 12)  # the lute has room of its own to swing
 
         # The animated mascot (or, in the sidebar, his lute) reacts to every state.
         self._orb: MascotWidget | LuteWidget = (

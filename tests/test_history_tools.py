@@ -98,7 +98,7 @@ def test_export_shows_what_bardo_did_and_what_was_allowed(tmp_path: Path) -> Non
         "crie calc.py", confirmation_callback=lambda request: request.tool_name == "run_project_tests"
     )
     window = MainWindow(orch)
-    text = window._chat_page._conversation_markdown(orch.context.active_conversation)
+    text = window._chat_page.history.markdown(orch.context.active_conversation)
     done = text[text.index("**O que o Bardo fez**") : text.index("Pronto.")]
     assert "- ✓ Escreveu `calc.py`\n- ✓ Escreveu `test_calc.py`\n" in done
     assert "- ✓ Rodou os testes `python -m pytest -q` · 1 passed" in done and "você permitiu" in done

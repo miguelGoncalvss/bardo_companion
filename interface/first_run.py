@@ -46,6 +46,7 @@ class _CheckWorker(QThread):
         self._orchestrator = orchestrator
 
     def run(self) -> None:
+        self._orchestrator.ensure_ollama(cancelled=self.isInterruptionRequested)
         self.done.emit(self._orchestrator.model_manager.check_status())
 
 
